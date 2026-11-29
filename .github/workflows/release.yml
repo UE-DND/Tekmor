@@ -1,53 +1,169 @@
-name: Tekmor 0.1 release candidate
+name: macOS Release
 
 on:
+  push:
+    tags: ['v*.*.*']
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag (vX.Y.Z)
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
 jobs:
+  version:
+    name: Verify release tag
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }}
+      package: ${{ steps.tag.outputs.package }}
+      commit: ${{ steps.source.outputs.commit }}
+    steps:
+      - name: Validate version tag
+        id: tag
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" != refs/heads/master ]]; then
+            echo 'Dispatch this workflow from master.' >&2
+            exit 1
+          fi
+          if [[ ! "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo 'Expected a version tag in vX.Y.Z format.' >&2
+            exit 1
+          fi
+          version="${RELEASE_TAG#v}"
+          printf 'tag=%s\nversion=%s\npackage=Tekmor-%s-arm64.dmg\n' \
+            "$RELEASE_TAG" "$version" "$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ steps.tag.outputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify tagged commit is on master
+        id: source
+        run: |
+          commit="$(git rev-parse HEAD)"
+          if [[ "$GITHUB_EVENT_NAME" == push && "$(git rev-parse "$GITHUB_SHA^{commit}")" != "$commit" ]]; then
+            echo 'The version tag moved after this run was triggered.' >&2
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$commit" refs/remotes/origin/master; then
+            echo 'The version tag must point to a commit already merged into master.' >&2
+            exit 1
+          fi
+          printf 'commit=%s\n' "$commit" >> "$GITHUB_OUTPUT"
+
+  quality:
+    name: Check tagged commit
+    needs: version
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.version.outputs.commit }}
+
   package:
+    name: Build Tekmor installer
+    needs: version
     runs-on: xcode-27
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      RELEASE_VERSION: ${{ needs.version.outputs.version }}
+      RELEASE_PACKAGE: ${{ needs.version.outputs.package }}
     steps:
       - uses: actions/checkout@v4
-      - name: Test Swift core
-        run: swift test
-      - name: Sign and notarize release candidate
-        env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+          persist-credentials: false
+      - name: Build and package Tekmor.app
         run: |
-          set -euo pipefail
           test "$(uname -m)" = arm64
-          keychain="$RUNNER_TEMP/tekmor-signing.keychain-db"
-          certificate="$RUNNER_TEMP/tekmor-signing.p12"
-          keychain_password="$(openssl rand -hex 24)"
-          trap '/usr/bin/security delete-keychain "$keychain" >/dev/null 2>&1 || true; rm -f "$certificate"' EXIT
-          printf '%s' "$APPLE_CERTIFICATE" | /usr/bin/base64 -D > "$certificate"
-          /usr/bin/security create-keychain -p "$keychain_password" "$keychain"
-          /usr/bin/security set-keychain-settings -lut 3600 "$keychain"
-          /usr/bin/security unlock-keychain -p "$keychain_password" "$keychain"
-          /usr/bin/security import "$certificate" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
-          /usr/bin/security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
-          /usr/bin/security list-keychains -d user -s "$keychain"
-          xcrun notarytool store-credentials TekmorCI --keychain "$keychain" \
-            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
-          TEKMOR_SIGN_IDENTITY="$APPLE_SIGN_IDENTITY" \
-            TEKMOR_NOTARY_PROFILE=TekmorCI \
-            TEKMOR_NOTARY_KEYCHAIN="$keychain" \
-            Distribution/release.sh
+          Distribution/release.sh --ad-hoc "$RELEASE_VERSION"
       - uses: actions/upload-artifact@v4
         with:
-          name: tekmor-0.1.0-candidate
-          if-no-files-found: error
+          name: macos-release
           path: |
-            .build/release/Tekmor-0.1.0-arm64.dmg
+            .build/release/${{ env.RELEASE_PACKAGE }}
             .build/release/SHA256SUMS.txt
-            .build/release/*-notarization.json
+          if-no-files-found: error
+          include-hidden-files: true
+          overwrite: true
+
+  publish:
+    name: Publish GitHub Release
+    needs: [version, quality, package]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-release
+      - name: Verify and publish release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
+          RELEASE_COMMIT: ${{ needs.version.outputs.commit }}
+          RELEASE_PACKAGE: ${{ needs.version.outputs.package }}
+        run: |
+          tagged_commit="$(gh api "repos/$GH_REPO/commits/refs%2Ftags%2F$RELEASE_TAG" --jq .sha)"
+          if [[ "$tagged_commit" != "$RELEASE_COMMIT" ]]; then
+            echo 'The version tag no longer points to the commit used for this build.' >&2
+            exit 1
+          fi
+
+          test -s "$RELEASE_PACKAGE"
+          sha256sum --check --strict SHA256SUMS.txt
+
+          find_release() {
+            # The releases list includes drafts when called with release write access.
+            gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+              --jq ".[] | select(.tag_name == \"$RELEASE_TAG\")"
+          }
+
+          has_release_assets() {
+            jq -e --arg package "$RELEASE_PACKAGE" '
+              [.assets[] | select(.state == "uploaded" and .size > 0) | .name]
+              | (index($package) != null and index("SHA256SUMS.txt") != null)
+            ' <<< "$1" > /dev/null
+          }
+
+          release="$(find_release)"
+          if [[ -z "$release" ]]; then
+            notes='需要 Apple Silicon 和 macOS 15 或更新版本。应用使用 ad hoc 签名，未经 Apple 公证。首次打开若被拦截，请确认下载自本仓库，再到「系统设置 → 隐私与安全性」选择「仍要打开」。如需核对下载文件，请使用随附的 SHA256SUMS.txt。'
+            gh release create "$RELEASE_TAG" --verify-tag --draft \
+              --title "Tekmor $RELEASE_VERSION" --generate-notes --notes "$notes"
+            release="$(find_release)"
+          fi
+
+          release_id="$(jq -er '.id' <<< "$release")"
+          if [[ "$(jq -r '.draft' <<< "$release")" == false ]]; then
+            if ! has_release_assets "$release"; then
+              echo 'The published release is missing required assets.' >&2
+              exit 1
+            fi
+            echo "$RELEASE_TAG is already published."
+            exit 0
+          fi
+
+          gh release upload "$RELEASE_TAG" --clobber -- "$RELEASE_PACKAGE" SHA256SUMS.txt
+          release="$(gh api "repos/$GH_REPO/releases/$release_id")"
+          if ! has_release_assets "$release"; then
+            echo 'The draft release is missing required assets.' >&2
+            exit 1
+          fi
+          gh api --method PATCH "repos/$GH_REPO/releases/$release_id" \
+            -F draft=false -F prerelease=false --jq .html_url

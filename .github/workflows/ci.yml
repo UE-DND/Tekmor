@@ -2,7 +2,14 @@ name: macOS CI
 
 on:
   push:
+    branches: ['**']
   pull_request:
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to verify
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -14,6 +21,9 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
       - name: Check Swift style
         run: >-
           xcrun swift-format lint --strict --recursive
