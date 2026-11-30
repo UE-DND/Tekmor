@@ -30,7 +30,7 @@ jobs:
           Package.swift Sources Tekmor Tests Design
       - name: Test Swift core
         run: swift test
-      - name: Build Tekmor.app
+      - name: Build and test Tekmor.app
         run: >-
           xcodebuild -project Tekmor.xcodeproj -scheme Tekmor -configuration Debug
-          -destination 'platform=macOS,arch=arm64' -derivedDataPath .build/xcode -disableAutomaticPackageResolution -skipPackagePluginValidation build
+          -destination 'platform=macOS,arch=arm64' -derivedDataPath .build/xcode -disableAutomaticPackageResolution -skipPackagePluginValidation build test

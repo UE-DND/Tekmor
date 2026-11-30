@@ -7,6 +7,14 @@ import UniformTypeIdentifiers
 
 @MainActor @Observable
 final class Workspace {
+  static var isHostingAppTests: Bool {
+    #if DEBUG
+      ProcessInfo.processInfo.environment["TEKMOR_APP_TESTS"] == "1"
+    #else
+      false
+    #endif
+  }
+
   enum Action {
     case inspect, reconfigure, cleanProjectCache, build, run
     case resetTarget, eraseFlash
@@ -374,7 +382,10 @@ final class Workspace {
   private(set) var serialConnected = false
   private(set) var sendingSerial = false
   private(set) var discoveringTargets = false
-  private(set) var running = false
+  let appUpdater = AppUpdater()
+  private(set) var running = false {
+    didSet { appUpdater.setForegroundTaskRunning(running) }
+  }
   private(set) var writing = false
   private(set) var choosingFile = false
   private(set) var toolActivity: ToolActivity?
@@ -470,6 +481,7 @@ final class Workspace {
     programmerIssue = buildToolsIssue
     configuration.flash = initialFlash
     configuration.serial.baud = initialBaud
+    guard !Self.isHostingAppTests else { return }
     projectFolders = (defaults.array(forKey: "projectFolders") as? [[String: String]] ?? [])
       .compactMap { record in
         guard let path = record["path"],

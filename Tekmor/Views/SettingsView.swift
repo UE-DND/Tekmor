@@ -24,7 +24,7 @@ struct SettingsView: View {
             systemImage: "internaldrive")
         }
 
-      AboutSettingsTab()
+      AboutSettingsTab(updater: workspace.appUpdater)
         .tabItem {
           Label(
             l10n.tr(.init("settings.section.about", defaultValue: "About")),
@@ -271,6 +271,7 @@ private struct StorageSettingsTab: View {
 // MARK: - About
 
 private struct AboutSettingsTab: View {
+  let updater: AppUpdater
   @Environment(\.l10n) private var l10n
 
   var body: some View {
@@ -295,6 +296,7 @@ private struct AboutSettingsTab: View {
           Spacer()
         }
       }
+      AppUpdateSettingsSection(updater: updater)
     }
     .formStyle(.grouped)
     .frame(height: 390)
