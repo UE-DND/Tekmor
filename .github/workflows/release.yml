@@ -90,12 +90,17 @@ jobs:
         run: |
           test "$(uname -m)" = arm64
           Distribution/release.sh --ad-hoc "$RELEASE_VERSION"
+      - name: Sign and verify the DMG and update feed
+        env:
+          SPARKLE_ED25519_PRIVATE_KEY: ${{ secrets.SPARKLE_ED25519_PRIVATE_KEY }}
+        run: Distribution/release.sh --sign-update "$RELEASE_VERSION"
       - uses: actions/upload-artifact@v4
         with:
           name: macos-release
           path: |
             .build/release/${{ env.RELEASE_PACKAGE }}
             .build/release/SHA256SUMS.txt
+            .build/release/appcast.xml
           if-no-files-found: error
           include-hidden-files: true
           overwrite: true
@@ -104,6 +109,9 @@ jobs:
     name: Publish GitHub Release
     needs: [version, quality, package]
     runs-on: ubuntu-latest
+    concurrency:
+      group: publish-macos-release
+      queue: max
     permissions:
       contents: write
     steps:
@@ -126,6 +134,7 @@ jobs:
           fi
 
           test -s "$RELEASE_PACKAGE"
+          test -s appcast.xml
           sha256sum --check --strict SHA256SUMS.txt
 
           find_release() {
@@ -137,7 +146,7 @@ jobs:
           has_release_assets() {
             jq -e --arg package "$RELEASE_PACKAGE" '
               [.assets[] | select(.state == "uploaded" and .size > 0) | .name]
-              | (index($package) != null and index("SHA256SUMS.txt") != null)
+              | (index($package) != null and index("SHA256SUMS.txt") != null and index("appcast.xml") != null)
             ' <<< "$1" > /dev/null
           }
 
@@ -159,11 +168,21 @@ jobs:
             exit 0
           fi
 
-          gh release upload "$RELEASE_TAG" --clobber -- "$RELEASE_PACKAGE" SHA256SUMS.txt
+          gh release upload "$RELEASE_TAG" --clobber -- "$RELEASE_PACKAGE" SHA256SUMS.txt appcast.xml
           release="$(gh api "repos/$GH_REPO/releases/$release_id")"
           if ! has_release_assets "$release"; then
             echo 'The draft release is missing required assets.' >&2
             exit 1
           fi
+          highest_published_tag="$(
+            gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+              --jq '.[] | select(.draft == false and .prerelease == false)
+                | .tag_name | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))' |
+              LC_ALL=C sort -V | tail -n 1
+          )"
+          make_latest=false
+          if [[ "$(printf '%s\n' "$highest_published_tag" "$RELEASE_TAG" | LC_ALL=C sort -V | tail -n 1)" == "$RELEASE_TAG" ]]; then
+            make_latest=true
+          fi
           gh api --method PATCH "repos/$GH_REPO/releases/$release_id" \
-            -F draft=false -F prerelease=false --jq .html_url
+            -F draft=false -F prerelease=false -f make_latest="$make_latest" --jq .html_url
