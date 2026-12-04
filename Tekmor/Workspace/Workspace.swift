@@ -268,8 +268,17 @@ final class Workspace {
     case .terminal: return terminalSession?.searchQuery.isEmpty == false
     }
   }
-  var canClearActiveConsole: Bool {
-    canUseOutputCommands && !(activePane == .serial ? output.serialLines : output.logLines).isEmpty
+  var canClearActiveConsole: Bool { canClearConsole(activePane) }
+
+  func canClearConsole(_ pane: ConsolePane) -> Bool {
+    guard canArrangeConsole else { return false }
+    switch pane {
+    case .buildLog: return !output.logLines.isEmpty
+    case .serial:
+      return !output.serialLines.isEmpty || output.serialByteCount > 0
+        || output.serialTXByteCount > 0
+    case .terminal: return terminalSession?.terminalView != nil
+    }
   }
 
   let terminals = ProjectTerminalSessions()
@@ -1751,7 +1760,7 @@ final class Workspace {
     switch activePane {
     case .buildLog: output.clearLog()
     case .serial: output.clearSerial()
-    case .terminal: break
+    case .terminal: terminalSession?.clearScrollback()
     }
   }
 

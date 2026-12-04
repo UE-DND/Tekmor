@@ -1068,6 +1068,22 @@
         }
       }
     },
+    "console.clearFilter" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show All Lines"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示全部行"
+          }
+        }
+      }
+    },
     "console.copyAll" : {
       "localizations" : {
         "en" : {
@@ -1112,6 +1128,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "导出日志…"
+          }
+        }
+      }
+    },
+    "console.filterMatchingLines" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show only matching lines"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅显示匹配行"
           }
         }
       }
@@ -1228,6 +1260,22 @@
         }
       }
     },
+    "console.line.tx" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sent"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已发送"
+          }
+        }
+      }
+    },
     "console.line.warning" : {
       "localizations" : {
         "en" : {
@@ -1307,6 +1355,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "尝试调整搜索关键字或关闭「仅看问题」。"
+          }
+        }
+      }
+    },
+    "console.noMatchingLines" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Matching Lines"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无匹配行"
           }
         }
       }

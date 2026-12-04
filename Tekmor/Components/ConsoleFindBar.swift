@@ -5,6 +5,7 @@ struct ConsoleFindBar: View {
   @Binding var query: String
   let matchIndex: Int
   let matchCount: Int
+  var isFiltering: Binding<Bool>? = nil
   var onNext: () -> Void
   var onPrevious: () -> Void
   var onClose: () -> Void
@@ -52,6 +53,23 @@ struct ConsoleFindBar: View {
               : .init("console.findMatches", defaultValue: "\(matchCount) matches"))
         )
         .accessibilityIdentifier("console.find.count")
+      }
+
+      if let isFiltering {
+        Button {
+          onFocus()
+          isFiltering.wrappedValue.toggle()
+        } label: {
+          Image(systemName: "line.3.horizontal.decrease")
+        }
+        .buttonStyle(TekmorIconButtonStyle(active: isFiltering.wrappedValue))
+        .accessibilityRepresentation {
+          Toggle(
+            l10n.tr(.init("console.filterMatchingLines", defaultValue: "Show only matching lines")),
+            isOn: isFiltering)
+        }
+        .help(
+          l10n.tr(.init("console.filterMatchingLines", defaultValue: "Show only matching lines")))
       }
 
       HStack(spacing: 1) {

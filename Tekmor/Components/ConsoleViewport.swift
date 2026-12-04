@@ -17,6 +17,8 @@ struct ConsoleViewport: View {
   var fontSize: CGFloat = 12.5
   @Binding var follow: Bool
   var onlyIssues: Bool = false
+  var isFilteringLines: Bool = false
+  var onClearFilter: (() -> Void)? = nil
   var showTimestamps: Bool = true
   var emptyIcon: String
   var emptyTitle: String
@@ -30,6 +32,7 @@ struct ConsoleViewport: View {
   var onRevealLocation: ((BuildDiagnosticLocation) -> Void)? = nil
   @Environment(\.l10n) private var l10n
   @State private var viewportSize: CGSize = .zero
+  @State private var isManuallyScrolling = false
 
   var body: some View {
     contentArea
@@ -40,20 +43,32 @@ struct ConsoleViewport: View {
   private var contentArea: some View {
     if lines.isEmpty {
       let isFilteringIssues = onlyIssues && totalLineCount > 0
+      let isFilteringSearch = isFilteringLines && totalLineCount > 0
       ContentUnavailableView {
         if isFilteringIssues {
           Label(
             l10n.tr(.init("console.noIssues", defaultValue: "No Warnings or Errors")),
             systemImage: "checkmark.circle")
+        } else if isFilteringSearch {
+          Label(
+            l10n.tr(.init("console.noMatchingLines", defaultValue: "No Matching Lines")),
+            systemImage: "line.3.horizontal.decrease.circle")
         } else {
           Label(emptyTitle, systemImage: emptyIcon)
         }
       } description: {
-        if !isFilteringIssues && !emptySubtitle.isEmpty {
+        if !isFilteringIssues && !isFilteringSearch && !emptySubtitle.isEmpty {
           Text(emptySubtitle)
         }
       } actions: {
-        if !isFilteringIssues, let emptyActionTitle, let emptyAction {
+        if isFilteringSearch, let onClearFilter {
+          Button(
+            l10n.tr(.init("console.clearFilter", defaultValue: "Show All Lines")),
+            action: onClearFilter
+          )
+          .buttonStyle(.bordered)
+          .controlSize(.small)
+        } else if !isFilteringIssues && !isFilteringSearch, let emptyActionTitle, let emptyAction {
           Button(emptyActionTitle, action: emptyAction)
             .buttonStyle(.bordered)
             .controlSize(.small)
@@ -76,12 +91,34 @@ struct ConsoleViewport: View {
             .frame(maxWidth: .infinity, alignment: .leading)
           }
           .onGeometryChange(for: CGSize.self, of: \.size) { viewportSize = $0 }
+          .onScrollPhaseChange { _, phase in
+            isManuallyScrolling = phase.isScrolling && phase != .animating
+          }
+          .onDisappear { isManuallyScrolling = false }
+          .onScrollGeometryChange(for: ConsoleAutoFollow.Metrics.self) { geometry in
+            ConsoleAutoFollow.Metrics(
+              offsetY: geometry.visibleRect.minY,
+              visibleHeight: geometry.visibleRect.height,
+              contentHeight: geometry.contentSize.height
+            )
+          } action: { previous, current in
+            if let next = ConsoleAutoFollow.nextFollowState(
+              from: previous,
+              to: current,
+              isFollowing: follow,
+              hasActiveSearch: !searchResults.query.isEmpty
+            ) {
+              follow = next
+            }
+          }
           .task(id: scrollTrigger) {
-            guard follow, searchResults.query.isEmpty, let lastID = lines.last?.id else { return }
+            guard follow, !isManuallyScrolling, searchResults.query.isEmpty,
+              let lastID = lines.last?.id
+            else { return }
             // Run after the current layout pass so NSScrollView never hits layout recursion,
             // while remaining shorter than Workspace's batch window so continuous logs never starve.
             try? await Task.sleep(for: .milliseconds(10))
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, !isManuallyScrolling else { return }
             proxy.scrollTo(lastID, anchor: .bottom)
           }
           .task(id: FindScrollTrigger(query: searchResults.query, match: currentMatch)) {
@@ -119,6 +156,7 @@ struct ConsoleViewport: View {
     let lastLength: Int
     let viewportSize: CGSize
     let follow: Bool
+    let isManuallyScrolling: Bool
   }
 
   private struct FindScrollTrigger: Equatable {
@@ -131,7 +169,8 @@ struct ConsoleViewport: View {
       lastID: lines.last?.id,
       lastLength: lines.last?.text.count ?? 0,
       viewportSize: viewportSize,
-      follow: follow
+      follow: follow,
+      isManuallyScrolling: isManuallyScrolling
     )
   }
 
@@ -143,6 +182,7 @@ struct ConsoleViewport: View {
       case .error: TekmorColor.errorSubtle
       case .warning: TekmorColor.warningSubtle
       case .success: TekmorColor.successSubtle
+      case .tx: TekmorColor.brandTintSubtle
       default: .clear
       }
 
@@ -153,6 +193,7 @@ struct ConsoleViewport: View {
       case .success: TekmorColor.success
       case .info: TekmorColor.brandBright
       case .command: TekmorColor.primaryTonal
+      case .tx: TekmorColor.signalCyan
       case .normal: TekmorColor.textPrimary
       }
 
@@ -177,7 +218,7 @@ struct ConsoleViewport: View {
       }
       ConsoleHighlightedText(
         text: line.text.isEmpty ? " " : line.text, matches: matches.filter { $0.field == .text },
-        currentMatch: currentMatch
+        currentMatch: currentMatch, styleRuns: line.styleRuns
       )
       .font(
         .system(
@@ -245,6 +286,8 @@ struct ConsoleViewport: View {
       (l10n.tr(.init("console.line.warning", defaultValue: "Warning")), "exclamationmark.triangle")
     case .success:
       (l10n.tr(.init("console.line.success", defaultValue: "Success")), "checkmark.circle")
+    case .tx:
+      (l10n.tr(.init("console.line.tx", defaultValue: "Sent")), "arrow.up.right")
     default:
       nil
     }

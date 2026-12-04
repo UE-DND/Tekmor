@@ -179,6 +179,12 @@ final class ProjectTerminal: LocalProcessTerminalViewDelegate {
     searchMatchCount = 0
   }
 
+  func clearScrollback() {
+    terminalView?.clearScrollback()
+    terminalView?.clearSearch()
+    refreshSearchResults()
+  }
+
   private func refreshSearchResults() {
     guard !searchQuery.isEmpty, let terminalView else {
       searchMatchIndex = 0

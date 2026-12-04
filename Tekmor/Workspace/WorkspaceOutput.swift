@@ -14,6 +14,7 @@ final class WorkspaceOutput {
   private var serialText = ConsoleBuffer(.serial)
   private var serialHEX = ConsoleBuffer(.serial)
   @ObservationIgnored private var decoder = SerialDecoder()
+  @ObservationIgnored private var ansiParser = ANSIStreamParser()
   @ObservationIgnored private var hexFormatter = SerialHEXView()
   var serialFormat = SerialFormat.text
 
@@ -23,8 +24,11 @@ final class WorkspaceOutput {
   var logOnlyIssues = false
   var serialSearchQuery = ""
   var serialShowsSearch = false
+  var serialFilterEnabled = false
   private(set) var serialByteCount = 0
   private(set) var serialLineCount = 0
+  private(set) var serialTXByteCount = 0
+  private(set) var serialTXCount = 0
 
   var log: String { buildBuffer.transcript }
   var toolLog: String { toolBuffer.transcript }
@@ -32,6 +36,23 @@ final class WorkspaceOutput {
   var logLines: [ConsoleBuffer.Line] { buildBuffer.lines }
   var toolLogLines: [ConsoleBuffer.Line] { toolBuffer.lines }
   var serialLines: [ConsoleBuffer.Line] { serialBuffer.lines }
+  var isSerialFiltering: Bool { serialFilterEnabled && !serialSearchQuery.isEmpty }
+
+  func filteredSerialLines(includeTimestamps: Bool) -> [ConsoleBuffer.Line] {
+    guard isSerialFiltering else { return serialLines }
+    let query = serialSearchQuery
+    return serialLines.filter { line in
+      if line.text.range(of: query, options: .caseInsensitive, locale: .current) != nil {
+        return true
+      }
+      if includeTimestamps, let timestamp = line.timestamp,
+        timestamp.range(of: query, options: .caseInsensitive, locale: .current) != nil
+      {
+        return true
+      }
+      return false
+    }
+  }
 
   var logIssueCount: Int {
     logLines.reduce(into: 0) { count, line in
@@ -62,9 +83,13 @@ final class WorkspaceOutput {
     serialText.clear()
     serialHEX.clear()
     decoder = SerialDecoder()
+    ansiParser.reset()
     hexFormatter = SerialHEXView()
     serialByteCount = 0
     serialLineCount = 0
+    serialTXByteCount = 0
+    serialTXCount = 0
+    serialFilterEnabled = false
   }
 
   func showsSearch(for isSerial: Bool) -> Bool {
@@ -74,7 +99,10 @@ final class WorkspaceOutput {
   func setShowsSearch(_ visible: Bool, isSerial: Bool) {
     if isSerial {
       serialShowsSearch = visible
-      if !visible { serialSearchQuery = "" }
+      if !visible {
+        serialSearchQuery = ""
+        serialFilterEnabled = false
+      }
     } else {
       logShowsSearch = visible
       if !visible { logSearchQuery = "" }
@@ -86,6 +114,7 @@ final class WorkspaceOutput {
     logShowsSearch = false
     serialSearchQuery = ""
     serialShowsSearch = false
+    serialFilterEnabled = false
   }
 
   func flushLog(scheduled: Bool = false) {
@@ -117,12 +146,23 @@ final class WorkspaceOutput {
     serialLineCount += batch.newlineCount
     if batch.hasGap {
       decoder = SerialDecoder()
+      ansiParser.reset()
       hexFormatter = SerialHEXView()
     }
     let stamp = showTimestamp ? timestamp() : nil
-    serialText.append(
-      decoder.append(batch.data), timestamp: stamp, showTimestamp: showTimestamp,
-      hasGap: batch.hasGap)
+    let decoded = decoder.append(batch.data)
+    let segments = ansiParser.parse(decoded)
+    if segments.isEmpty {
+      if batch.hasGap {
+        serialText.append("", timestamp: stamp, showTimestamp: showTimestamp, hasGap: true)
+      }
+    } else {
+      for (index, segment) in segments.enumerated() {
+        serialText.append(
+          segment.text, timestamp: stamp, showTimestamp: showTimestamp,
+          hasGap: index == 0 && batch.hasGap, style: segment.style)
+      }
+    }
     serialHEX.append(
       hexFormatter.append(batch.data), timestamp: stamp, showTimestamp: showTimestamp,
       hasGap: batch.hasGap)
@@ -130,12 +170,29 @@ final class WorkspaceOutput {
   }
 
   func finishSerialStream() {
-    serialText.append(decoder.finish())
+    let remaining = decoder.finish()
+    for segment in ansiParser.parse(remaining) {
+      serialText.append(segment.text, style: segment.style)
+    }
+    ansiParser.reset()
   }
 
-  func appendSerialNotice(_ message: String) {
-    serialText.append("\n" + message + "\n")
-    serialHEX.append("\n" + message + "\n")
+  func appendSerialTX(
+    text: String, hex: String, byteCount: Int, timestamp: String?, showTimestamp: Bool, echo: Bool
+  ) {
+    serialTXByteCount += byteCount
+    serialTXCount += 1
+    guard echo else { return }
+    serialText.appendEntry(text, kind: .tx, timestamp: timestamp, showTimestamp: showTimestamp)
+    serialHEX.appendEntry(hex, kind: .tx, timestamp: timestamp, showTimestamp: showTimestamp)
+    hexFormatter = SerialHEXView()
+  }
+
+  func appendSerialNotice(
+    _ message: String, timestamp: String? = nil, showTimestamp: Bool = false
+  ) {
+    serialText.appendEntry(message, kind: .info, timestamp: timestamp, showTimestamp: showTimestamp)
+    serialHEX.appendEntry(message, kind: .info, timestamp: timestamp, showTimestamp: showTimestamp)
     hexFormatter = SerialHEXView()
   }
 }

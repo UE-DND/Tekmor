@@ -62,12 +62,23 @@ public struct ConsoleBuffer {
   public enum Mode { case build, serial }
 
   public struct Line: Identifiable, Equatable {
-    public enum Kind: Equatable { case normal, info, success, warning, error, command }
+    public enum Kind: Equatable { case normal, info, success, warning, error, command, tx }
 
     public let id: Int
     public let timestamp: String?
     public fileprivate(set) var text: String
     public fileprivate(set) var kind: Kind
+    public fileprivate(set) var styleRuns: [ANSIStyleRun]
+
+    init(
+      id: Int, timestamp: String?, text: String, kind: Kind, styleRuns: [ANSIStyleRun] = []
+    ) {
+      self.id = id
+      self.timestamp = timestamp
+      self.text = text
+      self.kind = kind
+      self.styleRuns = styleRuns
+    }
   }
 
   private let mode: Mode
@@ -94,7 +105,8 @@ public struct ConsoleBuffer {
   }
 
   public mutating func append(
-    _ text: String, timestamp: String? = nil, showTimestamp: Bool = false, hasGap: Bool = false
+    _ text: String, timestamp: String? = nil, showTimestamp: Bool = false, hasGap: Bool = false,
+    style: ANSIStyle = .plain
   ) {
     guard !text.isEmpty || hasGap else { return }
     var raw = ""
@@ -104,7 +116,7 @@ public struct ConsoleBuffer {
       if continuesLine { raw += "\n" }
       continuesLine = false
       previousCarriageReturn = false
-      appendPart(gapMarker[...], endsLine: true, timestamp: nil)
+      appendPart(gapMarker[...], endsLine: true, timestamp: nil, style: .plain)
       raw += gapMarker + "\n"
     }
     var input = text[...]
@@ -120,7 +132,7 @@ public struct ConsoleBuffer {
       let part = remaining[..<newline]
       raw += part
       raw += "\n"
-      appendPart(part, endsLine: true, timestamp: timestamp)
+      appendPart(part, endsLine: true, timestamp: timestamp, style: style)
       if raw.utf8.count > consoleCapacity {
         raw = utf8Tail(raw, within: consoleCapacity - 4096)
         clippedRaw = true
@@ -130,10 +142,37 @@ public struct ConsoleBuffer {
     if !remaining.isEmpty {
       if !continuesLine { raw += stamp }
       raw += remaining
-      appendPart(remaining, endsLine: false, timestamp: timestamp)
+      appendPart(remaining, endsLine: false, timestamp: timestamp, style: style)
     }
+    appendTranscript(raw, clipped: clippedRaw)
+  }
+
+  /// Appends a standalone complete entry (such as a local TX echo or connection notice) on its own
+  /// line without merging into any preceding unterminated stream fragment.
+  public mutating func appendEntry(
+    _ text: String, kind: Line.Kind, timestamp: String? = nil, showTimestamp: Bool = false
+  ) {
+    var raw = ""
+    if continuesLine {
+      raw += "\n"
+      continuesLine = false
+    }
+    previousCarriageReturn = false
+    let stamp = showTimestamp ? timestamp.map { $0 + "  " } ?? "" : ""
+    let prefix = kind == .tx ? "TX  " : ""
+    let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
+      .replacingOccurrences(of: "\r", with: "\n")
+    let parts = normalized.split(separator: "\n", omittingEmptySubsequences: false)
+    for part in parts {
+      raw += stamp + prefix + part + "\n"
+      appendStandaloneRow(part, kind: kind, timestamp: timestamp)
+    }
+    appendTranscript(raw, clipped: false)
+  }
+
+  private mutating func appendTranscript(_ raw: String, clipped: Bool) {
     let marker = gapMarker + "\n"
-    if clippedRaw {
+    if clipped {
       transcript = marker + utf8Tail(raw, within: consoleCapacity - marker.utf8.count)
     } else {
       transcript += raw
@@ -143,23 +182,62 @@ public struct ConsoleBuffer {
     }
   }
 
-  private mutating func appendPart(_ part: Substring, endsLine: Bool, timestamp: String?) {
-    let previous = continuesLine ? rows.removeLast() : nil
-    historyBytes -= previous?.text.utf8.count ?? 0
-    var text = (previous?.text ?? "") + part
+  private mutating func appendStandaloneRow(
+    _ part: Substring, kind: Line.Kind, timestamp: String?
+  ) {
+    var text = String(part)
     if text.utf8.count > 8192 {
       text = gapMarker + utf8Tail(text, within: 8192 - gapMarker.utf8.count)
+    }
+    let id = nextID
+    nextID += 1
+    rows.append(Line(id: id, timestamp: timestamp, text: text, kind: kind))
+    historyBytes += text.utf8.count
+    continuesLine = false
+    evictIfNeeded()
+  }
+
+  private mutating func appendPart(
+    _ part: Substring, endsLine: Bool, timestamp: String?, style: ANSIStyle
+  ) {
+    let previous = continuesLine ? rows.removeLast() : nil
+    historyBytes -= previous?.text.utf8.count ?? 0
+    let previousText = previous?.text ?? ""
+    var text = previousText + part
+    var styleRuns = previous?.styleRuns ?? []
+    let partLength = part.utf8.count
+    if text.utf8.count > 8192 {
+      text = gapMarker + utf8Tail(text, within: 8192 - gapMarker.utf8.count)
+      styleRuns.removeAll()
+    } else if partLength > 0 {
+      if styleRuns.isEmpty {
+        if !style.isPlain {
+          if !previousText.isEmpty {
+            styleRuns.append(ANSIStyleRun(utf8Length: previousText.utf8.count, style: .plain))
+          }
+          styleRuns.append(ANSIStyleRun(utf8Length: partLength, style: style))
+        }
+      } else if let last = styleRuns.last, last.style == style {
+        styleRuns[styleRuns.count - 1] = ANSIStyleRun(
+          utf8Length: last.utf8Length + partLength, style: style)
+      } else {
+        styleRuns.append(ANSIStyleRun(utf8Length: partLength, style: style))
+      }
     }
     let kind = mode == .build ? Self.classify(text) : .normal
     let id = previous?.id ?? nextID
     if previous == nil { nextID += 1 }
     rows.append(
       Line(
-        id: id, timestamp: previous == nil ? timestamp : previous?.timestamp, text: text, kind: kind
+        id: id, timestamp: previous == nil ? timestamp : previous?.timestamp, text: text,
+        kind: kind, styleRuns: styleRuns
       ))
     historyBytes += text.utf8.count
     continuesLine = !endsLine
+    evictIfNeeded()
+  }
 
+  private mutating func evictIfNeeded() {
     let byteLimit = consoleCapacity - gapMarker.utf8.count
     if rows.count >= 4000 || historyBytes > byteLimit {
       var removed = max(0, rows.count - 2500)
