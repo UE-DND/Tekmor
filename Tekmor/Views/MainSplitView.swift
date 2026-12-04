@@ -307,15 +307,19 @@ struct MainSplitView: View {
 
   // MARK: - Detail Router
 
-  @ViewBuilder
   private var detailContent: some View {
-    switch workspace.sidebarSelection {
-    case .project, nil:
+    ZStack {
       ProjectDetailView(workspace: workspace)
-    case .devices:
-      DevicesView(workspace: workspace)
-    case .tools:
-      ToolchainsView(workspace: workspace)
+        .opacity(workspace.isShowingProjectArea ? 1 : 0)
+        .disabled(!workspace.isShowingProjectArea)
+        .allowsHitTesting(workspace.isShowingProjectArea)
+        .accessibilityHidden(!workspace.isShowingProjectArea)
+
+      if workspace.sidebarSelection == .devices {
+        DevicesView(workspace: workspace)
+      } else if workspace.sidebarSelection == .tools {
+        ToolchainsView(workspace: workspace)
+      }
     }
   }
 

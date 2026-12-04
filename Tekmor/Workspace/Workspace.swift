@@ -315,6 +315,9 @@ final class Workspace {
   var showInspector: Bool {
     didSet { preferences.set(showInspector, forKey: "showInspector") }
   }
+  var inspectorWidth: Double {
+    didSet { preferences.set(inspectorWidth, forKey: "inspectorWidth") }
+  }
   var followBuildLog: Bool
   var followSerial: Bool
 
@@ -521,6 +524,8 @@ final class Workspace {
       .flatMap { try? JSONDecoder().decode(WorkbenchLayout.self, from: $0) }
     workbench = savedLayout.flatMap { $0.isValid ? $0 : nil } ?? WorkbenchLayout()
     showInspector = defaults.bool(forKey: "showInspector")
+    let storedInspectorWidth = defaults.double(forKey: "inspectorWidth")
+    inspectorWidth = (252.0...320.0).contains(storedInspectorWidth) ? storedInspectorWidth : 276
     let initialAppearance =
       defaults.string(forKey: "appearanceMode")
       .flatMap(AppearanceMode.init(rawValue:)) ?? .system
@@ -1269,9 +1274,11 @@ final class Workspace {
       guard let folder = projectFolders.first(where: { $0.path == path }) else { return }
       open(folder.url)
     case .devices:
+      releaseTerminalFocus()
       sidebarSelection = item
       refreshDevices()
     case .tools:
+      releaseTerminalFocus()
       sidebarSelection = item
     }
   }
@@ -1341,6 +1348,12 @@ final class Workspace {
       revealConsoleOutput(.buildLog)
     }
     let startedAt = ContinuousClock.now
+    let recordsBuildDuration: Bool =
+      switch action {
+      case .inspect, .reconfigure, .build, .run, .flash, .resetTarget, .eraseFlash: true
+      case .cleanProjectCache, .installCube, .installBundle, .prepareAllTools: false
+      }
+    if !isTool { lastBuildDuration = nil }
     operation = Task { [weak self] in
       guard let self else { return }
       defer {
@@ -1356,7 +1369,6 @@ final class Workspace {
         toolActivity = nil
         activeFlashConnection = nil
         pausedUARTMonitor = nil
-        lastBuildDuration = startedAt.duration(to: .now)
         operation = nil
         refreshDevices()
         if shouldResumeDiscovery, targets.isEmpty { scheduleTargetDiscovery() }
@@ -1366,9 +1378,14 @@ final class Workspace {
         await reading?.value
         try Task.checkCancellation()
         try await perform(action, confirmedTarget: confirmedTarget, token: token)
+        if recordsBuildDuration {
+          lastBuildDuration = startedAt.duration(to: .now)
+        }
       } catch is CancellationError {
+        if !isTool { lastBuildDuration = nil }
         statusState = .cancelled
       } catch {
+        if !isTool { lastBuildDuration = nil }
         statusState = .failed
         let errorLine =
           "\n" + l10n.tr(.init("log.errorPrefix", defaultValue: "[Error]")) + " "

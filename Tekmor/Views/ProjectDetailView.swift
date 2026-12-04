@@ -10,7 +10,6 @@ struct ProjectDetailView: View {
   private static let minWorkbenchWidth: CGFloat = 240
 
   @Bindable var workspace: Workspace
-  @State private var inspectorWidth: CGFloat = idealInspectorWidth
   @State private var inspectorDragStartWidth: CGFloat?
   @Environment(\.l10n) private var l10n
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -92,14 +91,14 @@ struct ProjectDetailView: View {
               inspectorDragStartWidth = startWidth
             }
             let proposed = startWidth - value.translation.width
-            inspectorWidth = min(max(proposed, lower), upper)
+            workspace.inspectorWidth = Double(min(max(proposed, lower), upper))
           }
           .onEnded { _ in
             inspectorDragStartWidth = nil
           }
       )
       .onTapGesture(count: 2) {
-        inspectorWidth = Self.idealInspectorWidth
+        workspace.inspectorWidth = Double(Self.idealInspectorWidth)
       }
       .accessibilityHidden(true)
   }
@@ -112,7 +111,7 @@ struct ProjectDetailView: View {
   private func clampedInspectorWidth(for availableWidth: CGFloat) -> CGFloat {
     let upper = maxInspectorWidth(for: availableWidth)
     let lower = min(Self.minInspectorWidth, upper)
-    return min(max(inspectorWidth, lower), upper)
+    return min(max(CGFloat(workspace.inspectorWidth), lower), upper)
   }
 
   private var emptyState: some View {
@@ -1035,7 +1034,8 @@ private struct ProjectTerminalPane: View {
           session: session,
           terminal: view,
           fontSize: workspace.consoleFontSize,
-          focusRequest: workspace.activePane == .terminal && !session.showsSearch
+          focusRequest: workspace.isShowingProjectArea && workspace.activePane == .terminal
+            && !session.showsSearch
             ? workspace.terminals.focusRequest : nil,
           onFocus: { [weak workspace] in workspace?.activateTerminalPane() }
         )

@@ -64,6 +64,7 @@ struct StatusBarView: View {
         }
         .buttonStyle(TekmorFlatActionButtonStyle(tint: TekmorColor.brand, compact: true))
       } else if !workspace.running,
+        workspace.isShowingProjectArea,
         let duration = workspace.lastBuildDuration
       {
         Text("·")
@@ -490,7 +491,9 @@ struct StatusBarView: View {
   private var statusColor: Color {
     switch workspace.statusState {
     case .failed: TekmorColor.error
-    case .buildComplete, .verifiedNeedsReset, .verifiedAndReset, .toolsReady: TekmorColor.success
+    case .buildComplete, .verifiedNeedsReset, .verifiedAndReset, .verifiedAndStarted,
+      .targetReset, .flashErased, .projectCacheCleared, .toolsReady, .toolInstalled:
+      TekmorColor.success
     default: TekmorColor.brandBright
     }
   }
