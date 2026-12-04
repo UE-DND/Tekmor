@@ -28,4 +28,17 @@ struct ProjectPreferencesTests {
     #expect(loaded.configuration.flashOptions.swdFrequencyKHz == 480)
     #expect(loaded.configuration.flashOptions.uartBaudRate == 230400)
   }
+
+  @Test func projectPreferencesUseDefaultsForMissingHardwareSettings() throws {
+    let data = try PropertyListSerialization.data(
+      fromPropertyList: ["target": "Blink", "monitorPort": "/dev/cu.test"],
+      format: .binary, options: 0)
+
+    let preferences = try PropertyListDecoder().decode(ProjectPreferences.self, from: data)
+
+    #expect(preferences.configuration.flash == .uart)
+    #expect(preferences.configuration.serial == SerialSettings())
+    #expect(preferences.configuration.cmake.target == "Blink")
+    #expect(preferences.monitorPort == "/dev/cu.test")
+  }
 }

@@ -48,13 +48,18 @@ struct ProjectPreferences: Codable {
       toolchainFile: try values.decodeIfPresent(String.self, forKey: .toolchain),
       buildType: try values.decodeIfPresent(CMakeBuildType.self, forKey: .buildType) ?? .debug)
     configuration.flash =
-      try FlashMethod(rawValue: values.decode(String.self, forKey: .method)) ?? .uart
+      try values.decodeIfPresent(String.self, forKey: .method).flatMap(FlashMethod.init(rawValue:))
+      ?? .uart
     configuration.flashOptions =
       try values.decodeIfPresent(FlashOptions.self, forKey: .flashOptions) ?? FlashOptions()
-    configuration.serial.baud = try values.decode(Int.self, forKey: .baud)
+    let defaults = SerialSettings()
+    configuration.serial.baud = try values.decodeIfPresent(Int.self, forKey: .baud) ?? defaults.baud
     configuration.serial.parity =
-      try SerialSettings.Parity(rawValue: values.decode(String.self, forKey: .parity)) ?? .none
-    configuration.serial.stopBits = try values.decode(Int.self, forKey: .stopBits)
+      try values.decodeIfPresent(String.self, forKey: .parity).flatMap(
+        SerialSettings.Parity.init(rawValue:)
+      ) ?? defaults.parity
+    configuration.serial.stopBits =
+      try values.decodeIfPresent(Int.self, forKey: .stopBits) ?? defaults.stopBits
     try configuration.validate()
     self.configuration = configuration
     monitorPort = try values.decodeIfPresent(String.self, forKey: .monitorPort)
