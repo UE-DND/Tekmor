@@ -306,6 +306,9 @@ struct StatusBarView: View {
       } else if workspace.configuration.flash == .swd && workspace.probes.isEmpty {
         text = l10n.tr(
           .init("statusBar.guidance.connectProbe", defaultValue: "Connect ST-LINK probe"))
+      } else if workspace.configuration.flash == .dfu && workspace.dfuDevices.isEmpty {
+        text = l10n.tr(
+          .init("statusBar.guidance.connectDFU", defaultValue: "Connect USB DFU device"))
       } else {
         text = issue
       }

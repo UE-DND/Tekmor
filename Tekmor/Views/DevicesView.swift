@@ -12,6 +12,7 @@ struct DevicesView: View {
       VStack(alignment: .leading, spacing: 24) {
         serialDevicesSection
         stlinkProbesSection
+        dfuDevicesSection
       }
       .padding(.horizontal, 24)
       .padding(.vertical, 20)
@@ -183,9 +184,14 @@ struct DevicesView: View {
           ) {
             HStack(spacing: 8) {
               readButton(.swd(probe))
-              if !selected {
-                Button(l10n.tr(.init("devices.action.selectProbe", defaultValue: "Select Probe"))) {
-                  workspace.selectProbe(probe)
+              if !selected || workspace.configuration.flash != .swd {
+                Button(
+                  l10n.tr(
+                    workspace.configuration.flash != .swd
+                      ? .init("devices.action.useForFlashing", defaultValue: "Use for Flashing")
+                      : .init("devices.action.selectProbe", defaultValue: "Select Probe"))
+                ) {
+                  workspace.useProbeForFlashing(probe)
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -195,6 +201,100 @@ struct DevicesView: View {
           }
 
           if index < workspace.probes.count - 1 {
+            HairlineDivider().padding(.leading, 38)
+          }
+        }
+      }
+    }
+  }
+
+  private var dfuDevicesSection: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      sectionHeader(
+        title: l10n.tr(.init("devices.section.dfu", defaultValue: "USB DFU Devices")),
+        count: workspace.dfuDevices.count
+      )
+
+      HairlineDivider()
+
+      if workspace.dfuDevices.count > 1
+        && workspace.dfuDevices.contains(where: { !workspace.canIdentify($0) })
+      {
+        FlatCalloutStrip(
+          icon: "exclamationmark.triangle.fill",
+          message: l10n.tr(
+            .init(
+              "devices.warning.multipleDFU",
+              defaultValue:
+                "Multiple STM32 USB DFU devices detected. Keep only the target board connected before DFU flashing."
+            )),
+          accent: TekmorColor.warning,
+          background: TekmorColor.warningSubtle
+        )
+        HairlineDivider()
+      }
+
+      if workspace.dfuDevices.isEmpty {
+        emptyRow(
+          icon: "cpu",
+          text: l10n.tr(
+            .init(
+              "devices.empty.dfu",
+              defaultValue:
+                "No STM32 USB DFU devices detected (BOOT0 high / USB bootloader mode, VID 0x0483 PID 0xDF11)."
+            ))
+        )
+      } else {
+        ForEach(Array(workspace.dfuDevices.enumerated()), id: \.element.id) { index, dfu in
+          let ready = workspace.canIdentify(dfu)
+          let selected = workspace.flashDFU?.id == dfu.id
+          let reading = workspace.chipReadings[dfu.id]
+          let dfuStatuses: [DeviceRowStatus] =
+            if selected {
+              [
+                DeviceRowStatus(
+                  text: l10n.tr(.init("devices.status.selectedProbe", defaultValue: "Selected")),
+                  color: ready ? TekmorColor.success : TekmorColor.warning)
+              ]
+            } else if !ready {
+              [
+                DeviceRowStatus(
+                  text: l10n.tr(
+                    .init("devices.status.ambiguousProbe", defaultValue: "Cannot Distinguish")),
+                  color: TekmorColor.warning)
+              ]
+            } else {
+              []
+            }
+          FlatDeviceRow(
+            icon: "cpu",
+            iconColor: ready ? TekmorColor.success : TekmorColor.warning,
+            title: dfu.label,
+            subtitle: dfu.serialNumber ?? String(format: "Registry ID · 0x%llX", dfu.id),
+            connectionID: dfu.id,
+            reading: reading,
+            workspace: workspace,
+            statuses: dfuStatuses
+          ) {
+            HStack(spacing: 8) {
+              readButton(.dfu(dfu))
+              if !selected || workspace.configuration.flash != .dfu {
+                Button(
+                  l10n.tr(
+                    workspace.configuration.flash != .dfu
+                      ? .init("devices.action.useForFlashing", defaultValue: "Use for Flashing")
+                      : .init("devices.action.selectDFU", defaultValue: "Select Device"))
+                ) {
+                  workspace.useDFUForFlashing(dfu)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(!workspace.canStartAction || !ready)
+              }
+            }
+          }
+
+          if index < workspace.dfuDevices.count - 1 {
             HairlineDivider().padding(.leading, 38)
           }
         }

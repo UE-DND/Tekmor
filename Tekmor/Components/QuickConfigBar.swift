@@ -42,9 +42,12 @@ struct QuickConfigBar<Trailing: View>: View {
       }
       FlashMethodInlineMenu(workspace: workspace)
 
-      if workspace.configuration.flash == .swd {
+      switch workspace.configuration.flash {
+      case .swd:
         STLinkProbeInlineMenu(workspace: workspace)
-      } else {
+      case .dfu:
+        DFUDeviceInlineMenu(workspace: workspace)
+      case .uart:
         SerialDeviceInlineMenu(workspace: workspace, forFlashing: true, maxValueWidth: 168)
       }
     }
@@ -58,10 +61,12 @@ struct QuickConfigBar<Trailing: View>: View {
           TargetInlineMenu(workspace: workspace, inOverflow: true)
         }
         FlashMethodInlineMenu(workspace: workspace, inOverflow: true)
-        if workspace.configuration.flash == .swd {
+        switch workspace.configuration.flash {
+        case .swd:
           STLinkProbeInlineMenu(workspace: workspace, inOverflow: true)
-        }
-        if workspace.configuration.flash == .uart {
+        case .dfu:
+          DFUDeviceInlineMenu(workspace: workspace, inOverflow: true)
+        case .uart:
           SerialDeviceInlineMenu(workspace: workspace, forFlashing: true, inOverflow: true)
         }
       } label: {
@@ -211,8 +216,15 @@ struct FlashMethodInlineMenu: View {
   var inOverflow = false
   @Environment(\.l10n) private var l10n
 
+  private var shortLabel: String {
+    switch workspace.configuration.flash {
+    case .swd: "SWD"
+    case .dfu: "DFU"
+    case .uart: "UART"
+    }
+  }
+
   var body: some View {
-    let isSWD = workspace.configuration.flash == .swd
     Menu {
       Picker(
         l10n.tr(.init("quickbar.flash.picker", defaultValue: "Flash Method")),
@@ -232,7 +244,7 @@ struct FlashMethodInlineMenu: View {
       } else {
         InlineMenuTrigger(
           label: l10n.tr(.init("quickbar.flash.label", defaultValue: "Flash")),
-          value: isSWD ? "SWD" : "UART"
+          value: shortLabel
         )
       }
     }
@@ -240,7 +252,7 @@ struct FlashMethodInlineMenu: View {
     .buttonStyle(.plain)
     .menuIndicator(.hidden)
     .fixedSize()
-    .help(isSWD ? "ST-LINK / SWD" : "UART Bootloader")
+    .help(workspace.configuration.flash.title)
   }
 }
 
@@ -254,16 +266,19 @@ struct STLinkProbeInlineMenu: View {
   }
 
   private var triggerValue: String {
+    let base: String
     if let probe = workspace.flashProbe, workspace.probeIssue == nil {
       if workspace.probes.count > 1, let serial = probe.serialNumber {
-        return "\(probe.label) · \(serial.suffix(6))"
+        base = "\(probe.label) · \(serial.suffix(6))"
+      } else {
+        base = probe.label
       }
-      return probe.label
-    }
-    if workspace.probes.isEmpty {
+    } else if workspace.probes.isEmpty {
       return l10n.tr(.init("issue.noSTLink", defaultValue: "No ST-LINK detected"))
+    } else {
+      return l10n.tr(.init("quickbar.probe.select", defaultValue: "Select Probe"))
     }
-    return l10n.tr(.init("quickbar.probe.select", defaultValue: "Select Probe"))
+    return workspace.configuration.flashOptions.swdMode == .underReset ? "\(base) · UR" : base
   }
 
   var body: some View {
@@ -294,6 +309,36 @@ struct STLinkProbeInlineMenu: View {
       }
 
       Divider()
+      Picker(
+        l10n.tr(.init("quickbar.swd.mode", defaultValue: "SWD Mode")),
+        selection: Binding(
+          get: { workspace.configuration.flashOptions.swdMode },
+          set: workspace.setSWDMode
+        )
+      ) {
+        Text(l10n.tr(.init("quickbar.swd.modeNormal", defaultValue: "Normal")))
+          .tag(FlashOptions.SWDConnectMode.normal)
+        Text(l10n.tr(.init("quickbar.swd.modeUnderReset", defaultValue: "Under Reset (UR)")))
+          .tag(FlashOptions.SWDConnectMode.underReset)
+      }
+      .pickerStyle(.menu)
+
+      Picker(
+        l10n.tr(.init("quickbar.swd.frequency", defaultValue: "SWD Frequency")),
+        selection: Binding(
+          get: { workspace.configuration.flashOptions.swdFrequencyKHz },
+          set: workspace.setSWDFrequencyKHz
+        )
+      ) {
+        Text(l10n.tr(.init("quickbar.swd.frequencyAuto", defaultValue: "Auto")))
+          .tag(Int?.none)
+        ForEach(FlashOptions.swdFrequenciesKHz, id: \.self) { freq in
+          Text(formatFrequency(freq)).tag(Optional(freq))
+        }
+      }
+      .pickerStyle(.menu)
+
+      Divider()
       Button {
         workspace.refreshDevices()
       } label: {
@@ -317,7 +362,7 @@ struct STLinkProbeInlineMenu: View {
           value: triggerValue,
           valueColor: hasIssue ? TekmorColor.warning : TekmorColor.textInk,
           dotColor: hasIssue ? TekmorColor.warning : TekmorColor.success,
-          maxValueWidth: 180,
+          maxValueWidth: 190,
           accessibilityTitle: title
         )
       }
@@ -338,6 +383,111 @@ struct STLinkProbeInlineMenu: View {
       return "\(probe.label) · \(serial)"
     }
     return probe.label
+  }
+
+  private func formatFrequency(_ kHz: Int) -> String {
+    if kHz >= 1000 {
+      let mhz = Double(kHz) / 1000.0
+      return kHz % 1000 == 0 ? "\(kHz / 1000) MHz" : String(format: "%.1f MHz", mhz)
+    }
+    return "\(kHz) kHz"
+  }
+}
+
+struct DFUDeviceInlineMenu: View {
+  let workspace: Workspace
+  var inOverflow = false
+  @Environment(\.l10n) private var l10n
+
+  private var title: String {
+    l10n.tr(.init("quickbar.dfu.picker", defaultValue: "USB DFU Device"))
+  }
+
+  private var triggerValue: String {
+    if let dfu = workspace.flashDFU, workspace.dfuIssue == nil {
+      if workspace.dfuDevices.count > 1, let serial = dfu.serialNumber {
+        return "\(dfu.label) · \(serial.suffix(6))"
+      }
+      return dfu.label
+    }
+    if workspace.dfuDevices.isEmpty {
+      return l10n.tr(.init("issue.noDFU", defaultValue: "No STM32 USB DFU device detected"))
+    }
+    return l10n.tr(.init("quickbar.dfu.select", defaultValue: "Select DFU Device"))
+  }
+
+  var body: some View {
+    let hasIssue = workspace.dfuIssue != nil
+    Menu {
+      if workspace.dfuDevices.isEmpty {
+        Text(l10n.tr(.init("issue.noDFU", defaultValue: "No STM32 USB DFU device detected")))
+      } else {
+        ForEach(workspace.dfuDevices) { dfu in
+          let ready = workspace.canIdentify(dfu)
+          let selected = workspace.flashDFU?.id == dfu.id
+          Button {
+            workspace.selectDFU(dfu)
+          } label: {
+            if selected {
+              Label(dfuMenuLabel(dfu), systemImage: "checkmark")
+            } else {
+              Text(dfuMenuLabel(dfu))
+            }
+          }
+          .disabled(!workspace.canStartAction || !ready)
+        }
+      }
+
+      if let dfu = workspace.flashDFU, let chip = workspace.chipReadings[dfu.id]?.chip {
+        Divider()
+        Text("\(chip.title) · \(chip.details)")
+      }
+
+      Divider()
+      Button {
+        workspace.refreshDevices()
+      } label: {
+        Label(
+          l10n.tr(.init("action.refreshDevices", defaultValue: "Refresh Devices")),
+          systemImage: "arrow.clockwise")
+      }
+      Button {
+        workspace.selectSidebarItem(.devices)
+      } label: {
+        Label(
+          l10n.tr(.init("help.openDevices", defaultValue: "Open Devices")),
+          systemImage: "cable.connector")
+      }
+    } label: {
+      if inOverflow {
+        Text(title)
+      } else {
+        InlineMenuTrigger(
+          label: nil,
+          value: triggerValue,
+          valueColor: hasIssue ? TekmorColor.warning : TekmorColor.textInk,
+          dotColor: hasIssue ? TekmorColor.warning : TekmorColor.success,
+          maxValueWidth: 190,
+          accessibilityTitle: title
+        )
+      }
+    }
+    .menuStyle(.button)
+    .buttonStyle(.plain)
+    .menuIndicator(.hidden)
+    .fixedSize()
+    .help(
+      workspace.dfuIssue
+        ?? workspace.flashDFU.map { dfuMenuLabel($0) }
+        ?? l10n.tr(
+          .init("help.dfuDevice", defaultValue: "USB DFU device currently selected for flashing")))
+  }
+
+  private func dfuMenuLabel(_ dfu: DFUDevice) -> String {
+    if let serial = dfu.serialNumber {
+      return "\(dfu.label) · \(serial)"
+    }
+    return dfu.label
   }
 }
 
@@ -386,6 +536,22 @@ struct SerialDeviceInlineMenu: View {
         }
       }
       .pickerStyle(.inline)
+
+      if forFlashing {
+        Divider()
+        Picker(
+          l10n.tr(.init("quickbar.uart.flashBaud", defaultValue: "Bootloader Baud Rate")),
+          selection: Binding(
+            get: { workspace.configuration.flashOptions.uartBaudRate },
+            set: workspace.setUARTFlashBaudRate
+          )
+        ) {
+          ForEach(FlashOptions.uartBaudRates, id: \.self) { rate in
+            Text("\(rate)").tag(rate)
+          }
+        }
+        .pickerStyle(.menu)
+      }
 
       Divider()
       Button {

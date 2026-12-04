@@ -224,11 +224,13 @@ public struct ChipInformation: Equatable, Sendable {
 public enum ChipConnection: Equatable, Sendable {
   case uart(SerialDevice)
   case swd(STLinkProbe)
+  case dfu(DFUDevice)
 
   var flashMethod: FlashMethod {
     switch self {
     case .uart: .uart
     case .swd: .swd
+    case .dfu: .dfu
     }
   }
 
@@ -236,6 +238,7 @@ public enum ChipConnection: Equatable, Sendable {
     switch self {
     case .uart(let device): device.registryID
     case .swd(let probe): probe.id
+    case .dfu(let device): device.id
     }
   }
 
@@ -243,21 +246,27 @@ public enum ChipConnection: Equatable, Sendable {
     switch self {
     case .uart(let device): DeviceDiscovery.serial().contains(device)
     case .swd(let probe): DeviceDiscovery.probes().contains(probe)
+    case .dfu(let device): DeviceDiscovery.dfuDevices().contains(device)
     }
   }
 
   func arguments(
-    probes: [STLinkProbe], confirmedSerial: String? = nil, reuseUART: Bool = false,
-    programming: Bool = false
+    probes: [STLinkProbe], dfuDevices: [DFUDevice] = [], confirmedSerial: String? = nil,
+    reuseUART: Bool = false, programming: Bool = false, options: FlashOptions = FlashOptions()
   ) throws -> [String] {
     switch self {
     case .uart(let device):
-      let arguments = ["-c", "port=\(device.id)", "br=57600"]
+      let arguments = ["-c", "port=\(device.id)", "br=\(options.uartBaudRate)"]
       return reuseUART ? arguments + ["noinit=1"] : arguments
     case .swd(let probe):
-      // Keep reads nonintrusive. For writes, reset and halt so the running
-      // user firmware cannot interfere with the Flash programming operation.
-      let arguments = ["-c", "port=SWD", programming ? "mode=NORMAL" : "mode=HOTPLUG"]
+      // Keep normal reads non-intrusive (HOTPLUG), and reset-halt for writes (NORMAL).
+      // Under Reset (UR) applies to both reads and writes to rescue sleeping or locked chips.
+      let mode =
+        options.swdMode == .underReset ? "UR" : (programming ? "NORMAL" : "HOTPLUG")
+      var arguments = ["-c", "port=SWD", "mode=\(mode)"]
+      if let frequency = options.swdFrequencyKHz {
+        arguments.append("freq=\(frequency)")
+      }
       if let confirmedSerial { return arguments + ["sn=\(confirmedSerial)"] }
       if let serial = probe.serialNumber, probes.filter({ $0.serialNumber == serial }).count == 1 {
         return arguments + ["sn=\(serial)"]
@@ -272,6 +281,24 @@ public enum ChipConnection: Equatable, Sendable {
               bundle: .atURL(Bundle.module.bundleURL))))
       }
       return arguments
+    case .dfu(let device):
+      let arguments = ["-c", "port=USB1"]
+      if let confirmedSerial { return arguments + ["sn=\(confirmedSerial)"] }
+      if let serial = device.serialNumber,
+        dfuDevices.filter({ $0.serialNumber == serial }).count == 1
+      {
+        return arguments + ["sn=\(serial)"]
+      }
+      guard dfuDevices == [device] else {
+        throw TekmorError(
+          TekmorLocalization.core(
+            .init(
+              "core.cube.ambiguousDFU",
+              defaultValue:
+                "Cannot distinguish the selected USB DFU device. Keep only the target board connected.",
+              bundle: .atURL(Bundle.module.bundleURL))))
+      }
+      return arguments
     }
   }
 }
@@ -280,60 +307,72 @@ public struct CubeProgrammer: Sendable {
   private let cli: CubeCLI
   private let isPresent: @Sendable (ChipConnection) -> Bool
   private let probes: @Sendable () -> [STLinkProbe]
+  private let dfuDevices: @Sendable () -> [DFUDevice]
   private let deadline: @Sendable (FlashMethod, Int) -> Duration
   private let resetDeadline: Duration
 
   public init(cli: CubeCLI) {
-    self.init(cli: cli, isPresent: { $0.present() }, probes: DeviceDiscovery.probes)
+    self.init(
+      cli: cli, isPresent: { $0.present() }, probes: DeviceDiscovery.probes,
+      dfuDevices: DeviceDiscovery.dfuDevices)
   }
 
   init(
     cli: CubeCLI, isPresent: @escaping @Sendable (ChipConnection) -> Bool,
     probes: @escaping @Sendable () -> [STLinkProbe],
+    dfuDevices: @escaping @Sendable () -> [DFUDevice] = DeviceDiscovery.dfuDevices,
     deadline: @escaping @Sendable (FlashMethod, Int) -> Duration = FlashDeadline.programming,
     resetDeadline: Duration = .seconds(12)
   ) {
     self.cli = cli
     self.isPresent = isPresent
     self.probes = probes
+    self.dfuDevices = dfuDevices
     self.deadline = deadline
     self.resetDeadline = resetDeadline
   }
 
-  public func read(_ connection: ChipConnection, log: @escaping ToolLog = { _ in }) async throws
-    -> ChipInformation
-  {
-    try await read(connection, confirmedSerial: nil, reuseUART: false, log: log)
+  public func read(
+    _ connection: ChipConnection, options: FlashOptions = FlashOptions(),
+    log: @escaping ToolLog = { _ in }
+  ) async throws -> ChipInformation {
+    try await read(
+      connection, confirmedSerial: nil, reuseUART: false, options: options, log: log)
   }
 
   /// Identifies the target before presenting confirmation, including an already synced UART session.
   public func identifyTarget(
-    _ connection: ChipConnection, log: @escaping ToolLog = { _ in }
+    _ connection: ChipConnection, options: FlashOptions = FlashOptions(),
+    log: @escaping ToolLog = { _ in }
   ) async throws -> ChipInformation {
     do {
-      return try await read(connection, log: log)
+      return try await read(connection, options: options, log: log)
     } catch {
       try Task.checkCancellation()
       guard case .uart = connection, isPresent(connection) else { throw error }
-      return try await read(connection, confirmedSerial: nil, reuseUART: true, log: log)
+      return try await read(
+        connection, confirmedSerial: nil, reuseUART: true, options: options, log: log)
     }
   }
 
   func read(
-    _ connection: ChipConnection, confirming confirmed: ChipInformation?, log: @escaping ToolLog
+    _ connection: ChipConnection, confirming confirmed: ChipInformation?,
+    options: FlashOptions = FlashOptions(), log: @escaping ToolLog
   ) async throws -> ChipInformation {
-    guard let confirmed else { return try await read(connection, log: log) }
+    guard let confirmed else { return try await read(connection, options: options, log: log) }
     let observed = try await read(
-      connection, confirmedSerial: confirmed.probeSerialNumber, reuseUART: true, log: log)
+      connection, confirmedSerial: confirmed.probeSerialNumber, reuseUART: true, options: options,
+      log: log)
     try checkTarget(observed, confirmed: confirmed)
     return observed
   }
 
   private func read(
-    _ connection: ChipConnection, confirmedSerial: String?, reuseUART: Bool, log: @escaping ToolLog
+    _ connection: ChipConnection, confirmedSerial: String?, reuseUART: Bool,
+    options: FlashOptions, log: @escaping ToolLog
   ) async throws -> ChipInformation {
     let result = try await execute(
-      connection, [], confirmedSerial: confirmedSerial, reuseUART: reuseUART,
+      connection, [], confirmedSerial: confirmedSerial, reuseUART: reuseUART, options: options,
       timeout: .seconds(12), log: log)
     let diagnostic = result.output + "\n" + result.errorOutput
     if let problem = diagnostic.split(whereSeparator: \.isNewline).last(where: {
@@ -355,14 +394,14 @@ public struct CubeProgrammer: Sendable {
     var info = try ChipInformation.parseProgrammer(diagnostic)
     if case .uart = connection {
       info.setMeasuredFlashBytes(
-        try? await measureUARTFlash(info.id, connection: connection, log: log))
+        try? await measureUARTFlash(info.id, connection: connection, options: options, log: log))
     }
     try Task.checkCancellation()
     return info
   }
 
   private func measureUARTFlash(
-    _ id: UInt16, connection: ChipConnection, log: @escaping ToolLog
+    _ id: UInt16, connection: ChipConnection, options: FlashOptions, log: @escaping ToolLog
   ) async throws -> Int? {
     // CubeProgrammer may print a device family's default size over UART. Read the
     // factory register when registered by ST, and never use that default for writes.
@@ -378,7 +417,7 @@ public struct CubeProgrammer: Sendable {
     let output = folder.appendingPathComponent("capacity.bin")
     let address = String(format: "0x%08X", register.address)
     let result = try await execute(
-      connection, ["--upload", address, "4", output.path], reuseUART: true,
+      connection, ["--upload", address, "4", output.path], reuseUART: true, options: options,
       timeout: .seconds(10), log: log)
     guard result.succeeded, !Self.reportsError(result.output + result.errorOutput),
       let data = try? Data(contentsOf: output), data.count == 4
@@ -452,7 +491,7 @@ public struct CubeProgrammer: Sendable {
 
   public func write(
     _ image: FirmwareImage, to connection: ChipConnection, confirmed: ChipInformation,
-    log: @escaping ToolLog = { _ in }
+    options: FlashOptions = FlashOptions(), log: @escaping ToolLog = { _ in }
   ) async throws {
     try image.validateInternalFlash(capacity: confirmed.flashBytes)
     let folder = try temporaryDirectory()
@@ -467,12 +506,12 @@ public struct CubeProgrammer: Sendable {
       try image.intelHEX().write(to: snapshot)
       command = ["-w", snapshot.path, "-v"]
     }
-    _ = try await read(connection, confirming: confirmed, log: log)
+    _ = try await read(connection, confirming: confirmed, options: options, log: log)
     let result: CommandResult
     do {
       result = try await execute(
         connection, command, confirmedSerial: confirmed.probeSerialNumber,
-        reuseUART: true, programming: true,
+        reuseUART: true, programming: true, options: options,
         timeout: deadline(connection.flashMethod, image.byteCount), log: log)
     } catch let timeout as CommandTimeout {
       let diagnostic = ChipInformation.plainText(timeout.result?.diagnostic ?? "")
@@ -493,11 +532,12 @@ public struct CubeProgrammer: Sendable {
 
   public func reset(
     _ connection: ChipConnection, confirmed: ChipInformation? = nil,
-    log: @escaping ToolLog = { _ in }
+    options: FlashOptions = FlashOptions(), log: @escaping ToolLog = { _ in }
   ) async throws {
     let result: CommandResult
     do {
-      result = try await resetCommand(connection, confirmed: confirmed, log: log)
+      result = try await resetCommand(
+        connection, confirmed: confirmed, options: options, log: log)
     } catch let timeout as CommandTimeout {
       let diagnostic = ChipInformation.plainText(timeout.result?.diagnostic ?? "")
       throw FlashFailure.timedOut(
@@ -518,7 +558,7 @@ public struct CubeProgrammer: Sendable {
   /// Resets a selected SWD target and requires a positive reset report.
   public func resetTarget(
     _ connection: ChipConnection, confirmed: ChipInformation,
-    log: @escaping ToolLog = { _ in }
+    options: FlashOptions = FlashOptions(), log: @escaping ToolLog = { _ in }
   ) async throws {
     guard case .swd = connection else {
       throw TekmorError(
@@ -527,7 +567,8 @@ public struct CubeProgrammer: Sendable {
             "core.cube.requiresSWD", defaultValue: "Target reset requires ST-LINK / SWD.",
             bundle: .atURL(Bundle.module.bundleURL))))
     }
-    let result = try await resetCommand(connection, confirmed: confirmed, log: log)
+    let result = try await resetCommand(
+      connection, confirmed: confirmed, options: options, log: log)
     guard result.succeeded, Self.reportsReset(result.diagnostic) else {
       throw TekmorError(
         TekmorLocalization.core(
@@ -541,12 +582,12 @@ public struct CubeProgrammer: Sendable {
   /// Erases internal Flash on the selected, previously identified target.
   public func erase(
     _ connection: ChipConnection, confirmed: ChipInformation,
-    log: @escaping ToolLog = { _ in }
+    options: FlashOptions = FlashOptions(), log: @escaping ToolLog = { _ in }
   ) async throws {
-    _ = try await read(connection, confirming: confirmed, log: log)
+    _ = try await read(connection, confirming: confirmed, options: options, log: log)
     let result = try await execute(
       connection, ["-e", "all"], confirmedSerial: confirmed.probeSerialNumber, reuseUART: true,
-      programming: true, timeout: .seconds(90), log: log)
+      programming: true, options: options, timeout: .seconds(90), log: log)
     guard result.succeeded, !Self.reportsError(result.diagnostic),
       result.diagnostic.localizedCaseInsensitiveContains("mass erase successfully achieved")
     else {
@@ -560,11 +601,12 @@ public struct CubeProgrammer: Sendable {
   }
 
   func startUARTApplication(
-    _ connection: ChipConnection, address: UInt64, log: @escaping ToolLog
+    _ connection: ChipConnection, address: UInt64, options: FlashOptions = FlashOptions(),
+    log: @escaping ToolLog
   ) async throws {
     let result = try await execute(
       connection, ["--start", String(format: "0x%08llX", address)], reuseUART: true,
-      timeout: resetDeadline, log: log)
+      options: options, timeout: resetDeadline, log: log)
     guard result.succeeded, !Self.reportsError(result.diagnostic),
       result.diagnostic.localizedCaseInsensitiveContains("start operation achieved successfully")
     else {
@@ -573,6 +615,26 @@ public struct CubeProgrammer: Sendable {
           .init(
             "core.cube.startUnconfirmed",
             defaultValue: "UART application start was not confirmed. Reset the board manually.",
+            bundle: .atURL(Bundle.module.bundleURL))))
+    }
+  }
+
+  func startDFUApplication(
+    _ connection: ChipConnection, address: UInt64, options: FlashOptions = FlashOptions(),
+    log: @escaping ToolLog
+  ) async throws {
+    // Jumping out of USB DFU bootloader naturally disconnects the DFU USB interface.
+    let result = try await execute(
+      connection, ["--start", String(format: "0x%08llX", address)], options: options,
+      allowDisconnect: true, timeout: resetDeadline, log: log)
+    guard result.succeeded, !Self.reportsError(result.diagnostic),
+      result.diagnostic.localizedCaseInsensitiveContains("start operation achieved successfully")
+    else {
+      throw TekmorError(
+        TekmorLocalization.core(
+          .init(
+            "core.cube.dfuStartUnconfirmed",
+            defaultValue: "USB DFU application start was not confirmed. Reset the board manually.",
             bundle: .atURL(Bundle.module.bundleURL))))
     }
   }
@@ -593,17 +655,18 @@ public struct CubeProgrammer: Sendable {
   }
 
   private func resetCommand(
-    _ connection: ChipConnection, confirmed: ChipInformation?, log: @escaping ToolLog
+    _ connection: ChipConnection, confirmed: ChipInformation?, options: FlashOptions,
+    log: @escaping ToolLog
   ) async throws -> CommandResult {
     try await execute(
-      connection, ["-rst"], confirmedSerial: confirmed?.probeSerialNumber,
+      connection, ["-rst"], confirmedSerial: confirmed?.probeSerialNumber, options: options,
       timeout: resetDeadline, log: log)
   }
 
   private func execute(
     _ connection: ChipConnection, _ command: [String], confirmedSerial: String? = nil,
-    reuseUART: Bool = false, programming: Bool = false, timeout: Duration? = nil,
-    log: @escaping ToolLog
+    reuseUART: Bool = false, programming: Bool = false, options: FlashOptions = FlashOptions(),
+    allowDisconnect: Bool = false, timeout: Duration? = nil, log: @escaping ToolLog
   ) async throws -> CommandResult {
     try Task.checkCancellation()
     guard isPresent(connection) else {
@@ -615,13 +678,13 @@ public struct CubeProgrammer: Sendable {
             bundle: .atURL(Bundle.module.bundleURL))))
     }
     let arguments = try connection.arguments(
-      probes: probes(), confirmedSerial: confirmedSerial,
-      reuseUART: reuseUART, programming: programming)
+      probes: probes(), dfuDevices: dfuDevices(), confirmedSerial: confirmedSerial,
+      reuseUART: reuseUART, programming: programming, options: options)
     let result = try await cli.run(
       ["programmer"] + arguments + command,
       timeout: timeout
     ) { log(ChipInformation.plainText($0)) }
-    guard isPresent(connection) else {
+    guard allowDisconnect || isPresent(connection) else {
       throw TekmorError(
         TekmorLocalization.core(
           .init(

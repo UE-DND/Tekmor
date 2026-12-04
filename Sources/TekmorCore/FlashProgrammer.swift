@@ -69,7 +69,7 @@ enum FlashDeadline {
   static func programming(_ method: FlashMethod, _ bytes: Int) -> Duration {
     switch method {
     case .uart: .seconds(max(180, 90 + 2 * ((bytes + 4095) / 4096)))
-    case .swd: .seconds(180 + (bytes + 65535) / 65536)
+    case .swd, .dfu: .seconds(180 + (bytes + 65535) / 65536)
     }
   }
 }

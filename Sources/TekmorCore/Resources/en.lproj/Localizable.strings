@@ -111,4 +111,7 @@
 "core.cube.targetResetUnconfirmed" = "Target reset was not confirmed. Check the log or reset manually.";
 "core.cube.eraseUnconfirmed" = "Full Flash erase was not confirmed. See the log for details.";
 "core.cube.startUnconfirmed" = "UART application start was not confirmed. Reset the board manually.";
+"core.cube.dfuStartUnconfirmed" = "USB DFU application start was not confirmed. Reset the board manually.";
+"core.cube.ambiguousDFU" = "Cannot distinguish the selected USB DFU device. Keep only the target board connected.";
+"core.flash.invalidOptions" = "Select a supported SWD frequency and UART bootloader baud rate.";
 "core.cmake.invalidCacheDirectory" = "Tekmor's build cache directory is invalid.";

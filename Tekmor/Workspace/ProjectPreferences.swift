@@ -8,6 +8,7 @@ struct ProjectPreferences: Codable {
   let configuration: ProjectConfiguration
   let monitorPort: String?
   let flashPort: String?
+  let dfuSerialNumber: String?
   let receiveFormat: SerialFormat
   let sendFormat: SerialFormat
   let lineEnding: SerialLineEnding
@@ -17,6 +18,7 @@ struct ProjectPreferences: Codable {
     configuration: ProjectConfiguration,
     monitorPort: String?,
     flashPort: String?,
+    dfuSerialNumber: String? = nil,
     receiveFormat: SerialFormat = .text,
     sendFormat: SerialFormat = .text,
     lineEnding: SerialLineEnding = .none,
@@ -25,6 +27,7 @@ struct ProjectPreferences: Codable {
     self.configuration = configuration
     self.monitorPort = monitorPort
     self.flashPort = flashPort
+    self.dfuSerialNumber = dfuSerialNumber
     self.receiveFormat = receiveFormat
     self.sendFormat = sendFormat
     self.lineEnding = lineEnding
@@ -32,8 +35,8 @@ struct ProjectPreferences: Codable {
   }
 
   private enum CodingKeys: String, CodingKey {
-    case preset, target, toolchain, mcu, method, baud, parity, stopBits, monitorPort, flashPort
-    case receiveFormat, sendFormat, lineEnding, snippets
+    case preset, target, toolchain, mcu, method, flashOptions, baud, parity, stopBits
+    case monitorPort, flashPort, dfuSerialNumber, receiveFormat, sendFormat, lineEnding, snippets
   }
 
   init(from decoder: any Decoder) throws {
@@ -46,6 +49,8 @@ struct ProjectPreferences: Codable {
     configuration.mcu = try values.decodeIfPresent(String.self, forKey: .mcu)
     configuration.flash =
       try FlashMethod(rawValue: values.decode(String.self, forKey: .method)) ?? .uart
+    configuration.flashOptions =
+      try values.decodeIfPresent(FlashOptions.self, forKey: .flashOptions) ?? FlashOptions()
     configuration.serial.baud = try values.decode(Int.self, forKey: .baud)
     configuration.serial.parity =
       try SerialSettings.Parity(rawValue: values.decode(String.self, forKey: .parity)) ?? .none
@@ -54,6 +59,7 @@ struct ProjectPreferences: Codable {
     self.configuration = configuration
     monitorPort = try values.decodeIfPresent(String.self, forKey: .monitorPort)
     flashPort = try values.decodeIfPresent(String.self, forKey: .flashPort)
+    dfuSerialNumber = try values.decodeIfPresent(String.self, forKey: .dfuSerialNumber)
     receiveFormat = try values.decodeIfPresent(SerialFormat.self, forKey: .receiveFormat) ?? .text
     sendFormat = try values.decodeIfPresent(SerialFormat.self, forKey: .sendFormat) ?? .text
     lineEnding = try values.decodeIfPresent(SerialLineEnding.self, forKey: .lineEnding) ?? .none
@@ -67,11 +73,13 @@ struct ProjectPreferences: Codable {
     try values.encodeIfPresent(configuration.cmake.toolchainFile, forKey: .toolchain)
     try values.encodeIfPresent(configuration.mcu, forKey: .mcu)
     try values.encode(configuration.flash.rawValue, forKey: .method)
+    try values.encode(configuration.flashOptions, forKey: .flashOptions)
     try values.encode(configuration.serial.baud, forKey: .baud)
     try values.encode(configuration.serial.parity.rawValue, forKey: .parity)
     try values.encode(configuration.serial.stopBits, forKey: .stopBits)
     try values.encodeIfPresent(monitorPort, forKey: .monitorPort)
     try values.encodeIfPresent(flashPort, forKey: .flashPort)
+    try values.encodeIfPresent(dfuSerialNumber, forKey: .dfuSerialNumber)
     try values.encode(receiveFormat, forKey: .receiveFormat)
     try values.encode(sendFormat, forKey: .sendFormat)
     try values.encode(lineEnding, forKey: .lineEnding)

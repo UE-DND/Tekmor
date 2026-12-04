@@ -188,6 +188,7 @@ public struct STM32Workflow {
     let cube: CubeCLI
     let expectedMCU: String?
     let confirmedChip: ChipInformation?
+    let options: FlashOptions
   }
 
   private func requireCube(_ context: Context) throws -> CubeCLI {
@@ -205,6 +206,7 @@ public struct STM32Workflow {
     standalone: Bool, context: Context,
     interaction: any Interaction
   ) throws -> FlashTarget {
+    try context.configuration.flashOptions.validate()
     let (connection, _) = try interaction.selectFlashConnection(for: context.configuration.flash)
     if let confirmed = context.confirmedTarget, confirmed.connection != connection {
       throw CubeProgrammer.targetChanged
@@ -212,7 +214,8 @@ public struct STM32Workflow {
     return FlashTarget(
       connection: connection, cube: try requireCube(context),
       expectedMCU: standalone ? nil : context.configuration.mcu,
-      confirmedChip: context.confirmedTarget?.chip)
+      confirmedChip: context.confirmedTarget?.chip,
+      options: context.configuration.flashOptions)
   }
 
   private func flash(
@@ -236,31 +239,50 @@ public struct STM32Workflow {
     interaction: any Interaction, log: @escaping ToolLog
   ) async throws {
     interaction.receive(.stage(.readingChip))
-    let info = try await cube.read(target.connection, confirming: target.confirmedChip, log: log)
+    let info = try await cube.read(
+      target.connection, confirming: target.confirmedChip, options: target.options, log: log)
     interaction.receive(.chipRead(target.connection, info))
     try image.validateInternalFlash(capacity: info.flashBytes)
     try checkMCU(info, expected: target.expectedMCU)
     try await write(interaction: interaction) {
-      try await cube.write(image, to: target.connection, confirmed: info, log: log)
+      try await cube.write(
+        image, to: target.connection, confirmed: info, options: target.options, log: log)
     }
     interaction.receive(.flashProgress(.init(write: .verified)))
     if let capacity = info.flashBytes {
       interaction.receive(
         .firmwareUsage(.init(flashBytes: image.byteCount, flashCapacity: capacity)))
     }
-    if case .swd = target.connection {
+    switch target.connection {
+    case .swd:
       interaction.receive(.stage(.resetting))
-      try await cube.reset(target.connection, confirmed: info, log: log)
+      try await cube.reset(target.connection, confirmed: info, options: target.options, log: log)
       interaction.receive(.flashProgress(.init(write: .verified, reset: .confirmed)))
-    } else if let address = image.applicationStartAddress {
-      interaction.receive(.stage(.startingApplication))
-      do {
-        try await cube.startUARTApplication(target.connection, address: address, log: log)
-        interaction.receive(.applicationStarted)
-      } catch is CancellationError {
-        throw CancellationError()
-      } catch {
-        log(error.localizedDescription + "\n")
+    case .uart:
+      if let address = image.applicationStartAddress {
+        interaction.receive(.stage(.startingApplication))
+        do {
+          try await cube.startUARTApplication(
+            target.connection, address: address, options: target.options, log: log)
+          interaction.receive(.applicationStarted)
+        } catch is CancellationError {
+          throw CancellationError()
+        } catch {
+          log(error.localizedDescription + "\n")
+        }
+      }
+    case .dfu:
+      if let address = image.applicationStartAddress {
+        interaction.receive(.stage(.startingApplication))
+        do {
+          try await cube.startDFUApplication(
+            target.connection, address: address, options: target.options, log: log)
+          interaction.receive(.applicationStarted)
+        } catch is CancellationError {
+          throw CancellationError()
+        } catch {
+          log(error.localizedDescription + "\n")
+        }
       }
     }
   }
@@ -271,28 +293,32 @@ public struct STM32Workflow {
     try await interaction.checkTools(build: false, programmer: true)
     try context.configuration.validate()
     let target = try flashTarget(standalone: false, context: context, interaction: interaction)
-    if !erase, case .uart = target.connection {
-      throw TekmorError(
-        TekmorLocalization.core(
-          .init(
-            "core.cube.requiresSWD", defaultValue: "Target reset requires ST-LINK / SWD.",
-            bundle: .atURL(Bundle.module.bundleURL))))
+    if !erase {
+      guard case .swd = target.connection else {
+        throw TekmorError(
+          TekmorLocalization.core(
+            .init(
+              "core.cube.requiresSWD", defaultValue: "Target reset requires ST-LINK / SWD.",
+              bundle: .atURL(Bundle.module.bundleURL))))
+      }
     }
     let cube = cubeProgrammer(target.cube)
     try await interaction.prepareProgrammerConnection(target.connection)
     interaction.receive(.stage(.readingChip))
-    let info = try await cube.read(target.connection, confirming: target.confirmedChip, log: log)
+    let info = try await cube.read(
+      target.connection, confirming: target.confirmedChip, options: target.options, log: log)
     interaction.receive(.chipRead(target.connection, info))
     try checkMCU(info, expected: target.expectedMCU)
     if erase {
       try Task.checkCancellation()
       interaction.receive(.stage(.erasing))
       defer { interaction.receive(.writeEnded) }
-      try await cube.erase(target.connection, confirmed: info, log: log)
+      try await cube.erase(target.connection, confirmed: info, options: target.options, log: log)
       return .flashErased
     }
     interaction.receive(.stage(.resettingTarget))
-    try await cube.resetTarget(target.connection, confirmed: info, log: log)
+    try await cube.resetTarget(
+      target.connection, confirmed: info, options: target.options, log: log)
     return .targetReset
   }
 

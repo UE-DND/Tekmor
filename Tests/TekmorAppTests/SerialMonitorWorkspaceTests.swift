@@ -275,4 +275,23 @@ struct SerialMonitorWorkspaceTests {
     #expect(workspace.activePane == .serial)
     #expect(fixture.attempts == [device, device])
   }
+
+  @Test func postFlashMonitorRetriesWithoutAnotherHardwareNotification() async throws {
+    let (defaults, suite) = try makeIsolatedDefaults()
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let fixture = SerialFixture()
+    let device = usbPort(14201, registryID: 1)
+    fixture.devices = [device]
+    let workspace = Workspace(
+      preferences: defaults, discoverSerial: { fixture.devices }, discoverProbes: { [] },
+      serialConnector: fixture.connect)
+    workspace.refreshDevices()
+    fixture.failNextOpen = true
+    workspace.schedulePostFlashMonitor(resuming: nil)
+    #expect(fixture.attempts == [device])
+
+    await waitFor { workspace.serialConnected }
+    #expect(workspace.serialConnected)
+    #expect(fixture.attempts == [device, device])
+  }
 }

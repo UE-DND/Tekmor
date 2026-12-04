@@ -111,4 +111,7 @@
 "core.cube.targetResetUnconfirmed" = "未能确认目标已复位。请查看日志或手动复位。";
 "core.cube.eraseUnconfirmed" = "未能确认整片 Flash 已擦除。请查看日志。";
 "core.cube.startUnconfirmed" = "未能确认 UART 应用已启动。请手动复位目标板。";
+"core.cube.dfuStartUnconfirmed" = "未能确认 USB DFU 应用已启动。请手动复位目标板。";
+"core.cube.ambiguousDFU" = "无法区分所选 USB DFU 设备。请只保留目标开发板连接。";
+"core.flash.invalidOptions" = "请选择支持的 SWD 频率和 UART 烧录波特率。";
 "core.cmake.invalidCacheDirectory" = "Tekmor 的构建缓存目录无效。";

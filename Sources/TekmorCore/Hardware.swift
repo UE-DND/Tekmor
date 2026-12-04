@@ -82,6 +82,29 @@ public struct STLinkProbe: Identifiable, Sendable, Equatable {
   }
 }
 
+/// A connected STM32 USB DFU bootloader device (`0x0483:0xDF11`) discovered through USB.
+public struct DFUDevice: Identifiable, Sendable, Equatable {
+  public let id: UInt64
+  public let label: String
+  public let serialNumber: String?
+
+  /// Creates an STM32 USB DFU device descriptor.
+  public init(id: UInt64, label: String, serialNumber: String?) {
+    self.id = id
+    self.label = label
+    self.serialNumber = serialNumber
+  }
+
+  /// Returns whether CubeProgrammer can address this DFU device unambiguously among connected
+  /// DFU devices.
+  public func canIdentify(among devices: [DFUDevice]) -> Bool {
+    devices.count == 1
+      || (serialNumber.map { serial in
+        devices.filter { $0.serialNumber == serial }.count == 1
+      } ?? false)
+  }
+}
+
 public enum DeviceDiscovery {
   public static func serial() -> [SerialDevice] {
     scan(kIOSerialBSDServiceValue) { service in
@@ -113,6 +136,29 @@ public enum DeviceDiscovery {
       }
       return STLinkProbe(id: id, label: name, serialNumber: usableSerial)
     }
+  }
+
+  /// Discovers connected STM32 USB DFU bootloader devices (`VID 0x0483`, `PID 0xDF11`).
+  public static func dfuDevices() -> [DFUDevice] {
+    scan("IOUSBHostDevice") { service -> DFUDevice? in
+      guard (property(service, "idVendor") as? NSNumber)?.intValue == 0x0483,
+        (property(service, "idProduct") as? NSNumber)?.intValue == 0xDF11,
+        let id = registryID(service)
+      else { return nil }
+      let rawName =
+        (property(service, "USB Product Name") as? String)
+        ?? (property(service, "kUSBProductString") as? String)
+      let trimmedName = rawName?.trimmingCharacters(in: .whitespacesAndNewlines)
+      let name = trimmedName.flatMap { $0.isEmpty ? nil : $0 } ?? "STM32 DFU"
+      let rawSerial =
+        (property(service, "USB Serial Number") as? String)
+        ?? (property(service, "kUSBSerialNumberString") as? String)
+      let trimmedSerial = rawSerial?.trimmingCharacters(in: .whitespacesAndNewlines)
+      let usableSerial = trimmedSerial.flatMap {
+        $0.range(of: #"^[a-zA-Z0-9_-]+$"#, options: .regularExpression) == nil ? nil : $0
+      }
+      return DFUDevice(id: id, label: name, serialNumber: usableSerial)
+    }.sorted { $0.id < $1.id }
   }
 
   private static func scan<T>(_ service: String, map: (io_service_t) -> T?) -> [T] {
@@ -185,6 +231,112 @@ public enum DeviceDiscovery {
         }
         return (true, trimmed?.isEmpty == false ? trimmed : nil, identity)
       }
+    }
+  }
+}
+
+/// Observes IOKit USB and serial arrival/removal events and emits debounced notifications.
+public final class DeviceMonitor: Sendable {
+  private final class CallbackBox: @unchecked Sendable {
+    let queue: DispatchQueue
+    let onChange: @Sendable () -> Void
+    var pendingWork: DispatchWorkItem?
+    var active = true
+
+    init(queue: DispatchQueue, onChange: @escaping @Sendable () -> Void) {
+      self.queue = queue
+      self.onChange = onChange
+    }
+
+    func scheduleNotification() {
+      guard active else { return }
+      pendingWork?.cancel()
+      let work = DispatchWorkItem { [weak self] in
+        guard let self, self.active else { return }
+        self.pendingWork = nil
+        self.onChange()
+      }
+      pendingWork = work
+      queue.asyncAfter(deadline: .now() + .milliseconds(150), execute: work)
+    }
+  }
+
+  private struct Resources: @unchecked Sendable {
+    var port: IONotificationPortRef?
+    var iterators: [io_iterator_t] = []
+    var context: Unmanaged<CallbackBox>?
+  }
+
+  private let queue = DispatchQueue(label: "app.tekmor.deviceMonitor")
+  private let resources = Mutex(Resources())
+
+  /// Starts observing IOKit serial and USB attach/detach notifications.
+  public init(onChange: @escaping @Sendable () -> Void) {
+    guard let port = IONotificationPortCreate(kIOMainPortDefault) else { return }
+    IONotificationPortSetDispatchQueue(port, queue)
+    let box = CallbackBox(queue: queue, onChange: onChange)
+    let context = Unmanaged.passRetained(box)
+    let pointer = context.toOpaque()
+    var iterators: [io_iterator_t] = []
+
+    let callback: IOServiceMatchingCallback = { refcon, iterator in
+      DeviceMonitor.drain(iterator)
+      guard let refcon else { return }
+      let box = Unmanaged<CallbackBox>.fromOpaque(refcon).takeUnretainedValue()
+      box.scheduleNotification()
+    }
+
+    for service in [kIOSerialBSDServiceValue, "IOUSBHostDevice"] {
+      for event in [kIOFirstMatchNotification, kIOTerminatedNotification] {
+        guard let matching = IOServiceMatching(service) else { continue }
+        var iterator: io_iterator_t = 0
+        let status = IOServiceAddMatchingNotification(
+          port, event, matching, callback, pointer, &iterator)
+        if status == KERN_SUCCESS {
+          Self.drain(iterator)
+          iterators.append(iterator)
+        }
+      }
+    }
+
+    resources.withLock { state in
+      state.port = port
+      state.iterators = iterators
+      state.context = context
+    }
+  }
+
+  /// Stops receiving IOKit notifications and releases underlying system resources.
+  public func stop() {
+    let released = resources.withLock { state -> Resources in
+      let current = state
+      state = Resources()
+      return current
+    }
+    for iterator in released.iterators {
+      IOObjectRelease(iterator)
+    }
+    if let port = released.port {
+      IONotificationPortSetDispatchQueue(port, nil)
+      IONotificationPortDestroy(port)
+    }
+    if let context = released.context {
+      queue.async {
+        let box = context.takeRetainedValue()
+        box.active = false
+        box.pendingWork?.cancel()
+        box.pendingWork = nil
+      }
+    }
+  }
+
+  deinit { stop() }
+
+  private static func drain(_ iterator: io_iterator_t) {
+    while true {
+      let service = IOIteratorNext(iterator)
+      if service == 0 { return }
+      IOObjectRelease(service)
     }
   }
 }

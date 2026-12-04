@@ -84,9 +84,22 @@ struct MainSplitView: View {
       guard workspace.hasConsoleContent, workspace.activePane != .buildLog else { return "" }
       return workspace.activePane.title(using: l10n)
     case .devices:
-      return workspace.connectedDeviceCount > 0
-        ? "\(l10n.tr(.init("devices.subtitle.serialCount", defaultValue: "\(workspace.devices.count) serial ports"))) · \(l10n.tr(.init("devices.subtitle.probeCount", defaultValue: "\(workspace.probes.count) probes")))"
-        : ""
+      guard workspace.connectedDeviceCount > 0 else { return "" }
+      var parts = [
+        l10n.tr(
+          .init(
+            "devices.subtitle.serialCount", defaultValue: "\(workspace.devices.count) serial ports")
+        ),
+        l10n.tr(
+          .init("devices.subtitle.probeCount", defaultValue: "\(workspace.probes.count) probes")),
+      ]
+      if !workspace.dfuDevices.isEmpty {
+        parts.append(
+          l10n.tr(
+            .init(
+              "devices.subtitle.dfuCount", defaultValue: "\(workspace.dfuDevices.count) DFU")))
+      }
+      return parts.joined(separator: " · ")
     case .tools:
       return ""
     }

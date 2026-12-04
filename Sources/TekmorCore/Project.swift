@@ -9,10 +9,70 @@ public struct TekmorError: LocalizedError, Sendable {
 }
 
 public enum FlashMethod: String, CaseIterable, Sendable, Identifiable {
-  case uart, swd
+  case uart, swd, dfu
 
   public var id: String { rawValue }
-  public var title: String { self == .uart ? "UART Bootloader" : "ST-LINK / SWD" }
+  public var title: String {
+    switch self {
+    case .uart: "UART Bootloader"
+    case .swd: "ST-LINK / SWD"
+    case .dfu: "USB DFU"
+    }
+  }
+}
+
+/// Connection parameters passed to STM32CubeProgrammer for SWD and UART operations.
+public struct FlashOptions: Equatable, Codable, Sendable {
+  /// SWD connection strategy used when reading, programming, or erasing targets.
+  public enum SWDConnectMode: String, CaseIterable, Identifiable, Codable, Sendable {
+    case normal
+    case underReset
+
+    public var id: String { rawValue }
+    /// The `mode=` parameter value passed to `STM32_Programmer_CLI`.
+    public var cliValue: String { self == .underReset ? "UR" : "NORMAL" }
+  }
+
+  /// Supported SWD frequencies in kHz (`nil` lets ST-LINK auto-select its default clock).
+  public static let swdFrequenciesKHz = [4000, 1800, 950, 480, 240, 125]
+
+  /// Supported UART ROM bootloader baud rates.
+  public static let uartBaudRates = [57600, 115200, 230400, 460800]
+
+  public var swdMode: SWDConnectMode
+  public var swdFrequencyKHz: Int?
+  public var uartBaudRate: Int
+
+  /// Creates flash connection options with safe defaults.
+  public init(
+    swdMode: SWDConnectMode = .normal,
+    swdFrequencyKHz: Int? = nil,
+    uartBaudRate: Int = 57600
+  ) {
+    self.swdMode = swdMode
+    self.swdFrequencyKHz = swdFrequencyKHz
+    self.uartBaudRate = uartBaudRate
+  }
+
+  /// Validates that selected SWD frequency and UART bootloader baud rate are supported.
+  public func validate() throws {
+    if let frequency = swdFrequencyKHz, !Self.swdFrequenciesKHz.contains(frequency) {
+      throw TekmorError(
+        TekmorLocalization.core(
+          .init(
+            "core.flash.invalidOptions",
+            defaultValue: "Select a supported SWD frequency and UART bootloader baud rate.",
+            bundle: .atURL(Bundle.module.bundleURL))))
+    }
+    guard Self.uartBaudRates.contains(uartBaudRate) else {
+      throw TekmorError(
+        TekmorLocalization.core(
+          .init(
+            "core.flash.invalidOptions",
+            defaultValue: "Select a supported SWD frequency and UART bootloader baud rate.",
+            bundle: .atURL(Bundle.module.bundleURL))))
+    }
+  }
 }
 
 public struct SerialSettings: Equatable, Sendable {
@@ -70,6 +130,7 @@ public struct ProjectConfiguration: Equatable, Sendable {
   public var mcu: String?
   public var cmake = CMakeSettings()
   public var flash = FlashMethod.uart
+  public var flashOptions = FlashOptions()
   public var serial = SerialSettings()
 
   public init() {}
@@ -114,6 +175,7 @@ public struct ProjectConfiguration: Equatable, Sendable {
               bundle: .atURL(Bundle.module.bundleURL))))
       }
     }
+    try flashOptions.validate()
     try serial.validate()
   }
 

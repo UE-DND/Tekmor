@@ -395,7 +395,10 @@ final class Workspace {
   private(set) var targets: [String] = []
   private(set) var devices: [SerialDevice] = []
   private(set) var probes: [STLinkProbe] = []
+  private(set) var dfuDevices: [DFUDevice] = []
   private(set) var selectedProbeID: UInt64?
+  private(set) var selectedDFUID: UInt64?
+  private var preferredDFUSerialNumber: String?
   private(set) var chipReadings = ChipReadings()
   private(set) var chipHintKeys: [UInt64: LocalizedStringResource] = [:]
   private(set) var cubeVersion: String?
@@ -472,11 +475,13 @@ final class Workspace {
   @ObservationIgnored private let preferences: UserDefaults
   @ObservationIgnored private let discoverSerial: () -> [SerialDevice]
   @ObservationIgnored private let discoverProbes: () -> [STLinkProbe]
+  @ObservationIgnored private let discoverDFU: () -> [DFUDevice]
   @ObservationIgnored private let serialConnector: SerialConnector
   @ObservationIgnored private let workflow = STM32Workflow()
   @ObservationIgnored private var hardwareSelection = HardwareAutoSelection()
   @ObservationIgnored private var hasCompletedHardwareScan = false
   @ObservationIgnored private var operation: Task<Void, Never>?
+  @ObservationIgnored private var operationTarget: ChipConnection?
   @ObservationIgnored private var restoringProjectPreferences = false
   @ObservationIgnored private var targetDiscovery: Task<Void, Never>?
   @ObservationIgnored private var targetDiscoveryID = UUID()
@@ -487,6 +492,15 @@ final class Workspace {
   }
   @ObservationIgnored private var postFlashMonitor:
     (port: PostFlashPort, expires: ContinuousClock.Instant)?
+  {
+    didSet {
+      if postFlashMonitor == nil {
+        postFlashMonitorRetry?.cancel()
+        postFlashMonitorRetry = nil
+      }
+    }
+  }
+  @ObservationIgnored private var postFlashMonitorRetry: Task<Void, Never>?
   @ObservationIgnored private var pendingAutoReconnect: SerialDevice?
   @ObservationIgnored private var serialReconnectTask: Task<Void, Never>?
   @ObservationIgnored private var serialReconnectDevice: SerialDevice?
@@ -508,6 +522,7 @@ final class Workspace {
     preferences defaults: UserDefaults = .standard,
     discoverSerial: @escaping () -> [SerialDevice] = DeviceDiscovery.serial,
     discoverProbes: @escaping () -> [STLinkProbe] = DeviceDiscovery.probes,
+    discoverDFU: @escaping () -> [DFUDevice] = DeviceDiscovery.dfuDevices,
     serialConnector: @escaping SerialConnector = {
       try SerialConnection(device: $0, settings: $1, receive: $2, disconnected: $3)
     }
@@ -515,6 +530,7 @@ final class Workspace {
     preferences = defaults
     self.discoverSerial = discoverSerial
     self.discoverProbes = discoverProbes
+    self.discoverDFU = discoverDFU
     self.serialConnector = serialConnector
     terminalUsesManagedTools = defaults.bool(forKey: "terminalUsesManagedTools")
     projectSortOrder =
@@ -711,8 +727,37 @@ final class Workspace {
     return nil
   }
 
+  var flashDFU: DFUDevice? {
+    if let serialNumber = preferredDFUSerialNumber {
+      let matches = dfuDevices.filter { $0.serialNumber == serialNumber }
+      return matches.count == 1 ? matches.first : nil
+    }
+    if dfuDevices.count == 1 { return dfuDevices.first }
+    return dfuDevices.first { $0.id == selectedDFUID }
+  }
+
+  var dfuIssue: String? {
+    guard configuration.flash == .dfu else { return nil }
+    if dfuDevices.isEmpty {
+      return l10n.tr(.init("issue.noDFU", defaultValue: "No STM32 USB DFU device detected"))
+    }
+    guard let dfu = flashDFU else {
+      return l10n.tr(
+        .init("issue.selectDFU", defaultValue: "Select a USB DFU device for flashing"))
+    }
+    if dfuDevices.count > 1, !canIdentify(dfu) {
+      return l10n.tr(
+        .init(
+          "issue.ambiguousDFU",
+          defaultValue:
+            "Cannot distinguish selected USB DFU device; keep only the target board connected"))
+    }
+    return nil
+  }
+
   var flashSelectionIssue: String? {
     if configuration.flash == .swd { return probeIssue }
+    if configuration.flash == .dfu { return dfuIssue }
     guard selectedFlashSerial == nil else { return nil }
     if devices.isEmpty {
       return l10n.tr(.init("issue.noSerialPort", defaultValue: "No serial port detected"))
@@ -804,7 +849,7 @@ final class Workspace {
     guard hasCheckedCube else { return 0 }
     return (cubeVersion == nil ? 1 : 0) + bundleRows.filter { !$0.installed }.count
   }
-  var connectedDeviceCount: Int { devices.count + probes.count }
+  var connectedDeviceCount: Int { devices.count + probes.count + dfuDevices.count }
   var isDefaultToolDirectory: Bool {
     toolDirectory.standardizedFileURL == CubeInstallation.defaultDirectory.standardizedFileURL
   }
@@ -871,6 +916,8 @@ final class Workspace {
       expectedMCUDraft = nextConfiguration.mcu ?? ""
       serialPath = saved?.monitorPort
       flashSerialPath = saved?.flashPort
+      preferredDFUSerialNumber = saved?.dfuSerialNumber
+      selectedDFUID = nil
       if let saved {
         applyRestoredSerialPreferences(
           receiveFormat: saved.receiveFormat, sendFormat: saved.sendFormat,
@@ -930,6 +977,8 @@ final class Workspace {
     expectedMCUDraft = ""
     serialPath = preferences.string(forKey: "monitorSerialPath")
     flashSerialPath = preferences.string(forKey: "flashSerialPath")
+    preferredDFUSerialNumber = nil
+    selectedDFUID = nil
     restoreStandaloneSerialPreferences()
     hardwareSelection.resetOverrides()
     refreshDevices()
@@ -963,6 +1012,24 @@ final class Workspace {
   func setProjectTint(_ tint: ProjectFolder.Tint, for path: String) {
     guard let index = projectFolders.firstIndex(where: { $0.path == path }) else { return }
     projectFolders[index].tint = tint
+  }
+
+  func setSWDMode(_ mode: FlashOptions.SWDConnectMode) {
+    guard canStartAction, configuration.flashOptions.swdMode != mode else { return }
+    configuration.flashOptions.swdMode = mode
+  }
+
+  func setSWDFrequencyKHz(_ frequency: Int?) {
+    guard canStartAction, configuration.flashOptions.swdFrequencyKHz != frequency else { return }
+    if let frequency, !FlashOptions.swdFrequenciesKHz.contains(frequency) { return }
+    configuration.flashOptions.swdFrequencyKHz = frequency
+  }
+
+  func setUARTFlashBaudRate(_ baudRate: Int) {
+    guard canStartAction, FlashOptions.uartBaudRates.contains(baudRate),
+      configuration.flashOptions.uartBaudRate != baudRate
+    else { return }
+    configuration.flashOptions.uartBaudRate = baudRate
   }
 
   func chooseCMakeToolchain() {
@@ -1074,7 +1141,8 @@ final class Workspace {
       guard currentTarget == connection else { throw TekmorError(changedTargetMessage) }
       monitor = await releaseUARTMonitor(for: connection)
       try Task.checkCancellation()
-      let chip = try await cube.identifyTarget(connection, log: logger(token: operationID))
+      let chip = try await cube.identifyTarget(
+        connection, options: configuration.flashOptions, log: logger(token: operationID))
       try Task.checkCancellation()
       guard hardwareConfirmation?.id == confirmation.id else { return }
       receive(.chipRead(connection, chip))
@@ -1126,6 +1194,11 @@ final class Workspace {
       selectedProbeID = probe.id
       hardwareSelection.recordManualFlashMethod(.swd)
       configuration.flash = .swd
+    case .dfu(let device):
+      guard dfuDevices.contains(device), canIdentify(device) else { return }
+      rememberDFU(device)
+      hardwareSelection.recordManualFlashMethod(.dfu)
+      configuration.flash = .dfu
     }
     hardwareConfirmation = HardwareConfirmation(
       id: confirmation.id, action: confirmation.action, connection: connection,
@@ -1137,6 +1210,8 @@ final class Workspace {
     case .uart(let port): port.displayName
     case .swd(let probe):
       [probe.label, probe.serialNumber].compactMap { $0 }.joined(separator: " · ")
+    case .dfu(let device):
+      [device.label, device.serialNumber].compactMap { $0 }.joined(separator: " · ")
     }
   }
 
@@ -1145,6 +1220,7 @@ final class Workspace {
     switch configuration.flash {
     case .uart: return selectedFlashSerial.map(ChipConnection.uart)
     case .swd: return flashProbe.map(ChipConnection.swd)
+    case .dfu: return flashDFU.map(ChipConnection.dfu)
     }
   }
 
@@ -1285,8 +1361,16 @@ final class Workspace {
 
   // MARK: - Build, Flash & Install Tasks
 
-  func start(_ action: Action, confirmedTarget: STM32Workflow.ConfirmedTarget? = nil) {
+  func start(
+    _ action: Action, confirmedTarget: STM32Workflow.ConfirmedTarget? = nil,
+    targetConnection: ChipConnection? = nil
+  ) {
     guard canStartAction else { return }
+    let expectedTarget = confirmedTarget?.connection ?? targetConnection
+    if let expectedTarget, expectedTarget != currentTarget {
+      reportError(changedTargetMessage)
+      return
+    }
     let isTool = action.isToolAction
     switch action {
     case .installCube, .installBundle, .prepareAllTools:
@@ -1306,6 +1390,16 @@ final class Workspace {
     case .flash(_, _, let standalone):
       guard canChooseFirmware, standalone ? confirmedTarget != nil : expectedMCUIssue == nil
       else { return }
+    }
+    switch action {
+    case .run, .flash, .resetTarget, .eraseFlash:
+      guard let target = expectedTarget ?? currentTarget else {
+        reportError(flashSelectionIssue ?? changedTargetMessage)
+        return
+      }
+      operationTarget = target
+    default:
+      break
     }
     let shouldResumeDiscovery: Bool
     switch action {
@@ -1368,6 +1462,7 @@ final class Workspace {
         writing = false
         toolActivity = nil
         activeFlashConnection = nil
+        operationTarget = nil
         pausedUARTMonitor = nil
         operation = nil
         refreshDevices()
@@ -1430,20 +1525,24 @@ final class Workspace {
 
   private func refreshDevices(autoSelect: Bool) {
     applyDiscoveredHardware(
-      devices: discoverSerial(), probes: discoverProbes(), autoSelect: autoSelect)
+      devices: discoverSerial(), probes: discoverProbes(), dfuDevices: discoverDFU(),
+      autoSelect: autoSelect)
   }
 
   func applyDiscoveredHardware(
-    devices updated: [SerialDevice], probes adapters: [STLinkProbe], autoSelect: Bool = true
+    devices updated: [SerialDevice], probes adapters: [STLinkProbe],
+    dfuDevices dfu: [DFUDevice] = [], autoSelect: Bool = true
   ) {
     if updated != devices { devices = updated }
     if adapters != probes { probes = adapters }
+    if dfu != dfuDevices { dfuDevices = dfu }
 
-    let connected = Set(devices.map(\.registryID) + probes.map(\.id))
+    let connected = Set(devices.map(\.registryID) + probes.map(\.id) + dfuDevices.map(\.id))
     chipReadings.retainConnections(connected)
     chipHintKeys = chipHintKeys.filter { connected.contains($0.key) }
     if let activeChipConnection, !connected.contains(activeChipConnection.id) { chipTask?.cancel() }
     if let selectedProbeID, !connected.contains(selectedProbeID) { self.selectedProbeID = nil }
+    if let selectedDFUID, !connected.contains(selectedDFUID) { self.selectedDFUID = nil }
 
     if autoSelect {
       var scope: HardwareAutoSelection.Scope = []
@@ -1456,19 +1555,27 @@ final class Workspace {
           flashMethod: configuration.flash,
           monitorPort: serialPath,
           flashPort: flashSerialPath,
-          selectedProbeID: selectedProbeID
+          selectedProbeID: selectedProbeID,
+          selectedDFUID: selectedDFUID
         )
-        let resolved = hardwareSelection.resolve(
+        var resolved = hardwareSelection.resolve(
           state: previous,
           devices: devices,
           probes: probes,
+          dfuDevices: dfuDevices,
           scope: scope,
           monitorConnected: serialConnected
         )
+        if preferredDFUSerialNumber != nil {
+          resolved.selectedDFUID = flashDFU?.id
+        }
         if resolved.monitorPort != serialPath { serialPath = resolved.monitorPort }
         if resolved.flashPort != flashSerialPath { flashSerialPath = resolved.flashPort }
         if resolved.selectedProbeID != selectedProbeID {
           selectedProbeID = resolved.selectedProbeID
+        }
+        if resolved.selectedDFUID != selectedDFUID {
+          selectedDFUID = resolved.selectedDFUID
         }
         if resolved.flashMethod != configuration.flash {
           configuration.flash = resolved.flashMethod
@@ -1497,6 +1604,12 @@ final class Workspace {
             .init(
               "notice.autoSwitchedSWD",
               defaultValue: "Switched flash method to ST-LINK / SWD")))
+      case .dfu:
+        flashNotice(
+          l10n.tr(
+            .init(
+              "notice.autoSwitchedDFU",
+              defaultValue: "Switched flash method to USB DFU")))
       case .uart:
         flashNotice(
           l10n.tr(
@@ -1512,6 +1625,14 @@ final class Workspace {
           .init(
             "notice.autoSelectedProbe",
             defaultValue: "Selected probe \(probe.label)")))
+      return
+    }
+    if resolved.selectedDFUID != previous.selectedDFUID, let dfu = flashDFU {
+      flashNotice(
+        l10n.tr(
+          .init(
+            "notice.autoSelectedDFU",
+            defaultValue: "Selected USB DFU device \(dfu.label)")))
       return
     }
     if resolved.monitorPort != previous.monitorPort, let device = selectedSerial {
@@ -1537,8 +1658,36 @@ final class Workspace {
     scheduleChipRead()
   }
 
+  func useProbeForFlashing(_ probe: STLinkProbe) {
+    guard canStartAction, probes.contains(probe), canIdentify(probe) else { return }
+    selectedProbeID = probe.id
+    setFlashMethod(.swd)
+  }
+
   func canIdentify(_ probe: STLinkProbe) -> Bool {
     probe.canIdentify(among: probes)
+  }
+
+  func selectDFU(_ device: DFUDevice) {
+    guard canStartAction, dfuDevices.contains(device), canIdentify(device) else { return }
+    rememberDFU(device)
+    scheduleChipRead()
+  }
+
+  func useDFUForFlashing(_ device: DFUDevice) {
+    guard canStartAction, dfuDevices.contains(device), canIdentify(device) else { return }
+    rememberDFU(device)
+    setFlashMethod(.dfu)
+  }
+
+  private func rememberDFU(_ device: DFUDevice) {
+    selectedDFUID = device.id
+    preferredDFUSerialNumber = device.serialNumber
+    saveProjectPreferences()
+  }
+
+  func canIdentify(_ device: DFUDevice) -> Bool {
+    device.canIdentify(among: dfuDevices)
   }
 
   func canReadChip(_ connection: ChipConnection) -> Bool {
@@ -1551,11 +1700,23 @@ final class Workspace {
   }
 
   func readChip(_ connection: ChipConnection) {
+    readChip(connection, options: configuration.flashOptions)
+  }
+
+  private func readChip(_ connection: ChipConnection, options: FlashOptions) {
     guard canReadChip(connection) else { return }
     if case .swd(let probe) = connection, !canIdentify(probe) {
       let message = LocalizedStringResource(
         "chip.ambiguousProbe",
         defaultValue: "Cannot distinguish probes. Keep only the target ST-LINK connected.")
+      chipHintKeys[connection.id] = message
+      chipReadings[connection.id] = .failed(l10n.tr(message))
+      return
+    }
+    if case .dfu(let device) = connection, !canIdentify(device) {
+      let message = LocalizedStringResource(
+        "chip.ambiguousDFU",
+        defaultValue: "Cannot distinguish USB DFU devices. Keep only the target board connected.")
       chipHintKeys[connection.id] = message
       chipReadings[connection.id] = .failed(l10n.tr(message))
       return
@@ -1582,7 +1743,7 @@ final class Workspace {
             self.l10n.tr(.init("cube.installInTools", defaultValue: "Install CubeCLI in Tools.")))
         }
         let info = try await CubeProgrammer(cli: cli).read(
-          connection, log: self.logger(token: self.operationID))
+          connection, options: options, log: self.logger(token: self.operationID))
         try Task.checkCancellation()
         if connection.present() {
           self.chipHintKeys.removeValue(forKey: connection.id)
@@ -1605,11 +1766,15 @@ final class Workspace {
 
   private func scheduleChipRead() {
     guard canStartAction, chipTask == nil else { return }
-    // Only probe SWD automatically (HOTPLUG is non-intrusive); UART probing sends 0x7F and is on-demand.
-    let connections = probes.filter(canIdentify).map(ChipConnection.swd)
+    // Probe SWD (HOTPLUG) and USB DFU bootloader automatically; UART probing sends 0x7F and is on-demand.
+    let connections =
+      probes.filter(canIdentify).map(ChipConnection.swd)
+      + dfuDevices.filter(canIdentify).map(ChipConnection.dfu)
+    var options = configuration.flashOptions
+    options.swdMode = .normal
     for connection in connections where canReadChip(connection) {
       if chipReadings.shouldRead(connection.id, toolsReady: programmerAvailable) {
-        readChip(connection)
+        readChip(connection, options: options)
         if chipTask != nil { return }
       }
     }
@@ -2260,9 +2425,10 @@ final class Workspace {
     case .built(let artifact):
       statusState = .buildComplete(artifact.lastPathComponent)
     case .flashed:
-      if case .uart = activeFlashConnection {
+      switch activeFlashConnection {
+      case .uart, .dfu:
         statusState = uartApplicationStarted ? .verifiedAndStarted : .verifiedNeedsReset
-      } else {
+      case .swd, nil:
         statusState = .verifiedAndReset
       }
       if autoMonitorAfterFlash {
@@ -2280,10 +2446,23 @@ final class Workspace {
 
   func schedulePostFlashMonitor(resuming device: SerialDevice?) {
     guard autoMonitorAfterFlash else { return }
+    postFlashMonitorRetry?.cancel()
     postFlashMonitor = (
       device.map(PostFlashPort.previousDevice) ?? .selected, .now + .seconds(10)
     )
     attemptPostFlashMonitor()
+    guard postFlashMonitor != nil else { return }
+    postFlashMonitorRetry = Task { [weak self] in
+      while !Task.isCancelled {
+        do {
+          try await Task.sleep(for: .milliseconds(500))
+        } catch {
+          return
+        }
+        guard let self, !Task.isCancelled else { return }
+        self.refreshDevices()
+      }
+    }
   }
 
   private func attemptPostFlashMonitor() {
@@ -2526,6 +2705,7 @@ final class Workspace {
       configuration: configuration,
       monitorPort: serialPath,
       flashPort: flashSerialPath,
+      dfuSerialNumber: preferredDFUSerialNumber,
       receiveFormat: output.serialFormat,
       sendFormat: serialCommand.format,
       lineEnding: serialCommand.lineEnding,
@@ -2691,6 +2871,9 @@ extension Workspace: STM32Workflow.Interaction {
     connection: ChipConnection, probeCount: Int
   ) {
     refreshDevices(autoSelect: false)
+    if let operationTarget, operationTarget != currentTarget {
+      throw TekmorError(changedTargetMessage)
+    }
     if let issue = flashSelectionIssue { throw TekmorError(issue) }
     guard let connection = currentTarget, method == configuration.flash else {
       throw TekmorError(changedTargetMessage)

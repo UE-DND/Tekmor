@@ -1022,6 +1022,22 @@
         }
       }
     },
+    "chip.ambiguousDFU" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cannot distinguish USB DFU devices. Keep only the target board connected."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法区分 USB DFU 设备，请只保留目标开发板连接。"
+          }
+        }
+      }
+    },
     "chip.ambiguousProbe" : {
       "localizations" : {
         "en" : {
@@ -1775,6 +1791,22 @@
         }
       }
     },
+    "devices.action.selectDFU" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select Device"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择设备"
+          }
+        }
+      }
+    },
     "devices.action.selectProbe" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1824,6 +1856,22 @@
         }
       }
     },
+    "devices.empty.dfu" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No STM32 USB DFU devices detected (BOOT0 high / USB bootloader mode, VID 0x0483 PID 0xDF11)."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未检测到 STM32 USB DFU 设备（需将 BOOT0 拉高进入 USB Bootloader 模式，VID 0x0483 PID 0xDF11）。"
+          }
+        }
+      }
+    },
     "devices.empty.serialGeneric" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1869,6 +1917,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在读取芯片信息…"
+          }
+        }
+      }
+    },
+    "devices.section.dfu" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "USB DFU Devices"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "USB DFU 设备"
           }
         }
       }
@@ -1986,6 +2050,34 @@
         }
       }
     },
+    "devices.subtitle.dfuCount" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld DFU"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld DFU"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 个 DFU"
+          }
+        }
+      }
+    },
     "devices.subtitle.probeCount" : {
       "localizations" : {
         "en" : {
@@ -2054,6 +2146,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未读到 Flash 容量"
+          }
+        }
+      }
+    },
+    "devices.warning.multipleDFU" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Multiple STM32 USB DFU devices detected. Keep only the target board connected before DFU flashing."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "检测到多个 STM32 USB DFU 设备。DFU 烧录前请只保留目标开发板连接。"
           }
         }
       }
@@ -2283,6 +2391,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "复制全部输出"
+          }
+        }
+      }
+    },
+    "help.dfuDevice" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "USB DFU device currently selected for flashing"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前用于烧录的 USB DFU 设备"
           }
         }
       }
@@ -3004,6 +3128,22 @@
         }
       }
     },
+    "issue.ambiguousDFU" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cannot distinguish selected USB DFU device; keep only the target board connected"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法区分所选 USB DFU 设备，请只保留目标开发板连接"
+          }
+        }
+      }
+    },
     "issue.ambiguousSTLink" : {
       "localizations" : {
         "en" : {
@@ -3016,6 +3156,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "无法区分所选 ST-LINK，请只保留目标探针"
+          }
+        }
+      }
+    },
+    "issue.noDFU" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No STM32 USB DFU device detected"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未检测到 STM32 USB DFU 设备"
           }
         }
       }
@@ -3048,6 +3204,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未检测到 ST-LINK"
+          }
+        }
+      }
+    },
+    "issue.selectDFU" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select a USB DFU device for flashing"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请选择用于烧录的 USB DFU 设备"
           }
         }
       }
@@ -3230,6 +3402,22 @@
         }
       }
     },
+    "notice.autoSelectedDFU" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selected USB DFU device %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已自动选择 USB DFU 设备 %@"
+          }
+        }
+      }
+    },
     "notice.autoSelectedFlashPort" : {
       "localizations" : {
         "en" : {
@@ -3274,6 +3462,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已自动选择串口 %@"
+          }
+        }
+      }
+    },
+    "notice.autoSwitchedDFU" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switched flash method to USB DFU"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已自动切换烧录方式为 USB DFU"
           }
         }
       }
@@ -3626,6 +3830,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "项目配置"
+          }
+        }
+      }
+    },
+    "quickbar.dfu.picker" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "USB DFU Device"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "USB DFU 设备"
+          }
+        }
+      }
+    },
+    "quickbar.dfu.select" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select DFU Device"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择 DFU 设备"
           }
         }
       }
@@ -4049,6 +4285,86 @@
         }
       }
     },
+    "quickbar.swd.frequency" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SWD Frequency"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SWD 频率"
+          }
+        }
+      }
+    },
+    "quickbar.swd.frequencyAuto" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动"
+          }
+        }
+      }
+    },
+    "quickbar.swd.mode" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SWD Mode"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SWD 连接模式"
+          }
+        }
+      }
+    },
+    "quickbar.swd.modeNormal" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Normal"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正常连接"
+          }
+        }
+      }
+    },
+    "quickbar.swd.modeUnderReset" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Under Reset (UR)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "复位下连接 (UR)"
+          }
+        }
+      }
+    },
     "quickbar.target.discovering" : {
       "localizations" : {
         "en" : {
@@ -4166,6 +4482,22 @@
     },
     "RX HEX" : {
 
+    },
+    "quickbar.uart.flashBaud" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bootloader Baud Rate"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "烧录波特率"
+          }
+        }
+      }
     },
     "serial.command.hex" : {
       "localizations" : {
@@ -6333,6 +6665,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "跟随输出"
+          }
+        }
+      }
+    },
+    "statusBar.guidance.connectDFU" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect USB DFU device"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请连接 USB DFU 设备"
           }
         }
       }

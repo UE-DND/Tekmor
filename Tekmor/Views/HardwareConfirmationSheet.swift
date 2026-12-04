@@ -42,6 +42,7 @@ struct HardwareConfirmationSheet: View {
 
   private var selectableTargets: [ChipConnection] {
     workspace.probes.filter(workspace.canIdentify).map(ChipConnection.swd)
+      + workspace.dfuDevices.filter(workspace.canIdentify).map(ChipConnection.dfu)
       + workspace.devices.map(ChipConnection.uart)
   }
 

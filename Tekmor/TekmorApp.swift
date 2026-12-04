@@ -19,9 +19,19 @@ struct TekmorApp: App {
         .frame(minWidth: 880, minHeight: 560)
         .task {
           guard !Workspace.isHostingAppTests else { return }
+          workspace.refreshDevices()
+          let monitor = DeviceMonitor {
+            Task { @MainActor in
+              workspace.refreshDevices()
+            }
+          }
+          defer { monitor.stop() }
           while !Task.isCancelled {
+            let interval: Duration =
+              workspace.isWaitingSerialReconnect ? .seconds(2) : .seconds(10)
+            try? await Task.sleep(for: interval)
+            guard !Task.isCancelled else { break }
             workspace.refreshDevices()
-            try? await Task.sleep(for: .seconds(2))
           }
         }
     }

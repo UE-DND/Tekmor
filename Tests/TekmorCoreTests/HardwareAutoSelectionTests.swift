@@ -441,3 +441,55 @@ private func stlink(_ id: UInt64, serial: String? = "066EFF1234") -> STLinkProbe
   #expect(!ProjectConfiguration.isValidMCU("STM32F407-TEST"))
   #expect(!ProjectConfiguration.isValidMCU(""))
 }
+
+@Test func autoSelectionPrioritizesSWDOverDFUOverUARTAndHandlesMultiDFU() {
+  var selector = HardwareAutoSelection()
+  let serial = SerialDevice(
+    id: "/dev/cu.usbserial-3110", label: "cu.usbserial-3110", registryID: 1, isUSB: true)
+  let dfu1 = DFUDevice(id: 50, label: "STM32 BOOTLOADER", serialNumber: "DFU001")
+  let dfu2 = DFUDevice(id: 51, label: "STM32 BOOTLOADER", serialNumber: "DFU002")
+  let probe = STLinkProbe(id: 60, label: "STM32 STLink", serialNumber: "ST001")
+
+  // Serial + DFU -> switches to DFU and selects sole DFU device.
+  let dfuPreferred = selector.resolve(
+    state: HardwareAutoSelection.State(
+      flashMethod: .uart, monitorPort: nil, flashPort: nil, selectedProbeID: nil,
+      selectedDFUID: nil),
+    devices: [serial], probes: [], dfuDevices: [dfu1])
+  #expect(dfuPreferred.flashMethod == .dfu)
+  #expect(dfuPreferred.selectedDFUID == dfu1.id)
+  #expect(dfuPreferred.monitorPort == serial.id)
+
+  // Plugging in ST-LINK alongside DFU -> upgrades to SWD.
+  let swdPreferred = selector.resolve(
+    state: dfuPreferred, devices: [serial], probes: [probe], dfuDevices: [dfu1])
+  #expect(swdPreferred.flashMethod == .swd)
+  #expect(swdPreferred.selectedProbeID == probe.id)
+
+  // Manual switch back to DFU persists across polls while ST-LINK stays connected.
+  selector.recordManualFlashMethod(.dfu)
+  let manualDFU = selector.resolve(
+    state: HardwareAutoSelection.State(
+      flashMethod: .dfu, monitorPort: serial.id, flashPort: serial.id, selectedProbeID: probe.id,
+      selectedDFUID: dfu1.id),
+    devices: [serial], probes: [probe], dfuDevices: [dfu1])
+  #expect(manualDFU.flashMethod == .dfu)
+
+  // Unplugging DFU while manual DFU is empty falls back to SWD.
+  let fallback = selector.resolve(
+    state: manualDFU, devices: [serial], probes: [probe], dfuDevices: [])
+  #expect(fallback.flashMethod == .swd)
+  #expect(fallback.selectedDFUID == nil)
+
+  // Two identifiable DFU devices do not guess when none selected.
+  let multiDFU = selector.resolve(
+    state: HardwareAutoSelection.State(
+      flashMethod: .dfu, monitorPort: nil, flashPort: nil, selectedProbeID: nil,
+      selectedDFUID: nil),
+    devices: [], probes: [], dfuDevices: [dfu1, dfu2])
+  #expect(multiDFU.selectedDFUID == nil)
+  #expect(dfu1.canIdentify(among: [dfu1, dfu2]))
+  #expect(
+    !DFUDevice(id: 52, label: "STM32 DFU", serialNumber: nil).canIdentify(
+      among: [dfu1, DFUDevice(id: 52, label: "STM32 DFU", serialNumber: nil)]))
+}

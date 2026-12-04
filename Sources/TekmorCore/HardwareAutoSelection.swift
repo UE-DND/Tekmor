@@ -1,7 +1,8 @@
 import Foundation
 
-/// Resolves automatic serial port, ST-LINK probe, and flash method selections as hardware connects
-/// or disconnects, while respecting explicit user overrides until relevant hardware changes.
+/// Resolves automatic serial port, ST-LINK probe, USB DFU device, and flash method selections as
+/// hardware connects or disconnects, while respecting explicit user overrides until relevant
+/// hardware changes.
 public struct HardwareAutoSelection: Sendable {
   /// The current user-facing hardware selections managed by the workspace.
   public struct State: Equatable, Sendable {
@@ -9,15 +10,18 @@ public struct HardwareAutoSelection: Sendable {
     public var monitorPort: String?
     public var flashPort: String?
     public var selectedProbeID: UInt64?
+    public var selectedDFUID: UInt64?
 
     /// Creates a hardware selection state snapshot.
     public init(
-      flashMethod: FlashMethod, monitorPort: String?, flashPort: String?, selectedProbeID: UInt64?
+      flashMethod: FlashMethod, monitorPort: String?, flashPort: String?, selectedProbeID: UInt64?,
+      selectedDFUID: UInt64? = nil
     ) {
       self.flashMethod = flashMethod
       self.monitorPort = monitorPort
       self.flashPort = flashPort
       self.selectedProbeID = selectedProbeID
+      self.selectedDFUID = selectedDFUID
     }
   }
 
@@ -47,6 +51,7 @@ public struct HardwareAutoSelection: Sendable {
     var devicePaths: Set<String>
     var usbRegistryIDs: Set<UInt64>
     var probeIDs: Set<UInt64>
+    var dfuIDs: Set<UInt64>
   }
 
   private enum FlashMethodPreference: Equatable, Sendable {
@@ -103,6 +108,7 @@ public struct HardwareAutoSelection: Sendable {
     state: State,
     devices: [SerialDevice],
     probes: [STLinkProbe],
+    dfuDevices: [DFUDevice] = [],
     scope: Scope = .all,
     monitorConnected: Bool = false
   ) -> State {
@@ -111,6 +117,7 @@ public struct HardwareAutoSelection: Sendable {
     let usbDevices = devices.filter(\.isUSB)
     let usbRegistryIDs = Set(usbDevices.map(\.registryID))
     let probeIDs = Set(probes.map(\.id))
+    let dfuIDs = Set(dfuDevices.map(\.id))
 
     if scope.contains(.monitor) {
       let baseline = monitorBaseline
@@ -156,6 +163,14 @@ public struct HardwareAutoSelection: Sendable {
         baseline.map { old in
           old.probeIDs.subtracting(probeIDs)
         } ?? []
+      let addedDFU =
+        baseline.map { old in
+          dfuDevices.filter { !old.dfuIDs.contains($0.id) }
+        } ?? []
+      let removedDFU =
+        baseline.map { old in
+          old.dfuIDs.subtracting(dfuIDs)
+        } ?? []
 
       next.flashPort = resolveSerialPort(
         current: next.flashPort,
@@ -173,22 +188,34 @@ public struct HardwareAutoSelection: Sendable {
         addedProbes: addedProbes
       )
 
+      next.selectedDFUID = resolveDFUID(
+        current: next.selectedDFUID,
+        dfuDevices: dfuDevices,
+        dfuIDs: dfuIDs,
+        addedDFU: addedDFU
+      )
+
       let hasSWD = !probes.isEmpty
+      let hasDFU = !dfuDevices.isEmpty
       let hasSelectedFlashSerial = next.flashPort.map { devicePaths.contains($0) } ?? false
       let hasUART = hasSelectedFlashSerial || !usbDevices.isEmpty
 
       next.flashMethod = resolveFlashMethod(
         current: next.flashMethod,
         hasSWD: hasSWD,
+        hasDFU: hasDFU,
         hasUART: hasUART,
         addedProbes: addedProbes,
         removedProbes: removedProbes,
+        addedDFU: addedDFU,
+        removedDFU: removedDFU,
         addedUSB: addedUSB,
         removedDevicePaths: removedDevicePaths
       )
 
       flashBaseline = FlashBaseline(
-        devicePaths: devicePaths, usbRegistryIDs: usbRegistryIDs, probeIDs: probeIDs)
+        devicePaths: devicePaths, usbRegistryIDs: usbRegistryIDs, probeIDs: probeIDs,
+        dfuIDs: dfuIDs)
     }
 
     return next
@@ -251,12 +278,33 @@ public struct HardwareAutoSelection: Sendable {
     return nil
   }
 
+  private func resolveDFUID(
+    current: UInt64?,
+    dfuDevices: [DFUDevice],
+    dfuIDs: Set<UInt64>,
+    addedDFU: [DFUDevice]
+  ) -> UInt64? {
+    if let current, dfuIDs.contains(current) {
+      return current
+    }
+    if dfuDevices.count == 1 {
+      return dfuDevices[0].id
+    }
+    if addedDFU.count == 1, addedDFU[0].canIdentify(among: dfuDevices) {
+      return addedDFU[0].id
+    }
+    return nil
+  }
+
   private mutating func resolveFlashMethod(
     current: FlashMethod,
     hasSWD: Bool,
+    hasDFU: Bool,
     hasUART: Bool,
     addedProbes: [STLinkProbe],
     removedProbes: Set<UInt64>,
+    addedDFU: [DFUDevice],
+    removedDFU: Set<UInt64>,
     addedUSB: [SerialDevice],
     removedDevicePaths: Set<String>
   ) -> FlashMethod {
@@ -267,37 +315,106 @@ public struct HardwareAutoSelection: Sendable {
           flashMethodPreference = nil
           return .swd
         }
-        if !removedDevicePaths.isEmpty, !hasUART, hasSWD {
+        if !addedDFU.isEmpty {
           flashMethodPreference = nil
-          return .swd
+          return .dfu
+        }
+        if !removedDevicePaths.isEmpty, !hasUART {
+          if hasSWD {
+            flashMethodPreference = nil
+            return .swd
+          }
+          if hasDFU {
+            flashMethodPreference = nil
+            return .dfu
+          }
         }
         return .uart
       case .manual(.swd):
-        if !removedProbes.isEmpty || !addedUSB.isEmpty, !hasSWD, hasUART {
-          flashMethodPreference = nil
-          return .uart
+        if !removedProbes.isEmpty || !addedDFU.isEmpty || !addedUSB.isEmpty, !hasSWD {
+          if hasDFU {
+            flashMethodPreference = nil
+            return .dfu
+          }
+          if hasUART {
+            flashMethodPreference = nil
+            return .uart
+          }
         }
         return .swd
+      case .manual(.dfu):
+        if !addedProbes.isEmpty {
+          flashMethodPreference = nil
+          return .swd
+        }
+        if !removedDFU.isEmpty || !addedUSB.isEmpty, !hasDFU {
+          if hasSWD {
+            flashMethodPreference = nil
+            return .swd
+          }
+          if hasUART {
+            flashMethodPreference = nil
+            return .uart
+          }
+        }
+        return .dfu
       case .saved(.uart):
         if !addedProbes.isEmpty {
           flashMethodPreference = nil
           return .swd
         }
-        if !hasUART, hasSWD {
+        if !addedDFU.isEmpty {
           flashMethodPreference = nil
-          return .swd
+          return .dfu
+        }
+        if !hasUART {
+          if hasSWD {
+            flashMethodPreference = nil
+            return .swd
+          }
+          if hasDFU {
+            flashMethodPreference = nil
+            return .dfu
+          }
         }
         return .uart
       case .saved(.swd):
-        if !hasSWD, hasUART {
+        if !addedDFU.isEmpty, !hasSWD {
           flashMethodPreference = nil
-          return .uart
+          return .dfu
+        }
+        if !hasSWD {
+          if hasDFU {
+            flashMethodPreference = nil
+            return .dfu
+          }
+          if hasUART {
+            flashMethodPreference = nil
+            return .uart
+          }
         }
         return .swd
+      case .saved(.dfu):
+        if !addedProbes.isEmpty {
+          flashMethodPreference = nil
+          return .swd
+        }
+        if !hasDFU {
+          if hasSWD {
+            flashMethodPreference = nil
+            return .swd
+          }
+          if hasUART {
+            flashMethodPreference = nil
+            return .uart
+          }
+        }
+        return .dfu
       }
     }
 
     if hasSWD { return .swd }
+    if hasDFU { return .dfu }
     if hasUART { return .uart }
     return current
   }
