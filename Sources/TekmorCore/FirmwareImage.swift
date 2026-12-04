@@ -184,6 +184,34 @@ public struct FirmwareImage: Sendable {
     String(format: "0x%08llX–0x%08llX", range.lowerBound, range.upperBound - 1)
   }
 
+  /// Exports a contiguous raw binary image spanning from the lowest to highest load address,
+  /// filling gaps between segments with `fillByte` (defaults to `0xFF`, erased Flash).
+  public func flatBinary(fillByte: UInt8 = 0xFF) throws -> (baseAddress: UInt64, data: Data) {
+    guard let first = segments.first, let last = segments.last else {
+      throw TekmorError(
+        TekmorLocalization.core(
+          .init(
+            "core.image.noWritableData", defaultValue: "Firmware contains no writable data.",
+            bundle: .atURL(Bundle.module.bundleURL))))
+    }
+    let span = last.range.upperBound - first.address
+    guard span > 0, span <= 64 * 1024 * 1024 else {
+      throw TekmorError(
+        TekmorLocalization.core(
+          .init(
+            "core.image.invalidSegments",
+            defaultValue:
+              "Firmware contains empty segments, overlapping addresses, or a 32-bit address overflow.",
+            bundle: .atURL(Bundle.module.bundleURL))))
+    }
+    var output = Data(repeating: fillByte, count: Int(span))
+    for segment in segments {
+      let start = Int(segment.address - first.address)
+      output.replaceSubrange(start..<(start + segment.bytes.count), with: segment.bytes)
+    }
+    return (first.address, output)
+  }
+
   public func intelHEX() -> Data {
     var output = Data()
     var upperAddress: UInt64?

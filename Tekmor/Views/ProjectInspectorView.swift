@@ -145,10 +145,28 @@ struct ProjectInspectorView: View {
 
   private func artifactSection(_ artifact: URL) -> some View {
     VStack(alignment: .leading, spacing: 10) {
-      HStack {
+      HStack(spacing: 4) {
         sectionTitle(
           l10n.tr(.init("inspector.recentArtifact", defaultValue: "Latest Firmware Artifact")))
         Spacer()
+        Menu {
+          Button(l10n.tr(.init("action.exportHEX", defaultValue: "Export as Intel HEX (.hex)…"))) {
+            workspace.exportArtifact(as: .hex)
+          }
+          Button(l10n.tr(.init("action.exportBIN", defaultValue: "Export as Raw Binary (.bin)…"))) {
+            workspace.exportArtifact(as: .bin)
+          }
+        } label: {
+          Image(systemName: "square.and.arrow.up")
+        }
+        .menuStyle(.button)
+        .buttonStyle(TekmorIconButtonStyle())
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(!workspace.canExportArtifact)
+        .help(
+          l10n.tr(.init("help.exportArtifact", defaultValue: "Export firmware as .hex or .bin")))
+
         Button(action: workspace.revealArtifact) {
           Image(systemName: "folder")
         }
@@ -172,9 +190,15 @@ struct ProjectInspectorView: View {
           l10n.tr(
             workspace.firmwareRAMBytes != nil && workspace.firmwareFlashBytes != nil
               ? .init("inspector.flashLoad", defaultValue: "Flash Load")
-              : .init("inspector.firmwareData", defaultValue: "Firmware Data")),
-          value: workspace.formatBytes(workspace.firmwareFlashBytes ?? byteCount)
-        )
+              : .init("inspector.firmwareData", defaultValue: "Firmware Data"))
+        ) {
+          HStack(spacing: 5) {
+            Text(workspace.formatBytes(workspace.firmwareFlashBytes ?? byteCount))
+            if let delta = workspace.firmwareFlashDelta, delta != 0 {
+              deltaLabel(delta)
+            }
+          }
+        }
         .font(.system(size: 11.5))
         .foregroundStyle(TekmorColor.textSecondary)
       }
@@ -222,9 +246,15 @@ struct ProjectInspectorView: View {
 
       if let ram = workspace.firmwareRAMBytes {
         LabeledContent(
-          l10n.tr(.init("inspector.staticRAM", defaultValue: "RAM (.data + .bss)")),
-          value: workspace.formatBytes(ram)
-        )
+          l10n.tr(.init("inspector.staticRAM", defaultValue: "RAM (.data + .bss)"))
+        ) {
+          HStack(spacing: 5) {
+            Text(workspace.formatBytes(ram))
+            if let delta = workspace.firmwareRAMDelta, delta != 0 {
+              deltaLabel(delta)
+            }
+          }
+        }
         .font(.system(size: 11.5))
         .foregroundStyle(TekmorColor.textSecondary)
         VStack(alignment: .leading, spacing: 5) {
@@ -240,6 +270,12 @@ struct ProjectInspectorView: View {
 
     }
     .padding(14)
+  }
+
+  private func deltaLabel(_ delta: Int) -> some View {
+    Text("(\(workspace.formatSignedBytesDelta(delta)))")
+      .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+      .foregroundStyle(delta > 0 ? TekmorColor.warning : TekmorColor.success)
   }
 
   private func sectionTitle(_ title: String) -> some View {

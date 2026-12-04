@@ -46,6 +46,11 @@ final class Workspace {
     }
   }
 
+  enum FirmwareExportFormat {
+    case hex
+    case bin
+  }
+
   struct OptionBytesSession: Identifiable {
     let id = UUID()
     let connection: ChipConnection
@@ -488,6 +493,8 @@ final class Workspace {
   private(set) var firmwareByteCount: Int?
   private(set) var firmwareFlashBytes: Int?
   private(set) var firmwareRAMBytes: Int?
+  private(set) var firmwareFlashDelta: Int?
+  private(set) var firmwareRAMDelta: Int?
   private(set) var firmwareSections: [FirmwareSection] = []
   private(set) var firmwareRanges: [Range<UInt64>] = []
   private(set) var toolDirectory: URL
@@ -504,6 +511,8 @@ final class Workspace {
   @ObservationIgnored private var operation: Task<Void, Never>?
   @ObservationIgnored private var operationTarget: ChipConnection?
   private var optionBytesTask: Task<Void, Never>?
+  @ObservationIgnored private var previousProjectBuildSizes: [String: (flash: Int?, ram: Int?)] =
+    [:]
   @ObservationIgnored private var restoringProjectPreferences = false
   @ObservationIgnored private var targetDiscovery: Task<Void, Never>?
   @ObservationIgnored private var targetDiscoveryID = UUID()
@@ -687,6 +696,7 @@ final class Workspace {
   var canInspectOptionBytes: Bool {
     canUseProgrammer && (currentTarget.map(canInspectOptionBytes(for:)) ?? false)
   }
+  var canExportArtifact: Bool { lastArtifact != nil && !choosingFile }
 
   private var normalizedExpectedMCU: String {
     expectedMCUDraft.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
@@ -2380,13 +2390,20 @@ final class Workspace {
     firmwareByteCount = nil
     firmwareFlashBytes = nil
     firmwareRAMBytes = nil
+    firmwareFlashDelta = nil
+    firmwareRAMDelta = nil
     firmwareSections = []
     firmwareRanges = []
   }
 
-  private func refreshArtifactDetails(_ file: URL, address: UInt64?) {
+  private func refreshArtifactDetails(
+    _ file: URL, address: UInt64?, trackBuildDelta: Bool = false
+  ) {
     clearArtifactDetails()
     let token = artifactReadID
+    let deltaKey =
+      trackBuildDelta
+      ? project.map { "\($0.path)::\(configuration.cmake.target ?? file.lastPathComponent)" } : nil
     Task { [weak self] in
       let image = try? await Task.detached(priority: .userInitiated) {
         try FirmwareImage(file: file, binaryAddress: address)
@@ -2397,7 +2414,67 @@ final class Workspace {
       self.firmwareRAMBytes = image?.staticRAMBytes
       self.firmwareSections = image?.sections ?? []
       self.firmwareRanges = image?.ranges ?? []
+      if let deltaKey {
+        let currentFlash = image?.internalFlashBytes ?? image?.byteCount
+        let currentRAM = image?.staticRAMBytes
+        if let previous = self.previousProjectBuildSizes[deltaKey] {
+          if let currentFlash, let prevFlash = previous.flash {
+            self.firmwareFlashDelta = currentFlash - prevFlash
+          }
+          if let currentRAM, let prevRAM = previous.ram {
+            self.firmwareRAMDelta = currentRAM - prevRAM
+          }
+        }
+        self.previousProjectBuildSizes[deltaKey] = (currentFlash, currentRAM)
+      }
     }
+  }
+
+  func exportArtifact(as format: FirmwareExportFormat) {
+    guard canExportArtifact, let artifact = lastArtifact else { return }
+    let binaryAddress = standaloneImage?.file == artifact ? standaloneImage?.address : nil
+    let stem = artifact.deletingPathExtension().lastPathComponent
+    let ext = format == .hex ? "hex" : "bin"
+    let dialog = NSSavePanel()
+    dialog.allowedContentTypes = [UTType(filenameExtension: ext) ?? .data]
+    dialog.nameFieldStringValue = "\(stem).\(ext)"
+    chooseFile(using: dialog) { destination in
+      do {
+        let result: (data: Data, baseAddress: UInt64?) = try await Task.detached(
+          priority: .userInitiated
+        ) {
+          let image = try FirmwareImage(file: artifact, binaryAddress: binaryAddress)
+          switch format {
+          case .hex:
+            return (image.intelHEX(), nil)
+          case .bin:
+            let binary = try image.flatBinary()
+            return (binary.data, binary.baseAddress)
+          }
+        }.value
+        try result.data.write(to: destination, options: .atomic)
+        if let base = result.baseAddress {
+          let addrText = String(format: "0x%08llX", base)
+          self.flashNotice(
+            self.l10n.tr(
+              .init(
+                "notice.exportedBinary",
+                defaultValue: "Exported \(destination.lastPathComponent) (\(addrText))")))
+        } else {
+          self.flashNotice(
+            self.l10n.tr(
+              .init(
+                "notice.exportedFile", defaultValue: "Exported \(destination.lastPathComponent)")))
+        }
+      } catch {
+        self.reportError(error.localizedDescription)
+      }
+    }
+  }
+
+  func formatSignedBytesDelta(_ delta: Int) -> String {
+    let prefix = delta > 0 ? "+" : (delta < 0 ? "−" : "")
+    return prefix + formatBytes(abs(delta))
   }
 
   func revealArtifact() {
@@ -3035,7 +3112,7 @@ extension Workspace: STM32Workflow.Interaction {
       configuration.cmake.target = selected
     case .builtArtifact(let artifact, let usage):
       lastArtifact = artifact
-      refreshArtifactDetails(artifact, address: nil)
+      refreshArtifactDetails(artifact, address: nil, trackBuildDelta: true)
       standaloneImage = nil
       lastFirmwareUsage = usage
     case .selectedImage(let file, let address, let standalone):

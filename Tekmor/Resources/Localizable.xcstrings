@@ -508,6 +508,38 @@
         }
       }
     },
+    "action.exportBIN" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Export as Raw Binary (.bin)…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "导出为纯二进制 (.bin)…"
+          }
+        }
+      }
+    },
+    "action.exportHEX" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Export as Intel HEX (.hex)…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "导出为 Intel HEX (.hex)…"
+          }
+        }
+      }
+    },
     "action.findNext" : {
       "localizations" : {
         "en" : {
@@ -2475,6 +2507,22 @@
         }
       }
     },
+    "help.exportArtifact" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Export firmware as .hex or .bin"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将固件导出为 .hex 或 .bin 文件"
+          }
+        }
+      }
+    },
     "help.exportLog" : {
       "localizations" : {
         "en" : {
@@ -3686,6 +3734,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已复制全部串口输出"
+          }
+        }
+      }
+    },
+    "notice.exportedBinary" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exported %@ (%@)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已导出 %@（%@）"
           }
         }
       }

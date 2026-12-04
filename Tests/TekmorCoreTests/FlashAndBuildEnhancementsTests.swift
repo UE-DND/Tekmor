@@ -103,6 +103,19 @@ import Testing
   #expect(!parsedUnknown.isReadProtected)
 }
 
+@Test func exportsFlatBinaryWithGapFilling() throws {
+  let hex = """
+    :020000040800F2
+    :02000000AABB99
+    :02000600CCDD4F
+    :00000001FF
+    """
+  let image = try FirmwareImage(data: Data(hex.utf8), format: "hex")
+  let exported = try image.flatBinary(fillByte: 0xFF)
+  #expect(exported.baseAddress == 0x0800_0000)
+  #expect(exported.data == Data([0xAA, 0xBB, 0xFF, 0xFF, 0xFF, 0xFF, 0xCC, 0xDD]))
+}
+
 @Test func nonPresetCMakeBuildUsesSelectedBuildTypeAndDistinctCacheDirectories() async throws {
   let root = URL.temporaryDirectory.appendingPathComponent("TekmorBuildType-\(UUID())")
   let project = root.appendingPathComponent("project")
