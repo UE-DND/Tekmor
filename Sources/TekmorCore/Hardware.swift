@@ -4,20 +4,48 @@ import IOKit
 import IOKit.serial
 import Synchronization
 
+/// A discovered macOS serial callout device (`/dev/cu.*`).
 public struct SerialDevice: Identifiable, Sendable, Equatable {
   public let id: String
   public let label: String
   public let registryID: UInt64
+  /// Whether this serial port is backed by a USB device in the I/O Registry.
+  public let isUSB: Bool
 
+  /// Creates a serial device descriptor.
+  public init(id: String, label: String, registryID: UInt64, isUSB: Bool = false) {
+    self.id = id
+    self.label = label
+    self.registryID = registryID
+    self.isUSB = isUSB
+  }
+
+  /// Returns whether both descriptors refer to the same physical or callout serial port.
   public func isSamePort(as other: SerialDevice) -> Bool {
     registryID == other.registryID || id == other.id
   }
 }
 
+/// A connected ST-LINK debug probe discovered through USB.
 public struct STLinkProbe: Identifiable, Sendable, Equatable {
   public let id: UInt64
   public let label: String
   public let serialNumber: String?
+
+  /// Creates an ST-LINK probe descriptor.
+  public init(id: UInt64, label: String, serialNumber: String?) {
+    self.id = id
+    self.label = label
+    self.serialNumber = serialNumber
+  }
+
+  /// Returns whether CubeProgrammer can address this probe unambiguously among connected probes.
+  public func canIdentify(among probes: [STLinkProbe]) -> Bool {
+    probes.count == 1
+      || (serialNumber.map { serial in
+        probes.filter { $0.serialNumber == serial }.count == 1
+      } ?? false)
+  }
 }
 
 public enum DeviceDiscovery {
@@ -29,7 +57,7 @@ public enum DeviceDiscovery {
         let id = registryID(service)
       else { return nil }
       let name = URL(filePath: path).lastPathComponent
-      return SerialDevice(id: path, label: name, registryID: id)
+      return SerialDevice(id: path, label: name, registryID: id, isUSB: isUSBBacked(service))
     }.sorted { $0.id < $1.id }
   }
 
@@ -73,6 +101,28 @@ public enum DeviceDiscovery {
   private static func registryID(_ service: io_service_t) -> UInt64? {
     var id: UInt64 = 0
     return IORegistryEntryGetRegistryEntryID(service, &id) == KERN_SUCCESS ? id : nil
+  }
+
+  private static func isUSBBacked(_ service: io_service_t) -> Bool {
+    var iterator: io_iterator_t = 0
+    guard
+      IORegistryEntryCreateIterator(
+        service, kIOServicePlane,
+        IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents),
+        &iterator
+      ) == KERN_SUCCESS
+    else { return false }
+    defer { IOObjectRelease(iterator) }
+    while true {
+      let parent = IOIteratorNext(iterator)
+      if parent == 0 { return false }
+      defer { IOObjectRelease(parent) }
+      if IOObjectConformsTo(parent, "IOUSBHostDevice") != 0
+        || IOObjectConformsTo(parent, "IOUSBDevice") != 0
+      {
+        return true
+      }
+    }
   }
 }
 

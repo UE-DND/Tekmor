@@ -1,0 +1,279 @@
+import Foundation
+
+/// Resolves automatic serial port, ST-LINK probe, and flash method selections as hardware connects
+/// or disconnects, while respecting explicit user overrides until relevant hardware changes.
+public struct HardwareAutoSelection: Sendable {
+  /// The current user-facing hardware selections managed by the workspace.
+  public struct State: Equatable, Sendable {
+    public var flashMethod: FlashMethod
+    public var monitorPort: String?
+    public var flashPort: String?
+    public var selectedProbeID: UInt64?
+
+    /// Creates a hardware selection state snapshot.
+    public init(
+      flashMethod: FlashMethod, monitorPort: String?, flashPort: String?, selectedProbeID: UInt64?
+    ) {
+      self.flashMethod = flashMethod
+      self.monitorPort = monitorPort
+      self.flashPort = flashPort
+      self.selectedProbeID = selectedProbeID
+    }
+  }
+
+  /// Controls which selection domains may be updated automatically on a given scan.
+  public struct Scope: OptionSet, Sendable {
+    public let rawValue: Int
+
+    /// Creates a scope option set from a raw bitmask.
+    public init(rawValue: Int) {
+      self.rawValue = rawValue
+    }
+
+    /// Allows updating the serial monitor listening port.
+    public static let monitor = Self(rawValue: 1 << 0)
+    /// Allows updating flash method, UART flash port, and ST-LINK probe selection.
+    public static let flash = Self(rawValue: 1 << 1)
+    /// Allows updating all hardware selections.
+    public static let all: Self = [.monitor, .flash]
+  }
+
+  private struct SerialBaseline: Sendable {
+    var devicePaths: Set<String>
+    var usbRegistryIDs: Set<UInt64>
+  }
+
+  private struct FlashBaseline: Sendable {
+    var devicePaths: Set<String>
+    var usbRegistryIDs: Set<UInt64>
+    var probeIDs: Set<UInt64>
+  }
+
+  private var monitorBaseline: SerialBaseline?
+  private var flashBaseline: FlashBaseline?
+  private var suppressMonitorAutoSelect = false
+  private var suppressFlashPortAutoSelect = false
+  private var manualFlashMethod: FlashMethod?
+
+  /// Creates an empty hardware auto-selection tracker.
+  public init() {}
+
+  /// Clears user overrides when switching project contexts while preserving the connected-device
+  /// baseline so already-connected devices are not misclassified as newly plugged in.
+  public mutating func resetOverrides() {
+    suppressMonitorAutoSelect = false
+    suppressFlashPortAutoSelect = false
+    manualFlashMethod = nil
+  }
+
+  /// Records an explicit user choice for the serial monitor port (`nil` means "No Port Selected").
+  public mutating func recordManualMonitorPort(_ path: String?) {
+    suppressMonitorAutoSelect = path == nil
+  }
+
+  /// Records an explicit user choice for the UART flash port (`nil` means "No Port Selected").
+  public mutating func recordManualFlashPort(_ path: String?) {
+    suppressFlashPortAutoSelect = path == nil
+  }
+
+  /// Records an explicit user choice for the flash method.
+  public mutating func recordManualFlashMethod(_ method: FlashMethod) {
+    manualFlashMethod = method
+  }
+
+  /// Computes updated hardware selections from the latest device scan.
+  ///
+  /// - Parameters:
+  ///   - state: Current workspace selection state.
+  ///   - devices: Currently connected serial devices.
+  ///   - probes: Currently connected ST-LINK probes.
+  ///   - scope: Which selection domains are permitted to change on this scan.
+  ///   - monitorConnected: Whether the serial monitor is currently listening on `state.monitorPort`.
+  /// - Returns: The resolved selection state.
+  public mutating func resolve(
+    state: State,
+    devices: [SerialDevice],
+    probes: [STLinkProbe],
+    scope: Scope = .all,
+    monitorConnected: Bool = false
+  ) -> State {
+    var next = state
+    let devicePaths = Set(devices.map(\.id))
+    let usbDevices = devices.filter(\.isUSB)
+    let usbRegistryIDs = Set(usbDevices.map(\.registryID))
+    let probeIDs = Set(probes.map(\.id))
+
+    if scope.contains(.monitor) {
+      let baseline = monitorBaseline
+      let addedUSB =
+        baseline.map { old in
+          usbDevices.filter { !old.usbRegistryIDs.contains($0.registryID) }
+        } ?? []
+
+      if monitorConnected {
+        // Never alter the listening port while a serial session is open. Only record bystander
+        // devices while the active port is still present so a pending disconnect event is not lost.
+        if let port = next.monitorPort, devicePaths.contains(port) {
+          monitorBaseline = SerialBaseline(devicePaths: devicePaths, usbRegistryIDs: usbRegistryIDs)
+        }
+      } else {
+        next.monitorPort = resolveSerialPort(
+          current: next.monitorPort,
+          devicePaths: devicePaths,
+          usbDevices: usbDevices,
+          addedUSB: addedUSB,
+          previousDevicePaths: baseline?.devicePaths,
+          suppressed: &suppressMonitorAutoSelect
+        )
+        monitorBaseline = SerialBaseline(devicePaths: devicePaths, usbRegistryIDs: usbRegistryIDs)
+      }
+    }
+
+    if scope.contains(.flash) {
+      let baseline = flashBaseline
+      let addedUSB =
+        baseline.map { old in
+          usbDevices.filter { !old.usbRegistryIDs.contains($0.registryID) }
+        } ?? []
+      let removedDevicePaths =
+        baseline.map { old in
+          old.devicePaths.subtracting(devicePaths)
+        } ?? []
+      let addedProbes =
+        baseline.map { old in
+          probes.filter { !old.probeIDs.contains($0.id) }
+        } ?? []
+      let removedProbes =
+        baseline.map { old in
+          old.probeIDs.subtracting(probeIDs)
+        } ?? []
+
+      next.flashPort = resolveSerialPort(
+        current: next.flashPort,
+        devicePaths: devicePaths,
+        usbDevices: usbDevices,
+        addedUSB: addedUSB,
+        previousDevicePaths: baseline?.devicePaths,
+        suppressed: &suppressFlashPortAutoSelect
+      )
+
+      next.selectedProbeID = resolveProbeID(
+        current: next.selectedProbeID,
+        probes: probes,
+        probeIDs: probeIDs,
+        addedProbes: addedProbes
+      )
+
+      let hasSWD = !probes.isEmpty
+      let hasSelectedFlashSerial = next.flashPort.map { devicePaths.contains($0) } ?? false
+      let hasUART = hasSelectedFlashSerial || !usbDevices.isEmpty
+
+      next.flashMethod = resolveFlashMethod(
+        current: next.flashMethod,
+        hasSWD: hasSWD,
+        hasUART: hasUART,
+        addedProbes: addedProbes,
+        removedProbes: removedProbes,
+        addedUSB: addedUSB,
+        removedDevicePaths: removedDevicePaths
+      )
+
+      flashBaseline = FlashBaseline(
+        devicePaths: devicePaths, usbRegistryIDs: usbRegistryIDs, probeIDs: probeIDs)
+    }
+
+    return next
+  }
+
+  private func resolveSerialPort(
+    current: String?,
+    devicePaths: Set<String>,
+    usbDevices: [SerialDevice],
+    addedUSB: [SerialDevice],
+    previousDevicePaths: Set<String>?,
+    suppressed: inout Bool
+  ) -> String? {
+    if !addedUSB.isEmpty {
+      suppressed = false
+    }
+
+    if let current, devicePaths.contains(current) {
+      return current
+    }
+
+    if let current,
+      let previousDevicePaths,
+      previousDevicePaths.contains(current),
+      addedUSB.isEmpty,
+      !usbDevices.isEmpty
+    {
+      suppressed = true
+      return current
+    }
+
+    guard !suppressed else { return current }
+
+    if addedUSB.count == 1 {
+      return addedUSB[0].id
+    }
+
+    if usbDevices.count == 1 {
+      return usbDevices[0].id
+    }
+
+    return current
+  }
+
+  private func resolveProbeID(
+    current: UInt64?,
+    probes: [STLinkProbe],
+    probeIDs: Set<UInt64>,
+    addedProbes: [STLinkProbe]
+  ) -> UInt64? {
+    if let current, probeIDs.contains(current) {
+      return current
+    }
+    if probes.count == 1 {
+      return probes[0].id
+    }
+    if addedProbes.count == 1, addedProbes[0].canIdentify(among: probes) {
+      return addedProbes[0].id
+    }
+    return nil
+  }
+
+  private mutating func resolveFlashMethod(
+    current: FlashMethod,
+    hasSWD: Bool,
+    hasUART: Bool,
+    addedProbes: [STLinkProbe],
+    removedProbes: Set<UInt64>,
+    addedUSB: [SerialDevice],
+    removedDevicePaths: Set<String>
+  ) -> FlashMethod {
+    if let manual = manualFlashMethod {
+      switch manual {
+      case .uart:
+        if !addedProbes.isEmpty {
+          manualFlashMethod = nil
+          return .swd
+        }
+        if !removedDevicePaths.isEmpty, !hasUART, hasSWD {
+          manualFlashMethod = nil
+          return .swd
+        }
+        return .uart
+      case .swd:
+        if !removedProbes.isEmpty || !addedUSB.isEmpty, !hasSWD, hasUART {
+          manualFlashMethod = nil
+          return .uart
+        }
+        return .swd
+      }
+    }
+
+    if hasSWD { return .swd }
+    if hasUART { return .uart }
+    return current
+  }
+}
