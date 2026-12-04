@@ -101,11 +101,12 @@ final class Workspace {
   }
 
   enum ProjectSortOrder: String, CaseIterable, Identifiable {
-    case added, name
+    case recent, added, name
     var id: Self { self }
 
     func title(using l10n: AppL10n) -> String {
       switch self {
+      case .recent: l10n.tr(.init("sidebar.sort.recent", defaultValue: "Recently Opened"))
       case .added: l10n.tr(.init("sidebar.sort.added", defaultValue: "Date Added"))
       case .name: l10n.tr(.init("sidebar.sort.name", defaultValue: "Name (A–Z)"))
       }
@@ -120,9 +121,11 @@ final class Workspace {
 
     let path: String
     var tint: Tint
+    var lastOpenedAt: Date?
     var id: String { path }
     var url: URL { URL(filePath: path, directoryHint: .isDirectory) }
     var name: String { url.lastPathComponent }
+    var existsOnDisk: Bool { FileManager.default.fileExists(atPath: path) }
   }
 
   enum AppearanceMode: String, CaseIterable, Identifiable {
@@ -402,7 +405,13 @@ final class Workspace {
   private(set) var projectFolders: [ProjectFolder] = [] {
     didSet {
       preferences.set(
-        projectFolders.map { ["path": $0.path, "tint": $0.tint.rawValue] }, forKey: "projectFolders"
+        projectFolders.map { folder in
+          var record: [String: String] = ["path": folder.path, "tint": folder.tint.rawValue]
+          if let lastOpenedAt = folder.lastOpenedAt {
+            record["lastOpenedAt"] = String(lastOpenedAt.timeIntervalSince1970)
+          }
+          return record
+        }, forKey: "projectFolders"
       )
     }
   }
@@ -622,7 +631,10 @@ final class Workspace {
         guard let path = record["path"],
           let tint = record["tint"].flatMap(ProjectFolder.Tint.init(rawValue:))
         else { return nil }
-        return ProjectFolder(path: path, tint: tint)
+        let lastOpenedAt = record["lastOpenedAt"].flatMap(TimeInterval.init).map {
+          Date(timeIntervalSince1970: $0)
+        }
+        return ProjectFolder(path: path, tint: tint, lastOpenedAt: lastOpenedAt)
       }
     serialPath = defaults.string(forKey: "monitorSerialPath")
     flashSerialPath = defaults.string(forKey: "flashSerialPath")
@@ -851,6 +863,15 @@ final class Workspace {
 
   var displayedProjectFolders: [ProjectFolder] {
     switch projectSortOrder {
+    case .recent:
+      projectFolders.sorted { left, right in
+        switch (left.lastOpenedAt, right.lastOpenedAt) {
+        case (let a?, let b?): a > b
+        case (_?, nil): true
+        case (nil, _?): false
+        case (nil, nil): left.name.localizedStandardCompare(right.name) == .orderedAscending
+        }
+      }
     case .added: projectFolders
     case .name:
       projectFolders.sorted(using: KeyPathComparator(\.name, comparator: .localizedStandard))
@@ -922,7 +943,7 @@ final class Workspace {
     }
   }
 
-  private func loadProject(_ url: URL) {
+  private func loadProject(_ url: URL, relocating oldPath: String? = nil) {
     do {
       guard
         FileManager.default.fileExists(atPath: url.appendingPathComponent("CMakeLists.txt").path)
@@ -933,6 +954,18 @@ final class Workspace {
               "error.noCMakeLists",
               defaultValue:
                 "No CMakeLists.txt found in the selected directory. Choose the project root.")))
+      }
+      if let oldPath, oldPath != url.path,
+        let index = projectFolders.firstIndex(where: { $0.path == oldPath })
+      {
+        ProjectPreferences.relocate(from: oldPath, to: url.path, in: preferences)
+        if projectFolders.contains(where: { $0.path == url.path }) {
+          projectFolders.remove(at: index)
+        } else {
+          let previous = projectFolders[index]
+          projectFolders[index] = ProjectFolder(
+            path: url.path, tint: previous.tint, lastOpenedAt: previous.lastOpenedAt)
+        }
       }
       let suggestedPresets = proposedPresets(in: url)
       let saved = ProjectPreferences.load(for: url.path, from: preferences)
@@ -971,8 +1004,10 @@ final class Workspace {
       refreshDevices()
       restoringProjectPreferences = false
       saveProjectPreferences()
-      if !projectFolders.contains(where: { $0.path == url.path }) {
-        projectFolders.append(ProjectFolder(path: url.path, tint: .automatic))
+      if let index = projectFolders.firstIndex(where: { $0.path == url.path }) {
+        projectFolders[index].lastOpenedAt = .now
+      } else {
+        projectFolders.append(ProjectFolder(path: url.path, tint: .automatic, lastOpenedAt: .now))
       }
       output.clearLog()
       output.clearSerial()
@@ -1049,6 +1084,49 @@ final class Workspace {
   func setProjectTint(_ tint: ProjectFolder.Tint, for path: String) {
     guard let index = projectFolders.firstIndex(where: { $0.path == path }) else { return }
     projectFolders[index].tint = tint
+  }
+
+  func relocateProject(_ oldPath: String) {
+    guard canStartAction, projectFolders.contains(where: { $0.path == oldPath }) else { return }
+    chooseDirectory(
+      title: l10n.tr(
+        .init("panel.relocateProject", defaultValue: "Locate moved project folder"))
+    ) { url in
+      self.relocateProject(oldPath, to: url)
+    }
+  }
+
+  func relocateProject(_ oldPath: String, to url: URL) {
+    guard canStartAction, projectFolders.contains(where: { $0.path == oldPath }) else { return }
+    loadProject(url.resolvingSymlinksInPath().standardizedFileURL, relocating: oldPath)
+  }
+
+  func openProjectInExternalEditor(_ customURL: URL? = nil) {
+    guard let folder = customURL ?? project else { return }
+    guard FileManager.default.fileExists(atPath: folder.path) else {
+      reportError(
+        l10n.tr(
+          .init(
+            "error.projectFolderMissing",
+            defaultValue: "Project folder not found on disk. Locate or remove it from the sidebar.")
+        ))
+      return
+    }
+    if let scheme = externalEditor.urlScheme,
+      let schemeURL = URL(string: "\(scheme)://"),
+      let appURL = NSWorkspace.shared.urlForApplication(toOpen: schemeURL)
+    {
+      NSWorkspace.shared.open(
+        [folder], withApplicationAt: appURL, configuration: .init(), completionHandler: nil)
+      return
+    }
+    if externalEditor == .xcode {
+      let process = Process()
+      process.executableURL = URL(filePath: "/usr/bin/xed")
+      process.arguments = [folder.path]
+      if (try? process.run()) != nil { return }
+    }
+    NSWorkspace.shared.open(folder)
   }
 
   func setBuildType(_ buildType: CMakeBuildType) {

@@ -93,6 +93,15 @@ struct ProjectPreferences: Codable {
     return try? PropertyListDecoder().decode(Self.self, from: data)
   }
 
+  /// Moves the saved project selections when the destination has no saved selections.
+  static func relocate(from oldPath: String, to newPath: String, in defaults: UserDefaults) {
+    guard oldPath != newPath, var projects = defaults.dictionary(forKey: key),
+      projects[newPath] == nil, let data = projects.removeValue(forKey: oldPath)
+    else { return }
+    projects[newPath] = data
+    defaults.set(projects, forKey: key)
+  }
+
   func save(for path: String, in defaults: UserDefaults) {
     guard let data = try? PropertyListEncoder().encode(self) else { return }
     var projects = defaults.dictionary(forKey: Self.key) ?? [:]

@@ -136,6 +136,16 @@ struct WorkspaceCommands: Commands {
       }
       .disabled(workspace?.canEraseFlash != true)
       Divider()
+      Button(
+        l10n.tr(
+          .init(
+            "action.openInEditor",
+            defaultValue:
+              "Open in \((workspace?.externalEditor ?? .systemDefault).title(using: l10n))"))
+      ) {
+        workspace?.openProjectInExternalEditor()
+      }
+      .disabled(workspace?.project == nil)
       Button(l10n.tr(.init("action.refreshDevices", defaultValue: "Refresh Devices"))) {
         workspace?.refreshDevices()
       }

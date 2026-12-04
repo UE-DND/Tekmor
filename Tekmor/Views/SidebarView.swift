@@ -144,19 +144,21 @@ struct SidebarView: View {
   }
 
   private func projectRow(_ folder: Workspace.ProjectFolder) -> some View {
-    Label {
+    let exists = folder.existsOnDisk
+    return Label {
       HStack {
         Text(folder.name)
           .lineLimit(1)
           .truncationMode(.middle)
+          .foregroundStyle(exists ? Color.primary : Color.secondary)
         Spacer(minLength: 4)
         if workspace.project?.path == folder.path {
           projectIndicator
         }
       }
     } icon: {
-      Image(systemName: "folder")
-        .foregroundStyle(folder.tint.color)
+      Image(systemName: exists ? "folder" : "folder.badge.questionmark")
+        .foregroundStyle(exists ? folder.tint.color : TekmorColor.warning)
     }
     .background {
       ProjectRowSelectionAppearance()
@@ -164,7 +166,12 @@ struct SidebarView: View {
     }
     .tag(Workspace.SidebarItem.project(folder.path))
     .selectionDisabled(!workspace.canStartAction && workspace.project?.path != folder.path)
-    .help(folder.path)
+    .help(
+      exists
+        ? folder.path
+        : l10n.tr(
+          .init("sidebar.projectMissingHelp", defaultValue: "\(folder.path) (Folder not found)"))
+    )
     .accessibilityValue(folder.tint.title(using: l10n))
   }
 
@@ -189,8 +196,23 @@ struct SidebarView: View {
   @ViewBuilder
   private func projectMenu(_ folder: Workspace.ProjectFolder) -> some View {
     ProjectFolderColorMenu(workspace: workspace, folder: folder)
-    Button(l10n.tr(.init("action.revealInFinder", defaultValue: "Reveal in Finder"))) {
-      workspace.revealProject(folder.url)
+    if folder.existsOnDisk {
+      Button(
+        l10n.tr(
+          .init(
+            "action.openInEditor",
+            defaultValue: "Open in \(workspace.externalEditor.title(using: l10n))"))
+      ) {
+        workspace.openProjectInExternalEditor(folder.url)
+      }
+      Button(l10n.tr(.init("action.revealInFinder", defaultValue: "Reveal in Finder"))) {
+        workspace.revealProject(folder.url)
+      }
+    } else {
+      Button(l10n.tr(.init("action.locateFolderEllipsis", defaultValue: "Locate Folder…"))) {
+        workspace.relocateProject(folder.path)
+      }
+      .disabled(!workspace.canStartAction)
     }
     if workspace.project?.path != folder.path || workspace.canStartAction {
       Divider()

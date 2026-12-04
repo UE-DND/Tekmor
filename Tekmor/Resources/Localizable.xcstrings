@@ -53,9 +53,7 @@
         }
       }
     },
-    "0x08000000" : {
-
-    },
+    "0x08000000" : {},
     "accessibility.closeSearch" : {
       "localizations" : {
         "en" : {
@@ -652,6 +650,22 @@
         }
       }
     },
+    "action.locateFolderEllipsis" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Locate Folder…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新定位文件夹…"
+          }
+        }
+      }
+    },
     "action.more" : {
       "localizations" : {
         "en" : {
@@ -664,6 +678,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "更多"
+          }
+        }
+      }
+    },
+    "action.openInEditor" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open in %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 %@ 中打开"
           }
         }
       }
@@ -2297,6 +2327,22 @@
         }
       }
     },
+    "error.projectFolderMissing" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Project folder not found on disk. Locate or remove it from the sidebar."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "磁盘上找不到该项目文件夹。请从侧边栏重新定位或移除。"
+          }
+        }
+      }
+    },
     "error.selectFlashSTLink" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -2960,9 +3006,7 @@
         }
       }
     },
-    "HEX" : {
-
-    },
+    "HEX" : {},
     "inspector.buildType" : {
       "localizations" : {
         "en" : {
@@ -4042,6 +4086,22 @@
         }
       }
     },
+    "panel.relocateProject" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Locate moved project folder"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新定位移动后的项目文件夹"
+          }
+        }
+      }
+    },
     "project.empty.add" : {
       "localizations" : {
         "en" : {
@@ -4765,12 +4825,8 @@
         }
       }
     },
-    "RX" : {
-
-    },
-    "RX HEX" : {
-
-    },
+    "RX" : {},
+    "RX HEX" : {},
     "quickbar.uart.flashBaud" : {
       "localizations" : {
         "en" : {
@@ -6267,6 +6323,22 @@
         }
       }
     },
+    "sidebar.projectMissingHelp" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ (Folder not found)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@（文件夹不存在）"
+          }
+        }
+      }
+    },
     "sidebar.projects" : {
       "localizations" : {
         "en" : {
@@ -6375,6 +6447,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "名称（A–Z）"
+          }
+        }
+      }
+    },
+    "sidebar.sort.recent" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recently Opened"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近打开"
           }
         }
       }

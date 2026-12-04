@@ -174,6 +174,12 @@ struct MainSplitView: View {
           }
           Divider()
           Button(
+            l10n.tr(
+              .init(
+                "action.openInEditor",
+                defaultValue: "Open in \(workspace.externalEditor.title(using: l10n))"))
+          ) { workspace.openProjectInExternalEditor() }
+          Button(
             l10n.tr(.init("action.revealProjectInFinder", defaultValue: "Reveal Project in Finder"))
           ) { workspace.revealProject() }
           if workspace.lastArtifact != nil {
