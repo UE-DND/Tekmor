@@ -28,6 +28,26 @@ public struct CMakeBuild: Sendable {
     }
   }
 
+  /// Returns sorted preset names and the requested preset, or the first preset when default
+  /// selection is allowed and no preset or toolchain file was chosen.
+  public static func selectPreset(
+    from names: [String], options: CMakeSettings, chooseDefault: Bool
+  ) -> (names: [String], selected: String?) {
+    let names = sortedPresets(names)
+    let defaultPreset = chooseDefault && options.toolchainFile == nil ? names.first : nil
+    return (names, options.configurePreset ?? defaultPreset)
+  }
+
+  /// Keeps an available target. Selects the sole target with no saved choice, or when
+  /// replacing a missing saved choice is allowed.
+  public static func selectTarget(
+    _ selected: String?, from targets: [String], replaceMissing: Bool
+  ) -> String? {
+    if let selected, targets.contains(selected) { return selected }
+    guard targets.count == 1, selected == nil || replaceMissing else { return nil }
+    return targets.first
+  }
+
   public func presets(in project: URL, cli: CubeCLI) async throws -> [String] {
     let manager = FileManager.default
     guard

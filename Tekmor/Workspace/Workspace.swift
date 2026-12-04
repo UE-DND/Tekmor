@@ -3012,15 +3012,15 @@ final class Workspace {
       do {
         try Task.checkCancellation()
         let builder = CMakeBuild()
-        let names = CMakeBuild.sortedPresets(try await builder.presets(in: project, cli: cli))
+        let presets = CMakeBuild.selectPreset(
+          from: try await builder.presets(in: project, cli: cli), options: options,
+          chooseDefault: chooseDefaultPreset)
         var current = options
-        if current.toolchainFile == nil, current.configurePreset == nil, chooseDefaultPreset {
-          current.configurePreset = names.first
-        }
+        current.configurePreset = presets.selected
         guard targetDiscoveryID == token else { return }
-        presets = names
-        configuration.cmake.configurePreset = current.configurePreset
-        try current.validateConfigurePreset(in: names)
+        self.presets = presets.names
+        configuration.cmake.configurePreset = presets.selected
+        try current.validateConfigurePreset(in: presets.names)
         guard current.configurePreset != nil || current.toolchainFile != nil else {
           receive(.targets([], selected: nil))
           return
@@ -3028,16 +3028,12 @@ final class Workspace {
         let selection = try await builder.configure(
           project: project, options: current, cli: cli, preferCached: true)
         guard targetDiscoveryID == token, !Task.isCancelled else { return }
-        let selected = configuration.cmake.target.flatMap {
-          selection.targets.contains($0) ? $0 : nil
-        }
+        let selected = CMakeBuild.selectTarget(
+          configuration.cmake.target, from: selection.targets, replaceMissing: true)
         receive(
           .configuredBuild(
             generator: selection.generator, toolsDescription: selection.toolsDescription))
-        receive(
-          .targets(
-            selection.targets,
-            selected: selection.targets.count == 1 ? selection.targets.first : selected))
+        receive(.targets(selection.targets, selected: selected))
       } catch is CancellationError {
       } catch {
         guard targetDiscoveryID == token else { return }

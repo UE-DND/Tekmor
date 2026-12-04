@@ -149,12 +149,12 @@ public struct STM32Workflow {
     interaction.receive(.toolsReady)
 
     interaction.receive(.stage(.listingPresets))
-    let presets = CMakeBuild.sortedPresets(try await builder.presets(in: project, cli: cli))
-    if configuration.cmake.toolchainFile == nil && configuration.cmake.configurePreset == nil {
-      configuration.cmake.configurePreset = presets.first
-    }
-    interaction.receive(.presets(presets, selected: configuration.cmake.configurePreset))
-    try configuration.cmake.validateConfigurePreset(in: presets)
+    let presets = CMakeBuild.selectPreset(
+      from: try await builder.presets(in: project, cli: cli), options: configuration.cmake,
+      chooseDefault: true)
+    configuration.cmake.configurePreset = presets.selected
+    interaction.receive(.presets(presets.names, selected: presets.selected))
+    try configuration.cmake.validateConfigurePreset(in: presets.names)
     try configuration.validate()
     interaction.receive(.stage(.configuring))
     let fresh = if case .reconfigure = action { true } else { false }
@@ -168,17 +168,12 @@ public struct STM32Workflow {
       case .inspect, .reconfigure: true
       default: false
       }
-    let targetRemoved = configuration.cmake.target.map { !selection.targets.contains($0) } ?? false
-    if targetRemoved {
-      configuration.cmake.target = nil
-    }
-    if selection.targets.count == 1, inspecting || !targetRemoved {
-      configuration.cmake.target = selection.targets[0]
-    }
-    interaction.receive(.targets(selection.targets, selected: configuration.cmake.target))
+    let selectedTarget = CMakeBuild.selectTarget(
+      configuration.cmake.target, from: selection.targets, replaceMissing: inspecting)
+    interaction.receive(.targets(selection.targets, selected: selectedTarget))
 
     if inspecting { return .inspected(selection.targets.count) }
-    guard let name = configuration.cmake.target else { return .awaitingTarget }
+    guard let name = selectedTarget else { return .awaitingTarget }
     interaction.receive(.stage(.building(name)))
     let elf = try await builder.build(name, selection: selection, log: log)
     interaction.receive(.builtArtifact(elf, usage: nil))
