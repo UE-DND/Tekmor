@@ -9,10 +9,22 @@ import Testing
   command.input = "串口"
   command.lineEnding = .lf
   #expect(try command.payload() == Data("串口\n".utf8))
+  command.input = "AT"
+  command.lineEnding = .cr
+  #expect(try command.payload() == Data("AT\r".utf8))
+  #expect(command.echoText(encodedBytes: Data("AT\r".utf8)) == "AT")
   command.input = "00aB 80\tFF"
   command.format = .hex
   command.lineEnding = .crlf
-  #expect(try command.payload() == Data([0, 0xab, 0x80, 0xff, 13, 10]))
+  let hexBytes = try command.payload()
+  #expect(hexBytes == Data([0, 0xab, 0x80, 0xff, 13, 10]))
+  #expect(SerialCommand.formatHEX(hexBytes) == "00 AB 80 FF 0D 0A")
+  #expect(command.echoText(encodedBytes: hexBytes) == "00 AB 80 FF 0D 0A")
+
+  let snippet = SerialSnippet(name: "Ping", command: command)
+  let encoded = try JSONEncoder().encode(snippet)
+  let decoded = try JSONDecoder().decode(SerialSnippet.self, from: encoded)
+  #expect(decoded == snippet)
   for input in ["f", "0x33", "01 ZZ", "1 2"] {
     command.input = input
     #expect(throws: TekmorError.self) { try command.payload() }

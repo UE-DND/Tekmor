@@ -13,6 +13,15 @@ struct SerialMonitorWorkspaceTests {
     return (defaults, suiteName)
   }
 
+  private func makeWorkspace(
+    defaults: UserDefaults,
+    devices: @escaping () -> [SerialDevice] = { [] },
+    probes: @escaping () -> [STLinkProbe] = { [] }
+  ) throws -> Workspace {
+    try #require(Workspace.isHostingAppTests)
+    return Workspace(preferences: defaults, discoverSerial: devices, discoverProbes: probes)
+  }
+
   @MainActor
   private final class SerialFixture {
     struct Connection: WorkspaceSerialConnection {
@@ -45,6 +54,106 @@ struct SerialMonitorWorkspaceTests {
     while !condition(), .now < deadline {
       try? await Task.sleep(for: .milliseconds(10))
     }
+  }
+
+  private func makeProjectDirectory() throws -> URL {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("TekmorSerialTests-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    try "cmake_minimum_required(VERSION 3.22)\nproject(Demo C)\n".write(
+      to: directory.appendingPathComponent("CMakeLists.txt"), atomically: true, encoding: .utf8)
+    return directory
+  }
+
+  @Test func workspaceOutputParsesANSIStripsEscapesCountsTXAndFiltersSerialLines() {
+    let output = WorkspaceOutput()
+    _ = output.serialInbox.append(Data("\u{1B}[31m[ERR] sensor\u{1B}[0m\n[INFO] ok\n".utf8))
+    #expect(output.flushSerial(timestamp: "10:00:00", showTimestamp: true))
+
+    #expect(output.serialLines.map(\.text) == ["[ERR] sensor", "[INFO] ok"])
+    #expect(output.serialLines[0].styleRuns.first?.style.foreground == .red)
+    #expect(output.serialLines[1].styleRuns.isEmpty)
+
+    // Raw HEX mode preserves the original wire bytes including ESC (0x1B).
+    output.serialFormat = .hex
+    #expect(output.serialLines.first?.text.hasPrefix("1B 5B 33 31 6D") == true)
+    output.serialFormat = .text
+
+    // Local TX echo records direction and byte counters.
+    output.appendSerialTX(
+      text: "AT+VER", hex: "41 54 2B 56 45 52 0D 0A", byteCount: 8, timestamp: "10:00:01",
+      showTimestamp: true, echo: true)
+    output.appendSerialTX(
+      text: "silent", hex: "73 69 6C 65 6E 74", byteCount: 6, timestamp: "10:00:02",
+      showTimestamp: true, echo: false)
+    #expect(output.serialTXByteCount == 14)
+    #expect(output.serialTXCount == 2)
+    #expect(output.serialLines.last?.kind == .tx)
+    #expect(output.serialLines.last?.text == "AT+VER")
+
+    // Live serial filtering narrows visible lines and resets cleanly when closing search.
+    output.serialSearchQuery = "err"
+    output.serialFilterEnabled = true
+    #expect(output.isSerialFiltering)
+    #expect(output.filteredSerialLines(includeTimestamps: true).map(\.text) == ["[ERR] sensor"])
+
+    output.setShowsSearch(false, isSerial: true)
+    #expect(!output.isSerialFiltering)
+    #expect(output.filteredSerialLines(includeTimestamps: true).count == 3)
+  }
+
+  @Test func workspacePersistsSerialFormatsSnippetsAndSettingsAcrossRestarts() throws {
+    let (defaults, suite) = try makeIsolatedDefaults()
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    let projectDir = try makeProjectDirectory()
+    defer { try? FileManager.default.removeItem(at: projectDir) }
+
+    let first = try makeWorkspace(defaults: defaults)
+    #expect(first.autoReconnectSerial)
+    #expect(first.autoMonitorAfterFlash)
+    #expect(first.showSerialLocalEcho)
+
+    // Standalone serial preferences and snippets persist in UserDefaults.
+    first.setSerialReceiveFormat(.hex)
+    first.serialCommand.format = .hex
+    first.serialCommand.lineEnding = .cr
+    first.addSerialSnippet(
+      name: "Query",
+      command: SerialCommand(input: "01 03", format: .hex, lineEnding: .none))
+    first.autoReconnectSerial = false
+    first.autoMonitorAfterFlash = false
+    first.showSerialLocalEcho = false
+
+    let relaunched = try makeWorkspace(defaults: defaults)
+    #expect(relaunched.output.serialFormat == .hex)
+    #expect(relaunched.serialCommand.format == .hex)
+    #expect(relaunched.serialCommand.lineEnding == .cr)
+    #expect(relaunched.serialSnippets.count == 1)
+    #expect(relaunched.serialSnippets.first?.name == "Query")
+    #expect(!relaunched.autoReconnectSerial)
+    #expect(!relaunched.autoMonitorAfterFlash)
+    #expect(!relaunched.showSerialLocalEcho)
+
+    // Project-specific serial formats and snippets persist via ProjectPreferences.
+    #expect(relaunched.acceptDrop([projectDir]))
+    relaunched.setSerialReceiveFormat(.text)
+    relaunched.serialCommand.format = .text
+    relaunched.serialCommand.lineEnding = .crlf
+    relaunched.addSerialSnippet(
+      name: "Reboot",
+      command: SerialCommand(input: "reboot", format: .text, lineEnding: .crlf))
+    let rebootID = try #require(relaunched.serialSnippets.last?.id)
+
+    let reloaded = try makeWorkspace(defaults: defaults)
+    #expect(reloaded.acceptDrop([projectDir]))
+    #expect(reloaded.output.serialFormat == .text)
+    #expect(reloaded.serialCommand.format == .text)
+    #expect(reloaded.serialCommand.lineEnding == .crlf)
+    #expect(reloaded.serialSnippets.contains(where: { $0.id == rebootID }))
+
+    reloaded.removeSerialSnippet(rebootID)
+    #expect(!reloaded.serialSnippets.contains(where: { $0.id == rebootID }))
   }
 
   private func usbPort(

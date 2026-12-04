@@ -135,6 +135,12 @@ private struct GeneralSettingsTab: View {
         Toggle(
           l10n.tr(
             .init(
+              "settings.showSerialLocalEcho",
+              defaultValue: "Echo sent commands in serial monitor")),
+          isOn: $workspace.showSerialLocalEcho)
+        Toggle(
+          l10n.tr(
+            .init(
               "settings.terminalManagedPATH", defaultValue: "Prefer Tekmor tools in new terminals")),
           isOn: $workspace.terminalUsesManagedTools
         )
@@ -176,7 +182,7 @@ private struct GeneralSettingsTab: View {
       }
     }
     .formStyle(.grouped)
-    .frame(height: 565)
+    .frame(height: 590)
   }
 }
 

@@ -505,7 +505,16 @@ struct StatusBarView: View {
           defaultValue:
             "Showing \(workspace.output.filteredLogLines.count)/\(workspace.output.logLines.count)")
       )
-    case .serial, .terminal:
+    case .serial:
+      guard workspace.output.isSerialFiltering else { return nil }
+      let shown = workspace.output.filteredSerialLines(
+        includeTimestamps: workspace.showTimestamps
+      ).count
+      return l10n.tr(
+        .init(
+          "statusBar.filter.showing",
+          defaultValue: "Showing \(shown)/\(workspace.output.serialLines.count)"))
+    case .terminal:
       return nil
     }
   }
@@ -516,8 +525,12 @@ struct StatusBarView: View {
       return
         "\(l10n.tr(.init("count.lines", defaultValue: "\(workspace.output.logLines.count) lines"))) · \(workspace.formatBytes(workspace.output.log.utf8.count))"
     case .serial:
-      return
+      let rx =
         "RX \(l10n.tr(.init("count.lines", defaultValue: "\(workspace.output.serialLineCount) lines"))) · \(workspace.formatBytes(workspace.output.serialByteCount))"
+      if workspace.output.serialTXByteCount > 0 {
+        return "\(rx) · TX \(workspace.formatBytes(workspace.output.serialTXByteCount))"
+      }
+      return rx
     case .terminal:
       return nil
     }

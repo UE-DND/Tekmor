@@ -511,6 +511,7 @@ private struct ProjectOutputHeaderAccessory: View {
       .buttonStyle(TekmorIconButtonStyle())
       .help(l10n.tr(.init("help.copyAllOutput", defaultValue: "Copy all output")))
       .focused($focusedControl, equals: .copy)
+      .disabled(outputIsEmpty)
 
       Button(
         l10n.tr(.init("console.export", defaultValue: "Export Log…")),
@@ -520,6 +521,7 @@ private struct ProjectOutputHeaderAccessory: View {
       .buttonStyle(TekmorIconButtonStyle())
       .help(l10n.tr(.init("help.exportLog", defaultValue: "Export log file")))
       .focused($focusedControl, equals: .export)
+      .disabled(outputIsEmpty)
 
       Button(
         l10n.tr(.init("action.clearActiveConsole", defaultValue: "Clear Output")),
@@ -529,8 +531,8 @@ private struct ProjectOutputHeaderAccessory: View {
       .buttonStyle(TekmorIconButtonStyle())
       .help(l10n.tr(.init("help.clearOutput", defaultValue: "Clear output (⌘K)")))
       .focused($focusedControl, equals: .clear)
+      .disabled(!workspace.canClearConsole(pane))
     }
-    .disabled(outputIsEmpty)
   }
 
   private var secondaryOutputMenu: some View {
@@ -553,6 +555,9 @@ private struct ProjectOutputHeaderAccessory: View {
         Toggle(
           l10n.tr(.init("accessibility.showTimestamps", defaultValue: "Show timestamps")),
           isOn: filterBinding)
+        Toggle(
+          l10n.tr(.init("serial.localEcho", defaultValue: "Echo Sent Commands")),
+          isOn: $workspace.showSerialLocalEcho)
       } else {
         Toggle(
           l10n.tr(.init("help.onlyIssues", defaultValue: "Show only warning and error lines")),
@@ -582,7 +587,7 @@ private struct ProjectOutputHeaderAccessory: View {
     Button(
       l10n.tr(.init("action.clearActiveConsole", defaultValue: "Clear Output")),
       action: clearOutput
-    ).disabled(outputIsEmpty)
+    ).disabled(!workspace.canClearConsole(pane))
   }
 
   private var overflowMenuLabel: some View {
@@ -652,9 +657,13 @@ private struct ProjectOutputPane: View {
 
   private var isSerial: Bool { pane == .serial }
 
+  private var displayedSerialLines: [ConsoleBuffer.Line] {
+    workspace.output.filteredSerialLines(includeTimestamps: workspace.showTimestamps)
+  }
+
   private var searchResults: ConsoleSearchResults {
     ConsoleSearchResults(
-      lines: isSerial ? workspace.output.serialLines : workspace.output.filteredLogLines,
+      lines: isSerial ? displayedSerialLines : workspace.output.filteredLogLines,
       query: searchQuery.wrappedValue,
       includeTimestamps: isSerial && workspace.showTimestamps)
   }
@@ -701,6 +710,9 @@ private struct ProjectOutputPane: View {
     }
     .onChange(of: searchQuery.wrappedValue) { selectedMatch = nil }
     .onChange(of: workspace.output.serialFormat) {
+      if isSerial { selectedMatch = nil }
+    }
+    .onChange(of: workspace.output.serialFilterEnabled) {
       if isSerial { selectedMatch = nil }
     }
     .onExitCommand { if isSearchVisible { closeSearch() } }
@@ -774,12 +786,14 @@ private struct ProjectOutputPane: View {
 
     return ConsoleViewport(
       mode: .serial,
-      lines: workspace.output.serialLines,
+      lines: displayedSerialLines,
       totalLineCount: workspace.output.serialLines.count,
       searchResults: results,
       currentMatch: results.currentMatch(selectedMatch),
       fontSize: CGFloat(workspace.consoleFontSize),
       follow: $workspace.followSerial,
+      isFilteringLines: workspace.output.isSerialFiltering,
+      onClearFilter: { workspace.output.serialFilterEnabled = false },
       showTimestamps: workspace.showTimestamps,
       emptyIcon: workspace.serialConnected ? "waveform.path.ecg" : "cable.connector",
       emptyTitle: l10n.tr(
@@ -850,6 +864,7 @@ private struct ProjectOutputPane: View {
   @ViewBuilder
   private func searchField(results: ConsoleSearchResults) -> some View {
     if isSearchVisible {
+      @Bindable var output = workspace.output
       ConsoleFindBar(
         title: l10n.tr(
           pane == .buildLog
@@ -858,6 +873,7 @@ private struct ProjectOutputPane: View {
         query: searchQuery,
         matchIndex: results.index(of: selectedMatch),
         matchCount: results.matches.count,
+        isFiltering: isSerial ? $output.serialFilterEnabled : nil,
         onNext: { navigateSearch() },
         onPrevious: { navigateSearch(backwards: true) },
         onClose: closeSearch,

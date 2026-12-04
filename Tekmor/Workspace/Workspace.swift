@@ -358,6 +358,9 @@ final class Workspace {
       if !autoMonitorAfterFlash { postFlashMonitor = nil }
     }
   }
+  var showSerialLocalEcho: Bool {
+    didSet { preferences.set(showSerialLocalEcho, forKey: "showSerialLocalEcho") }
+  }
   var defaultFlashMethod: FlashMethod {
     didSet { preferences.set(defaultFlashMethod.rawValue, forKey: "defaultFlashMethod") }
   }
@@ -410,8 +413,15 @@ final class Workspace {
   private var serialTransmitByProject: [URL?: SerialTransmit] = [:]
   var serialCommand: SerialCommand {
     get { serialTransmitByProject[project]?.command ?? SerialCommand() }
-    set { serialTransmitByProject[project, default: SerialTransmit()].edit(newValue) }
+    set {
+      let previous = serialTransmitByProject[project]?.command
+      serialTransmitByProject[project, default: SerialTransmit()].edit(newValue)
+      if previous?.format != newValue.format || previous?.lineEnding != newValue.lineEnding {
+        saveSerialPreferences()
+      }
+    }
   }
+  private(set) var serialSnippets: [SerialSnippet] = []
   let output = WorkspaceOutput()
   enum ConsoleSearchAction { case toggle, next, previous }
   private(set) var consoleSearchAction: ConsoleSearchAction = .toggle
@@ -533,6 +543,7 @@ final class Workspace {
     showTimestamps = defaults.object(forKey: "showTimestamps") as? Bool ?? true
     autoReconnectSerial = defaults.object(forKey: "autoReconnectSerial") as? Bool ?? true
     autoMonitorAfterFlash = defaults.object(forKey: "autoMonitorAfterFlash") as? Bool ?? true
+    showSerialLocalEcho = defaults.object(forKey: "showSerialLocalEcho") as? Bool ?? true
     let initialFlash =
       defaults.string(forKey: "defaultFlashMethod")
       .flatMap(FlashMethod.init(rawValue:)) ?? .uart
@@ -552,6 +563,7 @@ final class Workspace {
     programmerIssue = buildToolsIssue
     configuration.flash = initialFlash
     configuration.serial.baud = initialBaud
+    restoreStandaloneSerialPreferences()
     guard !Self.isHostingAppTests else { return }
     projectFolders = (defaults.array(forKey: "projectFolders") as? [[String: String]] ?? [])
       .compactMap { record in
@@ -854,9 +866,14 @@ final class Workspace {
       expectedMCUDraft = nextConfiguration.mcu ?? ""
       serialPath = saved?.monitorPort
       flashSerialPath = saved?.flashPort
-      if saved == nil {
+      if let saved {
+        applyRestoredSerialPreferences(
+          receiveFormat: saved.receiveFormat, sendFormat: saved.sendFormat,
+          lineEnding: saved.lineEnding, snippets: saved.snippets)
+      } else {
         serialPath = preferences.string(forKey: "monitorSerialPath")
         flashSerialPath = preferences.string(forKey: "flashSerialPath")
+        restoreStandaloneSerialPreferences()
       }
       let selectedPreset = nextConfiguration.cmake.configurePreset.map { [$0] } ?? []
       presets = CMakeBuild.sortedPresets(suggestedPresets + selectedPreset)
@@ -900,6 +917,7 @@ final class Workspace {
     postFlashMonitor = nil
     dropSerial()
     if let project { terminals.remove(project) }
+    restoringProjectPreferences = true
     project = nil
     showProjectArea()
     preferences.removeObject(forKey: "lastProject")
@@ -907,8 +925,10 @@ final class Workspace {
     expectedMCUDraft = ""
     serialPath = preferences.string(forKey: "monitorSerialPath")
     flashSerialPath = preferences.string(forKey: "flashSerialPath")
+    restoreStandaloneSerialPreferences()
     hardwareSelection.resetOverrides()
     refreshDevices()
+    restoringProjectPreferences = false
     presets = []
     targets = []
     lastArtifact = nil
@@ -1754,13 +1774,46 @@ final class Workspace {
     }
   }
 
+  func setSerialReceiveFormat(_ format: SerialFormat) {
+    guard output.serialFormat != format else { return }
+    output.serialFormat = format
+    saveSerialPreferences()
+  }
+
+  func addSerialSnippet(name: String, command: SerialCommand) {
+    let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    let resolvedName =
+      trimmedName.isEmpty
+      ? (command.input.isEmpty ? command.lineEnding.rawValue : command.input)
+      : trimmedName
+    serialSnippets.append(SerialSnippet(name: resolvedName, command: command))
+    saveSerialPreferences()
+  }
+
+  func removeSerialSnippet(_ id: UUID) {
+    serialSnippets.removeAll { $0.id == id }
+    saveSerialPreferences()
+  }
+
+  func loadSerialSnippet(_ snippet: SerialSnippet) {
+    serialCommand = snippet.command
+  }
+
+  func sendSerialSnippet(_ snippet: SerialSnippet) {
+    sendSerial(snippet.command, recordInHistory: false)
+  }
+
   func recallSerialCommand(previous: Bool) {
     serialTransmitByProject[project, default: SerialTransmit()].recall(previous: previous)
   }
 
   func sendSerialCommand() {
-    guard canSendSerial, let serial else { return }
-    let command = serialCommand
+    guard canSendSerial else { return }
+    sendSerial(serialCommand, recordInHistory: true)
+  }
+
+  private func sendSerial(_ command: SerialCommand, recordInHistory: Bool) {
+    guard serialConnected, !sendingSerial, let serial else { return }
     let bytes: Data
     do {
       bytes = try command.payload()
@@ -1776,7 +1829,18 @@ final class Workspace {
       defer { if self.serialID == identity { self.sendingSerial = false } }
       do {
         try await serial.send(bytes)
-        self.serialTransmitByProject[key, default: SerialTransmit()].record(command)
+        if self.serialID == identity {
+          self.output.appendSerialTX(
+            text: command.echoText(encodedBytes: bytes),
+            hex: SerialCommand.formatHEX(bytes),
+            byteCount: bytes.count,
+            timestamp: self.currentSerialTimestamp(),
+            showTimestamp: self.showTimestamps,
+            echo: self.showSerialLocalEcho)
+        }
+        if recordInHistory {
+          self.serialTransmitByProject[key, default: SerialTransmit()].record(command)
+        }
       } catch {
         if self.serialID == identity { self.reportError(error.localizedDescription) }
       }
@@ -2394,11 +2458,61 @@ final class Workspace {
     }
   }
 
+  private func saveSerialPreferences() {
+    guard !restoringProjectPreferences else { return }
+    if project != nil {
+      saveProjectPreferences()
+    } else {
+      preferences.set(output.serialFormat.rawValue, forKey: "serialReceiveFormat")
+      preferences.set(serialCommand.format.rawValue, forKey: "serialSendFormat")
+      preferences.set(serialCommand.lineEnding.rawValue, forKey: "serialLineEnding")
+      if let data = try? JSONEncoder().encode(serialSnippets) {
+        preferences.set(data, forKey: "standaloneSerialSnippets")
+      }
+    }
+  }
+
+  private func restoreStandaloneSerialPreferences() {
+    let receiveFormat =
+      preferences.string(forKey: "serialReceiveFormat").flatMap(SerialFormat.init(rawValue:))
+      ?? .text
+    let sendFormat =
+      preferences.string(forKey: "serialSendFormat").flatMap(SerialFormat.init(rawValue:)) ?? .text
+    let lineEnding =
+      preferences.string(forKey: "serialLineEnding").flatMap(SerialLineEnding.init(rawValue:))
+      ?? .none
+    let snippets =
+      preferences.data(forKey: "standaloneSerialSnippets").flatMap {
+        try? JSONDecoder().decode([SerialSnippet].self, from: $0)
+      } ?? []
+    applyRestoredSerialPreferences(
+      receiveFormat: receiveFormat, sendFormat: sendFormat, lineEnding: lineEnding,
+      snippets: snippets)
+  }
+
+  private func applyRestoredSerialPreferences(
+    receiveFormat: SerialFormat, sendFormat: SerialFormat, lineEnding: SerialLineEnding,
+    snippets: [SerialSnippet]
+  ) {
+    output.serialFormat = receiveFormat
+    var transmit = serialTransmitByProject[project] ?? SerialTransmit()
+    transmit.command.format = sendFormat
+    transmit.command.lineEnding = lineEnding
+    serialTransmitByProject[project] = transmit
+    serialSnippets = snippets
+  }
+
   private func saveProjectPreferences() {
     guard !restoringProjectPreferences, let project, (try? configuration.validate()) != nil
     else { return }
     ProjectPreferences(
-      configuration: configuration, monitorPort: serialPath, flashPort: flashSerialPath
+      configuration: configuration,
+      monitorPort: serialPath,
+      flashPort: flashSerialPath,
+      receiveFormat: output.serialFormat,
+      sendFormat: serialCommand.format,
+      lineEnding: serialCommand.lineEnding,
+      snippets: serialSnippets
     ).save(for: project.path, in: preferences)
   }
 

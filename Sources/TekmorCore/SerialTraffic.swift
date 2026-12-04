@@ -1,15 +1,16 @@
 import Foundation
 import Synchronization
 
-public enum SerialFormat: String, CaseIterable, Identifiable, Sendable {
+public enum SerialFormat: String, CaseIterable, Identifiable, Codable, Sendable {
   case text, hex
 
   public var id: Self { self }
 }
 
-public enum SerialLineEnding: String, CaseIterable, Identifiable, Sendable {
+public enum SerialLineEnding: String, CaseIterable, Identifiable, Codable, Sendable {
   case none = "None"
   case lf = "\\n"
+  case cr = "\\r"
   case crlf = "\\r\\n"
 
   public var id: Self { self }
@@ -18,17 +19,50 @@ public enum SerialLineEnding: String, CaseIterable, Identifiable, Sendable {
     switch self {
     case .none: []
     case .lf: [10]
+    case .cr: [13]
     case .crlf: [13, 10]
     }
   }
 }
 
-public struct SerialCommand: Equatable, Sendable {
+public struct SerialCommand: Equatable, Codable, Sendable {
   public var input = ""
   public var format = SerialFormat.text
   public var lineEnding = SerialLineEnding.none
 
-  public init() {}
+  public init(
+    input: String = "", format: SerialFormat = .text, lineEnding: SerialLineEnding = .none
+  ) {
+    self.input = input
+    self.format = format
+    self.lineEnding = lineEnding
+  }
+
+  /// Formats a byte buffer as uppercase space-separated hexadecimal pairs.
+  public static func formatHEX(_ bytes: Data) -> String {
+    let digits = Array("0123456789ABCDEF".utf8)
+    var output: [UInt8] = []
+    output.reserveCapacity(bytes.count * 3)
+    for (index, byte) in bytes.enumerated() {
+      if index > 0 { output.append(32) }
+      output.append(digits[Int(byte >> 4)])
+      output.append(digits[Int(byte & 15)])
+    }
+    return String(decoding: output, as: UTF8.self)
+  }
+
+  /// Returns a compact human-readable representation for local TX echo in text mode.
+  public func echoText(encodedBytes: Data) -> String {
+    switch format {
+    case .text:
+      if input.isEmpty {
+        return lineEnding.rawValue
+      }
+      return input
+    case .hex:
+      return Self.formatHEX(encodedBytes)
+    }
+  }
 
   /// Encodes one command, including its selected line ending, up to 64 KiB.
   public func payload() throws -> Data {
@@ -79,6 +113,20 @@ public struct SerialCommand: Equatable, Sendable {
     case 97...102: byte - 87
     default: nil
     }
+  }
+}
+
+/// A saved serial command preset for one-click sending from the serial composer.
+public struct SerialSnippet: Identifiable, Codable, Equatable, Sendable {
+  public let id: UUID
+  public var name: String
+  public var command: SerialCommand
+
+  /// Creates a saved serial snippet.
+  public init(id: UUID = UUID(), name: String, command: SerialCommand) {
+    self.id = id
+    self.name = name
+    self.command = command
   }
 }
 

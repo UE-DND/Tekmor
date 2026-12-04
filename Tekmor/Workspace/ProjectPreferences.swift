@@ -8,15 +8,32 @@ struct ProjectPreferences: Codable {
   let configuration: ProjectConfiguration
   let monitorPort: String?
   let flashPort: String?
+  let receiveFormat: SerialFormat
+  let sendFormat: SerialFormat
+  let lineEnding: SerialLineEnding
+  let snippets: [SerialSnippet]
 
-  init(configuration: ProjectConfiguration, monitorPort: String?, flashPort: String?) {
+  init(
+    configuration: ProjectConfiguration,
+    monitorPort: String?,
+    flashPort: String?,
+    receiveFormat: SerialFormat = .text,
+    sendFormat: SerialFormat = .text,
+    lineEnding: SerialLineEnding = .none,
+    snippets: [SerialSnippet] = []
+  ) {
     self.configuration = configuration
     self.monitorPort = monitorPort
     self.flashPort = flashPort
+    self.receiveFormat = receiveFormat
+    self.sendFormat = sendFormat
+    self.lineEnding = lineEnding
+    self.snippets = snippets
   }
 
   private enum CodingKeys: String, CodingKey {
     case preset, target, toolchain, mcu, method, baud, parity, stopBits, monitorPort, flashPort
+    case receiveFormat, sendFormat, lineEnding, snippets
   }
 
   init(from decoder: any Decoder) throws {
@@ -37,6 +54,10 @@ struct ProjectPreferences: Codable {
     self.configuration = configuration
     monitorPort = try values.decodeIfPresent(String.self, forKey: .monitorPort)
     flashPort = try values.decodeIfPresent(String.self, forKey: .flashPort)
+    receiveFormat = try values.decodeIfPresent(SerialFormat.self, forKey: .receiveFormat) ?? .text
+    sendFormat = try values.decodeIfPresent(SerialFormat.self, forKey: .sendFormat) ?? .text
+    lineEnding = try values.decodeIfPresent(SerialLineEnding.self, forKey: .lineEnding) ?? .none
+    snippets = try values.decodeIfPresent([SerialSnippet].self, forKey: .snippets) ?? []
   }
 
   func encode(to encoder: any Encoder) throws {
@@ -51,6 +72,10 @@ struct ProjectPreferences: Codable {
     try values.encode(configuration.serial.stopBits, forKey: .stopBits)
     try values.encodeIfPresent(monitorPort, forKey: .monitorPort)
     try values.encodeIfPresent(flashPort, forKey: .flashPort)
+    try values.encode(receiveFormat, forKey: .receiveFormat)
+    try values.encode(sendFormat, forKey: .sendFormat)
+    try values.encode(lineEnding, forKey: .lineEnding)
+    try values.encode(snippets, forKey: .snippets)
   }
 
   static func load(for path: String, from defaults: UserDefaults) -> Self? {
