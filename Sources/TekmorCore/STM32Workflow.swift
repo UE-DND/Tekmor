@@ -264,25 +264,17 @@ public struct STM32Workflow {
       interaction.receive(.stage(.resetting))
       try await cube.reset(target.connection, confirmed: info, options: target.options, log: log)
       interaction.receive(.flashProgress(.init(write: .verified, reset: .confirmed)))
-    case .uart:
+    case .uart, .dfu:
       if let address = image.applicationStartAddress {
         interaction.receive(.stage(.startingApplication))
         do {
-          try await cube.startUARTApplication(
-            target.connection, address: address, options: target.options, log: log)
-          interaction.receive(.applicationStarted)
-        } catch is CancellationError {
-          throw CancellationError()
-        } catch {
-          log(error.localizedDescription + "\n")
-        }
-      }
-    case .dfu:
-      if let address = image.applicationStartAddress {
-        interaction.receive(.stage(.startingApplication))
-        do {
-          try await cube.startDFUApplication(
-            target.connection, address: address, options: target.options, log: log)
+          if target.connection.flashMethod == .uart {
+            try await cube.startUARTApplication(
+              target.connection, address: address, options: target.options, log: log)
+          } else {
+            try await cube.startDFUApplication(
+              target.connection, address: address, options: target.options, log: log)
+          }
           interaction.receive(.applicationStarted)
         } catch is CancellationError {
           throw CancellationError()

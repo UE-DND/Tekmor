@@ -712,8 +712,8 @@ public struct CubeProgrammer: Sendable {
     let ext = destination.pathExtension.lowercased()
     let tempName = ext == "hex" ? "backup.hex" : "backup.bin"
     let snapshot = folder.appendingPathComponent(tempName)
-    let startAddress = String(format: "0x%08llX", FirmwareImage.standardFlashStart)
-    let sizeHex = String(format: "0x%X", flashBytes)
+    let startAddress = Self.formatHexAddress(FirmwareImage.standardFlashStart)
+    let sizeHex = "0x" + String(flashBytes, radix: 16, uppercase: true)
     let result = try await execute(
       connection, ["--upload", startAddress, sizeHex, snapshot.path],
       confirmedSerial: confirmed.probeSerialNumber, reuseUART: true, options: options,
@@ -780,19 +780,14 @@ public struct CubeProgrammer: Sendable {
     _ connection: ChipConnection, address: UInt64, options: FlashOptions = FlashOptions(),
     log: @escaping ToolLog
   ) async throws {
-    let result = try await execute(
-      connection, ["--start", String(format: "0x%08llX", address)], reuseUART: true,
-      options: options, timeout: resetDeadline, log: log)
-    guard result.succeeded, !Self.reportsError(result.diagnostic),
-      result.diagnostic.localizedCaseInsensitiveContains("start operation achieved successfully")
-    else {
-      throw TekmorError(
-        TekmorLocalization.core(
-          .init(
-            "core.cube.startUnconfirmed",
-            defaultValue: "UART application start was not confirmed. Reset the board manually.",
-            bundle: .atURL(Bundle.module.bundleURL))))
-    }
+    try await startApplication(
+      connection, address: address, reuseUART: true, allowDisconnect: false,
+      failureMessage: TekmorLocalization.core(
+        .init(
+          "core.cube.startUnconfirmed",
+          defaultValue: "UART application start was not confirmed. Reset the board manually.",
+          bundle: .atURL(Bundle.module.bundleURL))),
+      options: options, log: log)
   }
 
   func startDFUApplication(
@@ -800,19 +795,34 @@ public struct CubeProgrammer: Sendable {
     log: @escaping ToolLog
   ) async throws {
     // Jumping out of USB DFU bootloader naturally disconnects the DFU USB interface.
+    try await startApplication(
+      connection, address: address, reuseUART: false, allowDisconnect: true,
+      failureMessage: TekmorLocalization.core(
+        .init(
+          "core.cube.dfuStartUnconfirmed",
+          defaultValue: "USB DFU application start was not confirmed. Reset the board manually.",
+          bundle: .atURL(Bundle.module.bundleURL))),
+      options: options, log: log)
+  }
+
+  private func startApplication(
+    _ connection: ChipConnection, address: UInt64, reuseUART: Bool, allowDisconnect: Bool,
+    failureMessage: String, options: FlashOptions, log: @escaping ToolLog
+  ) async throws {
     let result = try await execute(
-      connection, ["--start", String(format: "0x%08llX", address)], options: options,
-      allowDisconnect: true, timeout: resetDeadline, log: log)
+      connection, ["--start", Self.formatHexAddress(address)], reuseUART: reuseUART,
+      options: options, allowDisconnect: allowDisconnect, timeout: resetDeadline, log: log)
     guard result.succeeded, !Self.reportsError(result.diagnostic),
       result.diagnostic.localizedCaseInsensitiveContains("start operation achieved successfully")
     else {
-      throw TekmorError(
-        TekmorLocalization.core(
-          .init(
-            "core.cube.dfuStartUnconfirmed",
-            defaultValue: "USB DFU application start was not confirmed. Reset the board manually.",
-            bundle: .atURL(Bundle.module.bundleURL))))
+      throw TekmorError(failureMessage)
     }
+  }
+
+  private static func formatHexAddress(_ value: UInt64) -> String {
+    let hex = String(value, radix: 16, uppercase: true)
+    let padding = String(repeating: "0", count: max(0, 8 - hex.count))
+    return "0x" + padding + hex
   }
 
   private func checkTarget(_ observed: ChipInformation, confirmed: ChipInformation) throws {
