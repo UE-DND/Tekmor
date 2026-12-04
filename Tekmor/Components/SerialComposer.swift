@@ -53,7 +53,7 @@ struct SerialComposer: View {
         formatOptions
       }
     } label: {
-      Text(workspace.output.serialFormat == .hex ? "RX HEX" : "RX")
+      Text(verbatim: workspace.output.serialFormat == .hex ? "RX HEX" : "RX")
     }
     .fixedSize()
     .help(title)
@@ -73,7 +73,7 @@ struct SerialComposer: View {
   private var formatOptions: some View {
     Group {
       Text(l10n.tr(.init("serial.format.text", defaultValue: "Text"))).tag(SerialFormat.text)
-      Text("HEX").tag(SerialFormat.hex)
+      Text(verbatim: "HEX").tag(SerialFormat.hex)
     }
   }
 
@@ -162,7 +162,7 @@ private struct SerialSnippetsPopover: View {
           .font(.system(size: 12.5, weight: .semibold))
           .foregroundStyle(TekmorColor.textInk)
         if !workspace.serialSnippets.isEmpty {
-          Text("\(workspace.serialSnippets.count)")
+          Text(verbatim: "\(workspace.serialSnippets.count)")
             .font(.system(size: 11, design: .monospaced))
             .foregroundStyle(TekmorColor.textTertiary)
         }
@@ -205,7 +205,7 @@ private struct SerialSnippetsPopover: View {
             selection: $command.format
           ) {
             Text(l10n.tr(.init("serial.format.text", defaultValue: "Text"))).tag(SerialFormat.text)
-            Text("HEX").tag(SerialFormat.hex)
+            Text(verbatim: "HEX").tag(SerialFormat.hex)
           }
           .labelsHidden()
           .fixedSize()

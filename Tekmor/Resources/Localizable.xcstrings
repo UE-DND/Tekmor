@@ -17,29 +17,6 @@
     "%@ / %@" : {
       "shouldTranslate" : false
     },
-    "%@%@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$@%2$@"
-          }
-        }
-      }
-    },
-    "%@%@%@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$@%2$@%3$@"
-          }
-        }
-      }
-    },
-    "%lld" : {
-      "shouldTranslate" : false
-    },
     "%lld bps" : {
       "shouldTranslate" : false
     },
@@ -3053,7 +3030,6 @@
         }
       }
     },
-    "HEX" : {},
     "inspector.buildType" : {
       "localizations" : {
         "en" : {
@@ -4790,8 +4766,6 @@
         }
       }
     },
-    "RX" : {},
-    "RX HEX" : {},
     "quickbar.uart.flashBaud" : {
       "localizations" : {
         "en" : {

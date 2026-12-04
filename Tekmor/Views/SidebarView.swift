@@ -180,7 +180,7 @@ struct SidebarView: View {
     if workspace.running && !workspace.isManagingTools {
       MiniActivitySpinner(size: 11, tint: TekmorColor.brand)
     } else if workspace.output.logIssueCount > 0 {
-      Text("\(workspace.output.logIssueCount)")
+      Text(verbatim: "\(workspace.output.logIssueCount)")
         .font(.caption.monospacedDigit())
         .foregroundStyle(TekmorColor.warning)
     } else if workspace.serialConnected {

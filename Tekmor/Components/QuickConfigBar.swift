@@ -409,9 +409,12 @@ struct STLinkProbeInlineMenu: View {
   private func formatFrequency(_ kHz: Int) -> String {
     if kHz >= 1000 {
       let mhz = Double(kHz) / 1000.0
-      return kHz % 1000 == 0 ? "\(kHz / 1000) MHz" : String(format: "%.1f MHz", mhz)
+      let precision = kHz.isMultiple(of: 1000) ? 0 : 1
+      let formatted = mhz.formatted(
+        .number.locale(workspace.locale).precision(.fractionLength(precision)))
+      return "\(formatted) MHz"
     }
-    return "\(kHz) kHz"
+    return "\(kHz.formatted(.number.locale(workspace.locale))) kHz"
   }
 }
 
@@ -568,7 +571,7 @@ struct SerialDeviceInlineMenu: View {
           )
         ) {
           ForEach(FlashOptions.uartBaudRates, id: \.self) { rate in
-            Text("\(rate)").tag(rate)
+            Text(verbatim: "\(rate)").tag(rate)
           }
         }
         .pickerStyle(.menu)
@@ -640,7 +643,7 @@ struct SerialFramingInlineMenu: View {
         )
       ) {
         ForEach(SerialSettings.baudRates, id: \.self) { rate in
-          Text("\(rate)").tag(rate)
+          Text(verbatim: "\(rate)").tag(rate)
         }
       }
       .pickerStyle(.menu)

@@ -31,8 +31,6 @@ struct ConsoleViewport: View {
   var onOpenLocation: ((BuildDiagnosticLocation) -> Void)? = nil
   var onRevealLocation: ((BuildDiagnosticLocation) -> Void)? = nil
   @Environment(\.l10n) private var l10n
-  @State private var viewportSize: CGSize = .zero
-  @State private var isManuallyScrolling = false
 
   var body: some View {
     contentArea
@@ -77,12 +75,61 @@ struct ConsoleViewport: View {
       .frame(maxWidth: .infinity, maxHeight: .infinity)
     } else {
       let matchesByLine = Dictionary(grouping: searchResults.matches, by: \.lineID)
+      ConsoleScrollView(
+        lines: lines,
+        matchesByLine: matchesByLine,
+        hasActiveSearch: !searchResults.query.isEmpty,
+        searchQuery: searchResults.query,
+        currentMatch: currentMatch,
+        follow: $follow,
+        jumpToLatestLabel: l10n.tr(.init("console.jumpToLatest", defaultValue: "Jump to Latest"))
+      ) { line, matches in
+        consoleRow(line, matches: matches)
+      }
+    }
+  }
+
+  private struct FindScrollTrigger: Equatable {
+    let query: String
+    let match: ConsoleSearchResults.Match?
+  }
+
+  private struct ConsoleScrollView<Row: View>: View {
+    let lines: [ConsoleBuffer.Line]
+    let matchesByLine: [Int: [ConsoleSearchResults.Match]]
+    let hasActiveSearch: Bool
+    let searchQuery: String
+    let currentMatch: ConsoleSearchResults.Match?
+    @Binding var follow: Bool
+    let jumpToLatestLabel: String
+    @ViewBuilder let rowContent: (ConsoleBuffer.Line, [ConsoleSearchResults.Match]) -> Row
+    @State private var isManuallyScrolling = false
+
+    private struct ScrollTrigger: Equatable {
+      let lastID: Int?
+      let lastLength: Int
+      let follow: Bool
+      let isManuallyScrolling: Bool
+      let hasActiveSearch: Bool
+    }
+
+    private var scrollTrigger: ScrollTrigger {
+      ScrollTrigger(
+        lastID: lines.last?.id,
+        lastLength: lines.last?.text.count ?? 0,
+        follow: follow,
+        isManuallyScrolling: isManuallyScrolling,
+        hasActiveSearch: hasActiveSearch
+      )
+    }
+
+    var body: some View {
       ScrollViewReader { proxy in
         ZStack(alignment: .bottomTrailing) {
           ScrollView(.vertical) {
             LazyVStack(alignment: .leading, spacing: 1) {
               ForEach(lines) { line in
-                consoleRow(line, matches: matchesByLine[line.id] ?? [])
+                rowContent(line, matchesByLine[line.id] ?? [])
                   .id(line.id)
               }
             }
@@ -90,7 +137,9 @@ struct ConsoleViewport: View {
             .padding(.horizontal, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
           }
-          .onGeometryChange(for: CGSize.self, of: \.size) { viewportSize = $0 }
+          .defaultScrollAnchor(
+            follow && !isManuallyScrolling && !hasActiveSearch ? .bottom : nil, for: .sizeChanges
+          )
           .onScrollPhaseChange { _, phase in
             isManuallyScrolling = phase.isScrolling && phase != .animating
           }
@@ -106,14 +155,13 @@ struct ConsoleViewport: View {
               from: previous,
               to: current,
               isFollowing: follow,
-              hasActiveSearch: !searchResults.query.isEmpty
+              hasActiveSearch: hasActiveSearch
             ) {
               follow = next
             }
           }
           .task(id: scrollTrigger) {
-            guard follow, !isManuallyScrolling, searchResults.query.isEmpty,
-              let lastID = lines.last?.id
+            guard follow, !isManuallyScrolling, !hasActiveSearch, let lastID = lines.last?.id
             else { return }
             // Run after the current layout pass so NSScrollView never hits layout recursion,
             // while remaining shorter than Workspace's batch window so continuous logs never starve.
@@ -121,7 +169,7 @@ struct ConsoleViewport: View {
             guard !Task.isCancelled, !isManuallyScrolling else { return }
             proxy.scrollTo(lastID, anchor: .bottom)
           }
-          .task(id: FindScrollTrigger(query: searchResults.query, match: currentMatch)) {
+          .task(id: FindScrollTrigger(query: searchQuery, match: currentMatch)) {
             guard let currentMatch else { return }
             follow = false
             try? await Task.sleep(for: .milliseconds(10))
@@ -133,15 +181,12 @@ struct ConsoleViewport: View {
             Button {
               follow = true
             } label: {
-              Label(
-                l10n.tr(.init("console.jumpToLatest", defaultValue: "Jump to Latest")),
-                systemImage: "arrow.down.to.line"
-              )
-              .font(.system(size: 11, weight: .semibold))
-              .foregroundStyle(Color.white)
-              .padding(.horizontal, 10)
-              .padding(.vertical, 5)
-              .background(TekmorColor.ctaBottom, in: Capsule())
+              Label(jumpToLatestLabel, systemImage: "arrow.down.to.line")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Color.white)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(TekmorColor.ctaBottom, in: Capsule())
             }
             .buttonStyle(.plain)
             .padding(12)
@@ -149,29 +194,6 @@ struct ConsoleViewport: View {
         }
       }
     }
-  }
-
-  private struct ScrollTrigger: Equatable {
-    let lastID: Int?
-    let lastLength: Int
-    let viewportSize: CGSize
-    let follow: Bool
-    let isManuallyScrolling: Bool
-  }
-
-  private struct FindScrollTrigger: Equatable {
-    let query: String
-    let match: ConsoleSearchResults.Match?
-  }
-
-  private var scrollTrigger: ScrollTrigger {
-    ScrollTrigger(
-      lastID: lines.last?.id,
-      lastLength: lines.last?.text.count ?? 0,
-      viewportSize: viewportSize,
-      follow: follow,
-      isManuallyScrolling: isManuallyScrolling
-    )
   }
 
   private func consoleRow(

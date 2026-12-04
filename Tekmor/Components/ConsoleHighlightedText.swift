@@ -8,48 +8,46 @@ struct ConsoleHighlightedText: View {
   var styleRuns: [ANSIStyleRun] = []
 
   var body: some View {
-    highlightedText
-      .textRenderer(MatchRenderer())
-  }
-
-  private var highlightedText: Text {
-    if styleRuns.isEmpty {
-      return plainHighlightedText
+    if matches.isEmpty {
+      plainOrStyledText
+    } else {
+      highlightedText
+        .textRenderer(MatchRenderer())
     }
-    return ansiHighlightedText
   }
 
-  private var plainHighlightedText: Text {
-    var result = Text(verbatim: "")
-    var start = text.startIndex
-    for match in matches {
-      let prefix = Text(verbatim: String(text[start..<match.range.lowerBound]))
-      let highlight = Text(verbatim: String(text[match.range]))
-        .customAttribute(MatchAttribute(isCurrent: match == currentMatch))
-      result = Text("\(result)\(prefix)\(highlight)")
-      start = match.range.upperBound
+  private var plainOrStyledText: Text {
+    guard !styleRuns.isEmpty else { return Text(verbatim: text) }
+    let slices = resolvedSlices
+    if slices.count == 1 {
+      return styledText(String(text[slices[0].range]), style: slices[0].style)
     }
-    let suffix = Text(verbatim: String(text[start...]))
-    return Text("\(result)\(suffix)")
+    return joinedText(slices.map { styledText(String(text[$0.range]), style: $0.style) })
   }
 
-  private var ansiHighlightedText: Text {
-    var styledSlices: [(range: Range<String.Index>, style: ANSIStyle)] = []
+  private var resolvedSlices: [(range: Range<String.Index>, style: ANSIStyle)] {
+    guard !styleRuns.isEmpty else {
+      return [(text.startIndex..<text.endIndex, .plain)]
+    }
+    var slices: [(range: Range<String.Index>, style: ANSIStyle)] = []
     var cursor = text.utf8.startIndex
     for run in styleRuns where run.utf8Length > 0 {
       guard cursor < text.utf8.endIndex else { break }
       let next =
         text.utf8.index(cursor, offsetBy: run.utf8Length, limitedBy: text.utf8.endIndex)
         ?? text.utf8.endIndex
-      styledSlices.append((cursor..<next, run.style))
+      slices.append((cursor..<next, run.style))
       cursor = next
     }
     if cursor < text.utf8.endIndex {
-      styledSlices.append((cursor..<text.utf8.endIndex, .plain))
+      slices.append((cursor..<text.utf8.endIndex, .plain))
     }
+    return slices
+  }
 
-    var result = Text(verbatim: "")
-    for slice in styledSlices {
+  private var highlightedText: Text {
+    var pieces: [Text] = []
+    for slice in resolvedSlices {
       var position = slice.range.lowerBound
       for match in matches {
         if match.range.upperBound <= slice.range.lowerBound { continue }
@@ -57,22 +55,32 @@ struct ConsoleHighlightedText: View {
         let overlapStart = max(position, match.range.lowerBound)
         let overlapEnd = min(slice.range.upperBound, match.range.upperBound)
         if position < overlapStart {
-          let piece = styledText(String(text[position..<overlapStart]), style: slice.style)
-          result = Text("\(result)\(piece)")
+          pieces.append(styledText(String(text[position..<overlapStart]), style: slice.style))
         }
         if overlapStart < overlapEnd {
-          let piece = styledText(String(text[overlapStart..<overlapEnd]), style: slice.style)
-            .customAttribute(MatchAttribute(isCurrent: match == currentMatch))
-          result = Text("\(result)\(piece)")
+          pieces.append(
+            styledText(String(text[overlapStart..<overlapEnd]), style: slice.style)
+              .customAttribute(MatchAttribute(isCurrent: match == currentMatch)))
         }
         position = overlapEnd
       }
       if position < slice.range.upperBound {
-        let piece = styledText(String(text[position..<slice.range.upperBound]), style: slice.style)
-        result = Text("\(result)\(piece)")
+        pieces.append(
+          styledText(String(text[position..<slice.range.upperBound]), style: slice.style))
       }
     }
-    return result
+    return joinedText(pieces)
+  }
+
+  private func joinedText(_ pieces: [Text]) -> Text {
+    guard let first = pieces.first else { return Text(verbatim: "") }
+    if pieces.count == 1 { return first }
+    var interpolation = LocalizedStringKey.StringInterpolation(
+      literalCapacity: 0, interpolationCount: pieces.count)
+    for piece in pieces {
+      interpolation.appendInterpolation(piece)
+    }
+    return Text(LocalizedStringKey(stringInterpolation: interpolation))
   }
 
   private func styledText(_ value: String, style: ANSIStyle) -> Text {

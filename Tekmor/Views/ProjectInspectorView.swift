@@ -219,7 +219,7 @@ struct ProjectInspectorView: View {
   }
 
   private func deltaLabel(_ delta: Int) -> some View {
-    Text("(\(workspace.formatSignedBytesDelta(delta)))")
+    Text(verbatim: "(\(workspace.formatSignedBytesDelta(delta)))")
       .font(.system(size: 10.5, weight: .medium, design: .monospaced))
       .foregroundStyle(delta > 0 ? TekmorColor.warning : TekmorColor.success)
   }
