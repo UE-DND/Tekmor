@@ -49,10 +49,16 @@ struct SerialMonitorWorkspaceTests {
     }
   }
 
-  private func waitFor(_ condition: () -> Bool) async {
+  private func waitFor(
+    _ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation
+  ) async {
     let deadline = ContinuousClock.now + .seconds(2)
     while !condition(), .now < deadline {
       try? await Task.sleep(for: .milliseconds(10))
+    }
+    if !condition() {
+      Issue.record(
+        "Timed out waiting for workspace serial condition.", sourceLocation: sourceLocation)
     }
   }
 

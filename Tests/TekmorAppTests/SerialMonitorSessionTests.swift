@@ -85,15 +85,25 @@ struct SerialMonitorSessionTests {
     #expect(replacementReceives == 1)
     #expect(monitor.device == replacement)
     monitor.close()
+    let rejectedWhileClosed = monitor.send(Data([3])) { _, _ in
+      Issue.record("Closed monitor must not invoke send completion.")
+    }
+    #expect(!rejectedWhileClosed)
     await fixture.closeGate.release()
     await monitor.waitForClose(of: fixture.device)
     await monitor.waitForClose(of: replacement)
   }
 
-  private func waitFor(_ condition: () -> Bool) async {
+  private func waitFor(
+    _ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation
+  ) async {
     let deadline = ContinuousClock.now + .seconds(2)
     while !condition(), .now < deadline {
       try? await Task.sleep(for: .milliseconds(10))
+    }
+    if !condition() {
+      Issue.record(
+        "Timed out waiting for serial session condition.", sourceLocation: sourceLocation)
     }
   }
 

@@ -148,11 +148,16 @@ final class SerialMonitorSession {
     deferred = nil
   }
 
-  /// The Boolean indicates whether the connection still owns the monitor when the send completes.
+  /// Sends `bytes` over the active monitor connection.
+  ///
+  /// Returns `false` without invoking `completion` if no connection is active or a send is already in
+  /// flight. Otherwise, `completion` runs with the send result and whether this connection still owns
+  /// the monitor.
+  @discardableResult
   func send(
     _ bytes: Data, completion: @escaping @MainActor (Result<Void, any Error>, Bool) -> Void
-  ) {
-    guard let active, sendTask == nil else { return }
+  ) -> Bool {
+    guard let active, sendTask == nil else { return false }
     let id = active.id
     let connection = active.connection
     sendTask = Task { [weak self] in
@@ -168,5 +173,6 @@ final class SerialMonitorSession {
       if isCurrent { self.sendTask = nil }
       completion(result, isCurrent)
     }
+    return true
   }
 }
