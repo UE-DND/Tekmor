@@ -6,7 +6,7 @@ import Testing
 
 @MainActor
 struct ProjectSidebarWorkspaceTests {
-  @Test func workspaceSortsProjectsByRecentlyOpenedAndDetectsMissingFolders() throws {
+  @Test func workspaceSortsProjectsByRecentlyOpenedAndDetectsMissingFolders() async throws {
     try #require(Workspace.isHostingAppTests)
     let suiteName = "app.tekmor.tests.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suiteName))
@@ -31,9 +31,18 @@ struct ProjectSidebarWorkspaceTests {
     workspace.projectSortOrder = .recent
     #expect(workspace.displayedProjectFolders.first?.name == "Alpha")
 
-    // Remove Beta from disk and verify existsOnDisk reflects it immediately.
-    try FileManager.default.removeItem(at: dirB)
-    let betaFolder = try #require(workspace.projectFolders.first { $0.name == "Beta" })
-    #expect(!betaFolder.existsOnDisk)
+    // Finish the initial scan before removing Beta while the workspace is in use.
+    await workspace.refreshProjectAvailability()
+    let beta = dirB.resolvingSymlinksInPath().standardizedFileURL
+    try FileManager.default.removeItem(at: beta)
+    workspace.selectSidebarItem(.project(beta.path))
+    #expect(workspace.errorMessage != nil)
+    let missingBeta = try #require(workspace.projectFolders.first { $0.path == beta.path })
+    #expect(!missingBeta.existsOnDisk)
+
+    try FileManager.default.createDirectory(at: beta, withIntermediateDirectories: false)
+    await workspace.refreshProjectAvailability()
+    let restoredBeta = try #require(workspace.projectFolders.first { $0.path == beta.path })
+    #expect(restoredBeta.existsOnDisk)
   }
 }

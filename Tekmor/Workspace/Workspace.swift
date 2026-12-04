@@ -110,10 +110,10 @@ final class Workspace {
     let path: String
     var tint: Tint
     var lastOpenedAt: Date?
+    var existsOnDisk = true
     var id: String { path }
     var url: URL { URL(filePath: path, directoryHint: .isDirectory) }
     var name: String { url.lastPathComponent }
-    var existsOnDisk: Bool { FileManager.default.fileExists(atPath: path) }
   }
 
   enum AppearanceMode: String, CaseIterable, Identifiable {
@@ -392,6 +392,12 @@ final class Workspace {
   private(set) var project: URL?
   private(set) var projectFolders: [ProjectFolder] = [] {
     didSet {
+      let persistedUnchanged =
+        oldValue.count == projectFolders.count
+        && !zip(oldValue, projectFolders).contains {
+          $0.path != $1.path || $0.tint != $1.tint || $0.lastOpenedAt != $1.lastOpenedAt
+        }
+      guard !persistedUnchanged else { return }
       preferences.set(
         projectFolders.map { folder in
           var record: [String: String] = ["path": folder.path, "tint": folder.tint.rawValue]
@@ -535,6 +541,7 @@ final class Workspace {
   @ObservationIgnored private var cubeRefreshID = UUID()
   @ObservationIgnored private var operationID = UUID()
   @ObservationIgnored private var noticeTask: Task<Void, Never>?
+  @ObservationIgnored private var projectAvailabilityTask: Task<Void, Never>?
 
   init(
     preferences defaults: UserDefaults = .standard,
@@ -623,6 +630,7 @@ final class Workspace {
     {
       loadProject(folder.url)
     }
+    scheduleProjectAvailabilityRefresh()
     Task { await refreshCube() }
   }
 
@@ -902,6 +910,7 @@ final class Workspace {
       guard
         FileManager.default.fileExists(atPath: url.appendingPathComponent("CMakeLists.txt").path)
       else {
+        updateProjectAvailability(for: url.path, exists: Self.projectDirectoryExists(at: url.path))
         throw TekmorError(
           l10n.tr(
             .init(
@@ -959,9 +968,11 @@ final class Workspace {
       saveProjectPreferences()
       if let index = projectFolders.firstIndex(where: { $0.path == url.path }) {
         projectFolders[index].lastOpenedAt = .now
+        projectFolders[index].existsOnDisk = true
       } else {
         projectFolders.append(ProjectFolder(path: url.path, tint: .automatic, lastOpenedAt: .now))
       }
+      scheduleProjectAvailabilityRefresh()
       output.clearLog()
       output.clearSerial()
       output.resetSearch()
@@ -1049,9 +1060,66 @@ final class Workspace {
     loadProject(url.resolvingSymlinksInPath().standardizedFileURL, relocating: oldPath)
   }
 
+  func scheduleProjectAvailabilityRefresh() {
+    projectAvailabilityTask?.cancel()
+    projectAvailabilityTask = Task { [weak self] in
+      guard let self else { return }
+      await self.runProjectAvailabilityRefresh()
+    }
+  }
+
+  func refreshProjectAvailability() async {
+    scheduleProjectAvailabilityRefresh()
+    await projectAvailabilityTask?.value
+  }
+
+  nonisolated static func projectDirectoryExists(at path: String) -> Bool {
+    var isDirectory: ObjCBool = false
+    return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
+      && isDirectory.boolValue
+  }
+
+  private func updateProjectAvailability(for path: String, exists: Bool) {
+    guard let index = projectFolders.firstIndex(where: { $0.path == path }) else { return }
+    // Discard any in-flight snapshot taken before this direct check.
+    scheduleProjectAvailabilityRefresh()
+    if projectFolders[index].existsOnDisk != exists {
+      projectFolders[index].existsOnDisk = exists
+    }
+  }
+
+  private func runProjectAvailabilityRefresh() async {
+    guard !Task.isCancelled else { return }
+    let paths = projectFolders.map(\.path)
+    guard !paths.isEmpty else { return }
+    let scan = Task.detached(priority: .utility) {
+      var result: [String: Bool] = [:]
+      result.reserveCapacity(paths.count)
+      for path in paths {
+        if Task.isCancelled { return result }
+        result[path] = Self.projectDirectoryExists(at: path)
+      }
+      return result
+    }
+    let availability = await withTaskCancellationHandler {
+      await scan.value
+    } onCancel: {
+      scan.cancel()
+    }
+    guard !Task.isCancelled else { return }
+    for index in projectFolders.indices {
+      let path = projectFolders[index].path
+      guard let exists = availability[path], projectFolders[index].existsOnDisk != exists else {
+        continue
+      }
+      projectFolders[index].existsOnDisk = exists
+    }
+  }
+
   func openProjectInExternalEditor(_ customURL: URL? = nil) {
     guard let folder = customURL ?? project else { return }
-    guard FileManager.default.fileExists(atPath: folder.path) else {
+    guard Self.projectDirectoryExists(at: folder.path) else {
+      updateProjectAvailability(for: folder.path, exists: false)
       reportError(
         l10n.tr(
           .init(
@@ -1064,17 +1132,50 @@ final class Workspace {
       let schemeURL = URL(string: "\(scheme)://"),
       let appURL = NSWorkspace.shared.urlForApplication(toOpen: schemeURL)
     {
-      NSWorkspace.shared.open(
-        [folder], withApplicationAt: appURL, configuration: .init(), completionHandler: nil)
+      openFolder(folder, withApplicationAt: appURL)
       return
     }
     if externalEditor == .xcode {
-      let process = Process()
-      process.executableURL = URL(filePath: "/usr/bin/xed")
-      process.arguments = [folder.path]
-      if (try? process.run()) != nil { return }
+      openFolderWithXcode(folder)
+      return
     }
-    NSWorkspace.shared.open(folder)
+    openFolderWithDefaultApplication(folder)
+  }
+
+  private func openFolder(_ folder: URL, withApplicationAt appURL: URL) {
+    NSWorkspace.shared.open([folder], withApplicationAt: appURL, configuration: .init()) {
+      [weak self] _, error in
+      guard let error else { return }
+      Task { @MainActor [weak self] in
+        self?.reportError(error.localizedDescription)
+      }
+    }
+  }
+
+  private func openFolderWithDefaultApplication(_ folder: URL) {
+    NSWorkspace.shared.open(folder, configuration: .init()) { [weak self] _, error in
+      guard let error else { return }
+      Task { @MainActor [weak self] in
+        self?.reportError(error.localizedDescription)
+      }
+    }
+  }
+
+  private func openFolderWithXcode(_ folder: URL) {
+    let process = Process()
+    process.executableURL = URL(filePath: "/usr/bin/xed")
+    process.arguments = [folder.path]
+    process.terminationHandler = { [weak self] finished in
+      guard finished.terminationStatus != 0 else { return }
+      Task { @MainActor [weak self] in
+        self?.openFolderWithDefaultApplication(folder)
+      }
+    }
+    do {
+      try process.run()
+    } catch {
+      openFolderWithDefaultApplication(folder)
+    }
   }
 
   func setBuildType(_ buildType: CMakeBuildType) {

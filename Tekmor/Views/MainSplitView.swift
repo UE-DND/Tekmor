@@ -31,6 +31,12 @@ struct MainSplitView: View {
       .sheet(isPresented: $workspace.showingToolLog) {
         ToolLogSheet(workspace: workspace)
       }
+      .onReceive(
+        NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+      ) {
+        _ in
+        workspace.scheduleProjectAvailabilityRefresh()
+      }
   }
 
   private var workspaceSplit: some View {

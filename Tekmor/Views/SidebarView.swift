@@ -196,7 +196,7 @@ struct SidebarView: View {
   @ViewBuilder
   private func projectMenu(_ folder: Workspace.ProjectFolder) -> some View {
     ProjectFolderColorMenu(workspace: workspace, folder: folder)
-    if folder.existsOnDisk {
+    if Workspace.projectDirectoryExists(at: folder.path) {
       Button(
         l10n.tr(
           .init(
