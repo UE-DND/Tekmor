@@ -233,7 +233,7 @@ struct TargetInlineMenu: View {
 }
 
 struct FlashMethodInlineMenu: View {
-  @Bindable var workspace: Workspace
+  let workspace: Workspace
   var inOverflow = false
   @Environment(\.l10n) private var l10n
 
@@ -242,7 +242,10 @@ struct FlashMethodInlineMenu: View {
     Menu {
       Picker(
         l10n.tr(.init("quickbar.flash.picker", defaultValue: "Flash Method")),
-        selection: $workspace.configuration.flash
+        selection: Binding(
+          get: { workspace.configuration.flash },
+          set: workspace.setFlashMethod
+        )
       ) {
         ForEach(FlashMethod.allCases) { method in
           Text(method.title).tag(method)

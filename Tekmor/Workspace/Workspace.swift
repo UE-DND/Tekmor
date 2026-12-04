@@ -411,8 +411,11 @@ final class Workspace {
   private(set) var toolDirectory: URL
   private(set) var copiedNotice: String?
 
-  @ObservationIgnored private let preferences = UserDefaults.standard
+  @ObservationIgnored private let preferences: UserDefaults
+  @ObservationIgnored private let discoverSerial: () -> [SerialDevice]
+  @ObservationIgnored private let discoverProbes: () -> [STLinkProbe]
   @ObservationIgnored private let workflow = STM32Workflow()
+  @ObservationIgnored private var hardwareSelection = HardwareAutoSelection()
   @ObservationIgnored private var operation: Task<Void, Never>?
   @ObservationIgnored private var restoringProjectPreferences = false
   @ObservationIgnored private var targetDiscovery: Task<Void, Never>?
@@ -432,8 +435,14 @@ final class Workspace {
   @ObservationIgnored private var operationID = UUID()
   @ObservationIgnored private var noticeTask: Task<Void, Never>?
 
-  init() {
-    let defaults = UserDefaults.standard
+  init(
+    preferences defaults: UserDefaults = .standard,
+    discoverSerial: @escaping () -> [SerialDevice] = DeviceDiscovery.serial,
+    discoverProbes: @escaping () -> [STLinkProbe] = DeviceDiscovery.probes
+  ) {
+    preferences = defaults
+    self.discoverSerial = discoverSerial
+    self.discoverProbes = discoverProbes
     terminalUsesManagedTools = defaults.bool(forKey: "terminalUsesManagedTools")
     projectSortOrder =
       defaults.string(forKey: "projectSortOrder").flatMap(ProjectSortOrder.init(rawValue:))
@@ -755,6 +764,7 @@ final class Workspace {
       let selectedPreset = nextConfiguration.cmake.configurePreset.map { [$0] } ?? []
       presets = CMakeBuild.sortedPresets(suggestedPresets + selectedPreset)
       targets = []
+      hardwareSelection.resetOverrides()
       refreshDevices()
       restoringProjectPreferences = false
       saveProjectPreferences()
@@ -796,6 +806,7 @@ final class Workspace {
     configuration = defaultConfiguration()
     serialPath = preferences.string(forKey: "monitorSerialPath")
     flashSerialPath = preferences.string(forKey: "flashSerialPath")
+    hardwareSelection.resetOverrides()
     refreshDevices()
     presets = []
     targets = []
@@ -927,7 +938,7 @@ final class Workspace {
       reading?.cancel()
       await reading?.value
       try Task.checkCancellation()
-      refreshDevices()
+      refreshDevices(autoSelect: false)
       guard currentTarget == connection else { throw TekmorError(changedTargetMessage) }
       monitor = await releaseUARTMonitor(for: connection)
       try Task.checkCancellation()
@@ -948,7 +959,7 @@ final class Workspace {
       !confirmation.binary || address != nil
     else { return }
     hardwareConfirmation = nil
-    refreshDevices()
+    refreshDevices(autoSelect: false)
     guard currentTarget == target else {
       reportError(changedTargetMessage)
       return
@@ -1195,7 +1206,7 @@ final class Workspace {
         pausedUARTMonitor = nil
         lastBuildDuration = startedAt.duration(to: .now)
         operation = nil
-        scheduleChipRead()
+        refreshDevices()
         if shouldResumeDiscovery, targets.isEmpty { scheduleTargetDiscovery() }
       }
       do {
@@ -1245,19 +1256,55 @@ final class Workspace {
   // MARK: - Devices & Serial
 
   func refreshDevices() {
-    let updated = DeviceDiscovery.serial()
-    let adapters = DeviceDiscovery.probes()
+    refreshDevices(autoSelect: true)
+  }
+
+  private func refreshDevices(autoSelect: Bool) {
+    applyDiscoveredHardware(
+      devices: discoverSerial(), probes: discoverProbes(), autoSelect: autoSelect)
+  }
+
+  func applyDiscoveredHardware(
+    devices updated: [SerialDevice], probes adapters: [STLinkProbe], autoSelect: Bool = true
+  ) {
     if updated != devices { devices = updated }
     if adapters != probes { probes = adapters }
-    if devices.count == 1 {
-      if serialPath == nil { serialPath = devices[0].id }
-      if flashSerialPath == nil { flashSerialPath = devices[0].id }
-    }
+
     let connected = Set(devices.map(\.registryID) + probes.map(\.id))
     chipReadings.retainConnections(connected)
     chipHintKeys = chipHintKeys.filter { connected.contains($0.key) }
     if let activeChipConnection, !connected.contains(activeChipConnection.id) { chipTask?.cancel() }
     if let selectedProbeID, !connected.contains(selectedProbeID) { self.selectedProbeID = nil }
+
+    if autoSelect {
+      var scope: HardwareAutoSelection.Scope = []
+      if canSelectMonitorPort && pausedUARTMonitor == nil { scope.insert(.monitor) }
+      if canStartAction { scope.insert(.flash) }
+      if !scope.isEmpty {
+        let current = HardwareAutoSelection.State(
+          flashMethod: configuration.flash,
+          monitorPort: serialPath,
+          flashPort: flashSerialPath,
+          selectedProbeID: selectedProbeID
+        )
+        let resolved = hardwareSelection.resolve(
+          state: current,
+          devices: devices,
+          probes: probes,
+          scope: scope,
+          monitorConnected: serialConnected
+        )
+        if resolved.monitorPort != serialPath { serialPath = resolved.monitorPort }
+        if resolved.flashPort != flashSerialPath { flashSerialPath = resolved.flashPort }
+        if resolved.selectedProbeID != selectedProbeID {
+          selectedProbeID = resolved.selectedProbeID
+        }
+        if resolved.flashMethod != configuration.flash {
+          configuration.flash = resolved.flashMethod
+        }
+      }
+    }
+
     scheduleChipRead()
   }
 
@@ -1268,10 +1315,7 @@ final class Workspace {
   }
 
   func canIdentify(_ probe: STLinkProbe) -> Bool {
-    probes.count == 1
-      || (probe.serialNumber.map { serial in
-        probes.filter { $0.serialNumber == serial }.count == 1
-      } ?? false)
+    probe.canIdentify(among: probes)
   }
 
   func canReadChip(_ connection: ChipConnection) -> Bool {
@@ -1338,7 +1382,7 @@ final class Workspace {
 
   private func scheduleChipRead() {
     guard canStartAction, chipTask == nil else { return }
-    let uart = selectedFlashSerial
+    let uart = configuration.flash == .uart ? selectedFlashSerial : nil
     let connections =
       probes.filter(canIdentify).map(ChipConnection.swd) + (uart.map { [.uart($0)] } ?? [])
     for connection in connections where canReadChip(connection) {
@@ -1349,8 +1393,18 @@ final class Workspace {
     }
   }
 
+  func setFlashMethod(_ method: FlashMethod) {
+    guard canStartAction else { return }
+    hardwareSelection.recordManualFlashMethod(method)
+    if configuration.flash != method {
+      configuration.flash = method
+      scheduleChipRead()
+    }
+  }
+
   func setSerialPath(_ path: String?) {
     guard canSelectMonitorPort else { return }
+    hardwareSelection.recordManualMonitorPort(path)
     if serialPath != path {
       pausedUARTMonitor = nil
       dropSerial()
@@ -1360,7 +1414,10 @@ final class Workspace {
 
   func setFlashSerialPath(_ path: String?) {
     guard canStartAction else { return }
-    flashSerialPath = path
+    hardwareSelection.recordManualFlashPort(path)
+    if flashSerialPath != path {
+      flashSerialPath = path
+    }
     scheduleChipRead()
   }
 
@@ -1635,7 +1692,7 @@ final class Workspace {
     running = true
     defer {
       running = false
-      scheduleChipRead()
+      refreshDevices()
     }
     await discovery?.value
     do {
@@ -1836,7 +1893,7 @@ final class Workspace {
 
   private func resumeUARTMonitor(_ paused: SerialMonitor?) {
     guard let paused else { return }
-    refreshDevices()
+    refreshDevices(autoSelect: false)
     guard let selected = selectedSerial,
       selected == paused.device, serial == nil, configuration.serial == paused.settings
     else { return }
@@ -2127,7 +2184,7 @@ extension Workspace: STM32Workflow.Interaction {
   func selectFlashConnection(for method: FlashMethod) throws -> (
     connection: ChipConnection, probeCount: Int
   ) {
-    refreshDevices()
+    refreshDevices(autoSelect: false)
     if let issue = flashSelectionIssue { throw TekmorError(issue) }
     guard let connection = currentTarget, method == configuration.flash else {
       throw TekmorError(changedTargetMessage)
