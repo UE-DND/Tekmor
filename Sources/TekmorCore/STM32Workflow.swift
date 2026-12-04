@@ -26,15 +26,19 @@ public struct STM32Workflow {
     public let configuration: ProjectConfiguration
     public let cube: CubeCLI?
     public let confirmedTarget: ConfirmedTarget?
+    /// The connection selected when the action was requested, before any asynchronous work.
+    public let targetConnection: ChipConnection?
 
+    /// Creates a workflow context with the project, tools and any pinned hardware target.
     public init(
       project: URL?, configuration: ProjectConfiguration, cube: CubeCLI?,
-      confirmedTarget: ConfirmedTarget? = nil
+      confirmedTarget: ConfirmedTarget? = nil, targetConnection: ChipConnection? = nil
     ) {
       self.project = project
       self.configuration = configuration
       self.cube = cube
       self.confirmedTarget = confirmedTarget
+      self.targetConnection = targetConnection
     }
   }
 
@@ -72,6 +76,8 @@ public struct STM32Workflow {
     func selectFlashConnection(for method: FlashMethod) throws -> (
       connection: ChipConnection, probeCount: Int
     )
+    /// Checks that the pinned connection is still eligible for the requested flash method.
+    func validateFlashConnection(_ connection: ChipConnection, for method: FlashMethod) throws
     func checkTools(build: Bool, programmer: Bool) async throws
     func prepareProgrammerConnection(_ connection: ChipConnection) async throws
     func receive(_ event: Event)
@@ -207,9 +213,16 @@ public struct STM32Workflow {
     interaction: any Interaction
   ) throws -> FlashTarget {
     try context.configuration.flashOptions.validate()
-    let (connection, _) = try interaction.selectFlashConnection(for: context.configuration.flash)
-    if let confirmed = context.confirmedTarget, confirmed.connection != connection {
-      throw CubeProgrammer.targetChanged
+    let method = context.configuration.flash
+    let connection: ChipConnection
+    if let target = context.targetConnection ?? context.confirmedTarget?.connection {
+      if let confirmed = context.confirmedTarget, confirmed.connection != target {
+        throw CubeProgrammer.targetChanged
+      }
+      try interaction.validateFlashConnection(target, for: method)
+      connection = target
+    } else {
+      (connection, _) = try interaction.selectFlashConnection(for: method)
     }
     return FlashTarget(
       connection: connection, cube: try requireCube(context),
@@ -366,5 +379,14 @@ public struct STM32Workflow {
 }
 
 extension STM32Workflow.Interaction {
+  /// Validates that the pinned connection matches the current selection.
+  public func validateFlashConnection(
+    _ connection: ChipConnection, for method: FlashMethod
+  ) throws {
+    guard try selectFlashConnection(for: method).connection == connection else {
+      throw CubeProgrammer.targetChanged
+    }
+  }
+
   public func prepareProgrammerConnection(_ connection: ChipConnection) async throws {}
 }

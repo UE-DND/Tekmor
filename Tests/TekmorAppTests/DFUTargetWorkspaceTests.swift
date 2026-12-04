@@ -43,12 +43,15 @@ struct DFUTargetWorkspaceTests {
     #expect(relaunched.flashDFU == second)
   }
 
-  @Test func programmerActionRejectsADifferentDFUTargetDuringVerification() async throws {
+  @Test(arguments: ["SERIAL1", "SERIAL2"])
+  func programmerActionRejectsAReplacedDFUTargetDuringVerification(
+    replacementSerialNumber: String
+  ) async throws {
     let fixture = try Fixture()
     defer { fixture.remove() }
     try fixture.installMockProgrammer()
     let first = DFUDevice(id: 1, label: "STM32 DFU", serialNumber: "SERIAL1")
-    let second = DFUDevice(id: 2, label: "STM32 DFU", serialNumber: "SERIAL2")
+    let second = DFUDevice(id: 2, label: "STM32 DFU", serialNumber: replacementSerialNumber)
     var devices = [first]
     let workspace = fixture.workspace(discoverDFU: { devices })
     await workspace.refreshTools()
@@ -71,6 +74,7 @@ struct DFUTargetWorkspaceTests {
         defaultValue: "The selected target changed or disconnected."))
     #expect(workspace.errorMessage == changed)
     #expect(workspace.flashDFU == second)
+    #expect(!FileManager.default.fileExists(atPath: destination.path))
 
     workspace.start(.dumpFlash(destination), targetConnection: .dfu(first))
     #expect(!workspace.running)

@@ -505,7 +505,6 @@ final class Workspace {
   @ObservationIgnored private var hardwareSelection = HardwareAutoSelection()
   @ObservationIgnored private var hasCompletedHardwareScan = false
   @ObservationIgnored private var operation: Task<Void, Never>?
-  @ObservationIgnored private var operationTarget: ChipConnection?
   private var optionBytesTask: Task<Void, Never>?
   @ObservationIgnored private var previousProjectBuildSizes: [String: (flash: Int?, ram: Int?)] =
     [:]
@@ -1260,27 +1259,17 @@ final class Workspace {
     optionBytesSession?.result = nil
     optionBytesTask = Task { [weak self] in
       guard let self else { return }
-      var monitor: SerialMonitor?
       defer {
-        self.resumeUARTMonitor(monitor)
         if self.optionBytesSession?.id == sessionID {
           self.optionBytesSession?.loading = false
         }
         self.optionBytesTask = nil
       }
       do {
-        try Task.checkCancellation()
-        if let programmerIssue = self.programmerIssue { throw TekmorError(programmerIssue) }
-        let cube = CubeProgrammer(cli: try self.requireCube())
-        let reading = self.chipTask
-        reading?.cancel()
-        await reading?.value
-        try Task.checkCancellation()
-        monitor = await self.releaseUARTMonitor(for: connection)
-        try Task.checkCancellation()
-        let info = try await cube.readOptionBytes(
-          connection, options: self.configuration.flashOptions,
-          log: self.logger(token: self.operationID))
+        let info = try await self.readHardware(connection) { cube, options in
+          try await cube.readOptionBytes(
+            connection, options: options, log: self.logger(token: self.operationID))
+        }
         try Task.checkCancellation()
         guard self.optionBytesSession?.id == sessionID else { return }
         self.optionBytesSession?.result = .success(info)
@@ -1303,25 +1292,21 @@ final class Workspace {
 
     identifyingHardware = true
     hardwareTargetRead = nil
-    var monitor: SerialMonitor?
     defer {
-      resumeUARTMonitor(monitor)
       identifyingHardware = false
       scheduleChipRead()
     }
     do {
-      if let programmerIssue { throw TekmorError(programmerIssue) }
-      let cube = CubeProgrammer(cli: try requireCube())
-      let reading = chipTask
-      reading?.cancel()
-      await reading?.value
-      try Task.checkCancellation()
-      refreshDevices(autoSelect: false)
-      guard currentTarget == connection else { throw TekmorError(changedTargetMessage) }
-      monitor = await releaseUARTMonitor(for: connection)
-      try Task.checkCancellation()
-      let chip = try await cube.identifyTarget(
-        connection, options: configuration.flashOptions, log: logger(token: operationID))
+      let chip = try await readHardware(
+        connection,
+        validateTarget: {
+          try validateFlashConnection(connection, for: configuration.flash)
+        },
+        using: { cube, options in
+          try await cube.identifyTarget(
+            connection, options: options, log: logger(token: operationID))
+        }
+      )
       try Task.checkCancellation()
       guard hardwareConfirmation?.id == confirmation.id else { return }
       receive(.chipRead(connection, chip))
@@ -1330,6 +1315,46 @@ final class Workspace {
       guard !Task.isCancelled, hardwareConfirmation?.id == confirmation.id else { return }
       hardwareTargetRead = .failure(TekmorError(error.localizedDescription))
     }
+  }
+
+  private func readHardware<Value>(
+    _ connection: ChipConnection,
+    validateTarget: () throws -> Void = {},
+    using read: (CubeProgrammer, FlashOptions) async throws -> Value
+  ) async throws -> Value {
+    try await withRestoredUARTMonitor {
+      try Task.checkCancellation()
+      if let programmerIssue { throw TekmorError(programmerIssue) }
+      let cube = CubeProgrammer(cli: try requireCube())
+      let reading = chipTask
+      reading?.cancel()
+      await reading?.value
+      try Task.checkCancellation()
+      try validateTarget()
+      try await suspendUARTMonitor(for: connection)
+      return try await read(cube, configuration.flashOptions)
+    }
+  }
+
+  private func withRestoredUARTMonitor<Value>(
+    _ body: () async throws -> Value
+  ) async rethrows -> Value {
+    // The foreground operation or inspector stays busy until its UART handoff is cleaned up.
+    defer {
+      resumeUARTMonitor(pausedUARTMonitor)
+      pausedUARTMonitor = nil
+    }
+    return try await body()
+  }
+
+  private func suspendUARTMonitor(for connection: ChipConnection) async throws {
+    if case .uart(let device) = connection {
+      let monitor = await serialMonitor.closeForProgrammer(on: device)
+      if let monitor, serialPath == monitor.device.id, configuration.serial == monitor.settings {
+        pausedUARTMonitor = monitor
+      }
+    }
+    try Task.checkCancellation()
   }
 
   func confirmHardwareAction(address: UInt64?) {
@@ -1572,15 +1597,16 @@ final class Workspace {
       guard canChooseFirmware, standalone ? confirmedTarget != nil : expectedMCUIssue == nil
       else { return }
     }
+    let operationConnection: ChipConnection?
     switch action {
     case .run, .flash, .resetTarget, .eraseFlash, .dumpFlash:
       guard let target = expectedTarget ?? currentTarget else {
         reportError(flashSelectionIssue ?? changedTargetMessage)
         return
       }
-      operationTarget = target
+      operationConnection = target
     default:
-      break
+      operationConnection = nil
     }
     let shouldResumeDiscovery: Bool
     switch action {
@@ -1643,7 +1669,6 @@ final class Workspace {
         writing = false
         toolActivity = nil
         activeFlashConnection = nil
-        operationTarget = nil
         pausedUARTMonitor = nil
         operation = nil
         refreshDevices()
@@ -1653,7 +1678,10 @@ final class Workspace {
         await discovery?.value
         await reading?.value
         try Task.checkCancellation()
-        try await perform(action, confirmedTarget: confirmedTarget, token: token)
+        let context = STM32Workflow.Context(
+          project: project, configuration: configuration, cube: cubeCLI,
+          confirmedTarget: confirmedTarget, targetConnection: operationConnection)
+        try await perform(action, context: context, token: token)
         if recordsBuildDuration {
           lastBuildDuration = startedAt.duration(to: .now)
         }
@@ -2544,7 +2572,7 @@ final class Workspace {
   // MARK: - Internal Execution
 
   private func perform(
-    _ action: Action, confirmedTarget: STM32Workflow.ConfirmedTarget?, token: UUID
+    _ action: Action, context: STM32Workflow.Context, token: UUID
   ) async throws {
     switch action {
     case .installCube, .installBundle, .prepareAllTools:
@@ -2586,12 +2614,12 @@ final class Workspace {
       }
     case .flash(let file, let address, let standalone):
       try await performWorkflow(
-        .flash(file, address: address, standalone: standalone), confirmedTarget: confirmedTarget,
+        .flash(file, address: address, standalone: standalone), context: context,
         token: token)
     case .inspect:
-      try await performWorkflow(.inspect, token: token)
+      try await performWorkflow(.inspect, context: context, token: token)
     case .reconfigure:
-      try await performWorkflow(.reconfigure, token: token)
+      try await performWorkflow(.reconfigure, context: context, token: token)
     case .cleanProjectCache:
       guard let project else { return }
       if standaloneImage == nil { receive(.clearArtifact) }
@@ -2607,26 +2635,23 @@ final class Workspace {
       }
       statusState = .projectCacheCleared
     case .resetTarget:
-      try await performWorkflow(.resetTarget, token: token)
+      try await performWorkflow(.resetTarget, context: context, token: token)
     case .eraseFlash:
-      try await performWorkflow(.eraseFlash, confirmedTarget: confirmedTarget, token: token)
+      try await performWorkflow(.eraseFlash, context: context, token: token)
     case .dumpFlash(let destination):
-      defer { resumeUARTMonitor(pausedUARTMonitor) }
-      try await performWorkflow(.dumpFlash(destination), token: token)
+      try await withRestoredUARTMonitor {
+        try await performWorkflow(.dumpFlash(destination), context: context, token: token)
+      }
     case .build:
-      try await performWorkflow(.build, token: token)
+      try await performWorkflow(.build, context: context, token: token)
     case .run:
-      try await performWorkflow(.run, token: token)
+      try await performWorkflow(.run, context: context, token: token)
     }
   }
 
   private func performWorkflow(
-    _ action: STM32Workflow.Action, confirmedTarget: STM32Workflow.ConfirmedTarget? = nil,
-    token: UUID
+    _ action: STM32Workflow.Action, context: STM32Workflow.Context, token: UUID
   ) async throws {
-    let context = STM32Workflow.Context(
-      project: project, configuration: configuration, cube: cubeCLI,
-      confirmedTarget: confirmedTarget)
     let outcome = try await workflow.execute(
       action, context: context, interaction: self, log: logger(token: token))
     switch outcome {
@@ -2734,11 +2759,6 @@ final class Workspace {
     } catch {
       reportError(error.localizedDescription, logDestination: .build)
     }
-  }
-
-  private func releaseUARTMonitor(for connection: ChipConnection) async -> SerialMonitor? {
-    guard case .uart(let device) = connection else { return nil }
-    return await serialMonitor.closeForProgrammer(on: device)
   }
 
   private func connectSerial(_ device: SerialDevice) throws {
@@ -3046,9 +3066,6 @@ extension Workspace: STM32Workflow.Interaction {
     connection: ChipConnection, probeCount: Int
   ) {
     refreshDevices(autoSelect: false)
-    if let operationTarget, operationTarget != currentTarget {
-      throw TekmorError(changedTargetMessage)
-    }
     if let issue = flashSelectionIssue { throw TekmorError(issue) }
     guard let connection = currentTarget, method == configuration.flash else {
       throw TekmorError(changedTargetMessage)
@@ -3056,10 +3073,16 @@ extension Workspace: STM32Workflow.Interaction {
     return (connection, probes.count)
   }
 
+  func validateFlashConnection(_ connection: ChipConnection, for method: FlashMethod) throws {
+    refreshDevices(autoSelect: false)
+    guard configuration.flash == method, currentTarget == connection else {
+      throw TekmorError(changedTargetMessage)
+    }
+  }
+
   func prepareProgrammerConnection(_ connection: ChipConnection) async throws {
     activeFlashConnection = connection
-    pausedUARTMonitor = await releaseUARTMonitor(for: connection)
-    try Task.checkCancellation()
+    try await suspendUARTMonitor(for: connection)
   }
 
   func checkTools(build: Bool, programmer: Bool) async throws {
