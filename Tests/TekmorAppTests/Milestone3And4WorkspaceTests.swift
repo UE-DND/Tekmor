@@ -144,7 +144,7 @@ struct Milestone3And4WorkspaceTests {
     #expect(!betaFolder.existsOnDisk)
   }
 
-  @Test func workspaceGuardsOptionBytesTargetsAndWaitsForDismissedReads() async throws {
+  @Test func workspaceGuardsOptionBytesTargetsAndWaitsForUARTReleaseAfterDismissal() async throws {
     try #require(Workspace.isHostingAppTests)
     let directory = URL.temporaryDirectory.appendingPathComponent("TekmorOBTest-\(UUID())")
     let suiteName = "app.tekmor.tests.\(UUID().uuidString)"
@@ -176,36 +176,75 @@ struct Milestone3And4WorkspaceTests {
     let dfuA = DFUDevice(id: 1, label: "STM32 DFU", serialNumber: nil)
     let dfuB = DFUDevice(id: 2, label: "STM32 DFU", serialNumber: nil)
     let dfuUnique = DFUDevice(id: 3, label: "STM32 DFU", serialNumber: "DFU333")
+    let serial = SerialDevice(
+      id: "/dev/cu.option-bytes", label: "Test UART", registryID: 4, isUSB: true)
+    let serialClose = AsyncStream<Void>.makeStream()
+    defer { serialClose.continuation.finish() }
+    var openedPorts: [SerialDevice] = []
     let workspace = Workspace(
       preferences: defaults,
-      discoverSerial: { [] },
+      discoverSerial: { [serial] },
       discoverProbes: { [] },
-      discoverDFU: { [dfuA, dfuB] })
+      discoverDFU: { [dfuA, dfuB] },
+      serialConnector: { device, _, _, _ in
+        openedPorts.append(device)
+        return ClosingSerialConnection(device: device, closeGate: serialClose.stream)
+      })
     await workspace.refreshTools()
     try #require(workspace.programmerIssue == nil)
 
-    workspace.applyDiscoveredHardware(devices: [], probes: [], dfuDevices: [dfuA, dfuB])
+    workspace.applyDiscoveredHardware(devices: [serial], probes: [], dfuDevices: [dfuA, dfuB])
     #expect(!workspace.canInspectOptionBytes(for: .dfu(dfuA)))
     #expect(!workspace.canInspectOptionBytes)
 
-    workspace.applyDiscoveredHardware(devices: [], probes: [], dfuDevices: [dfuUnique])
+    workspace.applyDiscoveredHardware(devices: [serial], probes: [], dfuDevices: [dfuUnique])
     #expect(workspace.canInspectOptionBytes(for: .dfu(dfuUnique)))
     #expect(workspace.canInspectOptionBytes)
 
-    workspace.openOptionBytes(for: .dfu(dfuUnique))
+    func waitForSerialConnection(_ connected: Bool) async throws {
+      let deadline = ContinuousClock.now + .seconds(2)
+      while workspace.serialConnected != connected && .now < deadline {
+        try await Task.sleep(for: .milliseconds(10))
+      }
+      try #require(workspace.serialConnected == connected)
+    }
+
+    workspace.setSerialPath(serial.id)
+    workspace.toggleSerial()
+    try await waitForSerialConnection(true)
+    workspace.openOptionBytes(for: .uart(serial))
     try #require(workspace.optionBytesSession != nil)
+    try await waitForSerialConnection(false)
+
     workspace.optionBytesSession = nil
     #expect(!workspace.canStartAction)
     #expect(!workspace.canSelectMonitorPort)
-    workspace.openOptionBytes(for: .dfu(dfuUnique))
+    workspace.openOptionBytes(for: .uart(serial))
     #expect(workspace.optionBytesSession == nil)
+    #expect(openedPorts == [serial])
 
+    serialClose.continuation.finish()
     let deadline = ContinuousClock.now + .seconds(2)
     while !workspace.canStartAction && .now < deadline {
       try await Task.sleep(for: .milliseconds(10))
     }
     #expect(workspace.canStartAction)
     #expect(workspace.canSelectMonitorPort)
+    #expect(workspace.serialConnected)
+    #expect(workspace.optionBytesSession == nil)
+    #expect(openedPorts == [serial, serial])
+  }
+
+  private struct ClosingSerialConnection: WorkspaceSerialConnection {
+    let device: SerialDevice
+    let closeGate: AsyncStream<Void>
+
+    func send(_ bytes: Data) async throws {}
+
+    func close() async {
+      var iterator = closeGate.makeAsyncIterator()
+      _ = await iterator.next()
+    }
   }
 
   private func makeSimpleHex(bytes: [UInt8]) -> String {

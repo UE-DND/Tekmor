@@ -5,20 +5,8 @@ import TekmorCore
 import TekmorWorkbench
 import UniformTypeIdentifiers
 
-protocol WorkspaceSerialConnection: Sendable {
-  var device: SerialDevice { get }
-  func send(_ bytes: Data) async throws
-  func close() async
-}
-
-extension SerialConnection: WorkspaceSerialConnection {}
-
 @MainActor @Observable
 final class Workspace {
-  typealias SerialConnector =
-    (SerialDevice, SerialSettings, @escaping @Sendable (Data) -> Void, @escaping ToolLog)
-    throws -> any WorkspaceSerialConnection
-
   static var isHostingAppTests: Bool {
     #if DEBUG
       ProcessInfo.processInfo.environment["TEKMOR_APP_TESTS"] == "1"
@@ -472,11 +460,10 @@ final class Workspace {
   private(set) var statusState: WorkspaceStatus = .ready
   private(set) var lastBuildDuration: Duration?
   private(set) var lastFirmwareUsage: FirmwareUsage?
-  private var closingSerialDevices: [UUID: SerialDevice] = [:]
   private(set) var activeFlashConnection: ChipConnection?
-  private(set) var serialConnected = false
+  var serialConnected: Bool { serialMonitor.isConnected }
   private(set) var isWaitingSerialReconnect = false
-  private(set) var sendingSerial = false
+  var sendingSerial: Bool { serialMonitor.isSending }
   private(set) var discoveringTargets = false
   let appUpdater = AppUpdater()
   private(set) var running = false {
@@ -513,7 +500,7 @@ final class Workspace {
   @ObservationIgnored private let discoverSerial: () -> [SerialDevice]
   @ObservationIgnored private let discoverProbes: () -> [STLinkProbe]
   @ObservationIgnored private let discoverDFU: () -> [DFUDevice]
-  @ObservationIgnored private let serialConnector: SerialConnector
+  private let serialMonitor: SerialMonitorSession
   @ObservationIgnored private let workflow = STM32Workflow()
   @ObservationIgnored private var hardwareSelection = HardwareAutoSelection()
   @ObservationIgnored private var hasCompletedHardwareScan = false
@@ -525,7 +512,6 @@ final class Workspace {
   @ObservationIgnored private var restoringProjectPreferences = false
   @ObservationIgnored private var targetDiscovery: Task<Void, Never>?
   @ObservationIgnored private var targetDiscoveryID = UUID()
-  @ObservationIgnored private var serialReleaseTasks: [UUID: Task<Void, Never>] = [:]
   private enum PostFlashPort {
     case selected
     case previousDevice(SerialDevice)
@@ -542,8 +528,6 @@ final class Workspace {
   }
   @ObservationIgnored private var postFlashMonitorRetry: Task<Void, Never>?
   @ObservationIgnored private var pendingAutoReconnect: SerialDevice?
-  @ObservationIgnored private var serialReconnectTask: Task<Void, Never>?
-  @ObservationIgnored private var serialReconnectDevice: SerialDevice?
   private typealias SerialMonitor = (device: SerialDevice, settings: SerialSettings)
   @ObservationIgnored private var pausedUARTMonitor: SerialMonitor?
   @ObservationIgnored private var uartApplicationStarted = false
@@ -553,8 +537,6 @@ final class Workspace {
   @ObservationIgnored private var activeChipConnection: ChipConnection?
   @ObservationIgnored private var programmerAvailable = false
   @ObservationIgnored private var cubeRefreshID = UUID()
-  @ObservationIgnored private var serial: (any WorkspaceSerialConnection)?
-  @ObservationIgnored private var serialID = UUID()
   @ObservationIgnored private var operationID = UUID()
   @ObservationIgnored private var noticeTask: Task<Void, Never>?
 
@@ -563,7 +545,7 @@ final class Workspace {
     discoverSerial: @escaping () -> [SerialDevice] = DeviceDiscovery.serial,
     discoverProbes: @escaping () -> [STLinkProbe] = DeviceDiscovery.probes,
     discoverDFU: @escaping () -> [DFUDevice] = DeviceDiscovery.dfuDevices,
-    serialConnector: @escaping SerialConnector = {
+    serialConnector: @escaping SerialMonitorSession.Connector = {
       try SerialConnection(device: $0, settings: $1, receive: $2, disconnected: $3)
     }
   ) {
@@ -571,7 +553,7 @@ final class Workspace {
     self.discoverSerial = discoverSerial
     self.discoverProbes = discoverProbes
     self.discoverDFU = discoverDFU
-    self.serialConnector = serialConnector
+    serialMonitor = SerialMonitorSession(connector: serialConnector)
     terminalUsesManagedTools = defaults.bool(forKey: "terminalUsesManagedTools")
     projectSortOrder =
       defaults.string(forKey: "projectSortOrder").flatMap(ProjectSortOrder.init(rawValue:))
@@ -676,7 +658,7 @@ final class Workspace {
     guard canSelectMonitorPort else { return false }
     if serialConnected || isWaitingSerialReconnect { return true }
     guard let device = selectedSerial,
-      !closingSerialDevices.values.contains(where: { $0.isSamePort(as: device) })
+      !serialMonitor.isClosing(device)
     else { return false }
     if case .uart(let target) = activeFlashConnection { return !target.isSamePort(as: device) }
     return true
@@ -975,10 +957,10 @@ final class Workspace {
       {
         nextConfiguration.cmake.configurePreset = suggestedPresets.first
       }
-      cancelSerialReconnect()
+      serialMonitor.cancelDeferredOpen()
       setPendingAutoReconnect(nil)
       postFlashMonitor = nil
-      dropSerial()
+      serialMonitor.close()
       restoringProjectPreferences = true
       project = url
       preferences.set(url.path, forKey: "lastProject")
@@ -1036,10 +1018,10 @@ final class Workspace {
 
   private func unloadProject() {
     _ = cancelTargetDiscovery()
-    cancelSerialReconnect()
+    serialMonitor.cancelDeferredOpen()
     setPendingAutoReconnect(nil)
     postFlashMonitor = nil
-    dropSerial()
+    serialMonitor.close()
     if let project { terminals.remove(project) }
     restoringProjectPreferences = true
     project = nil
@@ -1258,7 +1240,7 @@ final class Workspace {
     case .swd(let probe): return canIdentify(probe)
     case .dfu(let device): return canIdentify(device)
     case .uart(let device):
-      return !closingSerialDevices.values.contains(where: { $0.isSamePort(as: device) })
+      return !serialMonitor.isClosing(device)
     }
   }
 
@@ -1892,8 +1874,8 @@ final class Workspace {
   func canReadChip(_ connection: ChipConnection) -> Bool {
     guard canStartAction, chipTask == nil else { return false }
     if case .uart(let device) = connection {
-      return serial?.device.isSamePort(as: device) != true
-        && !closingSerialDevices.values.contains(where: { $0.isSamePort(as: device) })
+      return serialMonitor.device?.isSamePort(as: device) != true
+        && !serialMonitor.isClosing(device)
     }
     return true
   }
@@ -1994,9 +1976,9 @@ final class Workspace {
     setPendingAutoReconnect(nil)
     postFlashMonitor = nil
     if serialPath != path {
-      cancelSerialReconnect()
+      serialMonitor.cancelDeferredOpen()
       pausedUARTMonitor = nil
-      dropSerial()
+      serialMonitor.close()
       serialPath = path
     }
   }
@@ -2025,22 +2007,7 @@ final class Workspace {
   func selectDeviceAndMonitor(_ device: SerialDevice) {
     guard canSelectMonitorPort, devices.contains(device) else { return }
     setSerialPath(device.id)
-    guard !serialConnected else { return }
-    let closing = closingSerialDevices.compactMap { id, port in
-      port.isSamePort(as: device) ? serialReleaseTasks[id] : nil
-    }
-    if closing.isEmpty {
-      toggleSerial()
-    } else {
-      cancelSerialReconnect()
-      serialReconnectTask = Task { [weak self] in
-        for release in closing { await release.value }
-        guard let self, !Task.isCancelled, self.selectedSerial == device, !self.serialConnected
-        else { return }
-        self.serialReconnectTask = nil
-        self.toggleSerial()
-      }
-    }
+    requestSerialOpen(for: device)
   }
 
   func updateSerialSettings(_ mutate: (inout SerialSettings) -> Void) {
@@ -2048,37 +2015,11 @@ final class Workspace {
     var next = configuration.serial
     mutate(&next)
     guard next != configuration.serial, (try? next.validate()) != nil else { return }
-    let reconnectTarget =
-      serialConnected ? (serial?.device ?? selectedSerial) : serialReconnectDevice
+    let connectedDevice = serialMonitor.device
     configuration.serial = next
-    guard let device = reconnectTarget else { return }
-    serialReconnectTask?.cancel()
-    serialReconnectDevice = device
-    let closing = dropSerial()
-    let pendingReleases = closingSerialDevices.compactMap { id, port in
-      port.isSamePort(as: device) ? serialReleaseTasks[id] : nil
-    }
-    serialReconnectTask = Task { [weak self] in
-      await closing?.value
-      for release in pendingReleases { await release.value }
-      guard let self, !Task.isCancelled else { return }
-      self.serialReconnectDevice = nil
-      self.serialReconnectTask = nil
-      guard self.canToggleSerial, !self.serialConnected,
-        self.selectedSerial == device, self.configuration.serial == next
-      else { return }
-      do {
-        try self.connectSerial(device)
-      } catch {
-        self.reportError(error.localizedDescription)
-      }
-    }
-  }
-
-  private func cancelSerialReconnect() {
-    serialReconnectTask?.cancel()
-    serialReconnectTask = nil
-    serialReconnectDevice = nil
+    guard let connectedDevice else { return }
+    serialMonitor.close()
+    requestSerialOpen(for: connectedDevice)
   }
 
   private func setPendingAutoReconnect(_ target: SerialDevice?) {
@@ -2122,7 +2063,7 @@ final class Workspace {
 
   func toggleSerial() {
     guard canToggleSerial else { return }
-    cancelSerialReconnect()
+    serialMonitor.cancelDeferredOpen()
     postFlashMonitor = nil
     if isWaitingSerialReconnect {
       setPendingAutoReconnect(nil)
@@ -2130,24 +2071,30 @@ final class Workspace {
     }
     if serialConnected {
       setPendingAutoReconnect(nil)
-      dropSerial()
+      serialMonitor.close()
       return
     }
-    if let reading = chipTask {
-      reading.cancel()
-      let selected = selectedSerial
-      Task {
-        await reading.value
-        if canToggleSerial, !serialConnected, selectedSerial == selected { toggleSerial() }
+    guard let device = selectedSerial else {
+      reportError(
+        l10n.tr(
+          .init("error.selectMonitorSerial", defaultValue: "Select a serial port to listen on.")))
+      return
+    }
+    requestSerialOpen(for: device)
+  }
+
+  private func requestSerialOpen(for device: SerialDevice) {
+    guard canSelectMonitorPort, !serialConnected, selectedSerial == device else { return }
+    if case .uart(let target) = activeFlashConnection, target.isSamePort(as: device) { return }
+    let reading = chipTask
+    if reading != nil || serialMonitor.isClosing(device) {
+      reading?.cancel()
+      serialMonitor.deferOpen(for: device, waitingFor: reading) { [weak self] in
+        self?.requestSerialOpen(for: device)
       }
       return
     }
     do {
-      guard let device = selectedSerial else {
-        throw TekmorError(
-          l10n.tr(
-            .init("error.selectMonitorSerial", defaultValue: "Select a serial port to listen on.")))
-      }
       try connectSerial(device)
       setPendingAutoReconnect(nil)
     } catch {
@@ -2194,7 +2141,7 @@ final class Workspace {
   }
 
   private func sendSerial(_ command: SerialCommand, recordInHistory: Bool) {
-    guard serialConnected, !sendingSerial, let serial else { return }
+    guard serialConnected, !sendingSerial else { return }
     let bytes: Data
     do {
       bytes = try command.payload()
@@ -2203,14 +2150,11 @@ final class Workspace {
       return
     }
     let key = project
-    let identity = serialID
-    sendingSerial = true
-    Task { [weak self] in
+    serialMonitor.send(bytes) { [weak self] result, isCurrent in
       guard let self else { return }
-      defer { if self.serialID == identity { self.sendingSerial = false } }
-      do {
-        try await serial.send(bytes)
-        if self.serialID == identity {
+      switch result {
+      case .success:
+        if isCurrent {
           self.output.appendSerialTX(
             text: command.echoText(encodedBytes: bytes),
             hex: SerialCommand.formatHEX(bytes),
@@ -2222,8 +2166,8 @@ final class Workspace {
         if recordInHistory {
           self.serialTransmitByProject[key, default: SerialTransmit()].record(command)
         }
-      } catch {
-        if self.serialID == identity { self.reportError(error.localizedDescription) }
+      case .failure(let error):
+        if isCurrent { self.reportError(error.localizedDescription) }
       }
     }
   }
@@ -2775,14 +2719,14 @@ final class Workspace {
     if case .uart(let active) = activeChipConnection, active.isSamePort(as: device) {
       return false
     }
-    return !closingSerialDevices.values.contains { $0.isSamePort(as: device) }
+    return !serialMonitor.isClosing(device)
   }
 
   private func resumeUARTMonitor(_ paused: SerialMonitor?) {
     guard let paused else { return }
     refreshDevices(autoSelect: false)
     guard let selected = selectedSerial,
-      selected == paused.device, serial == nil, configuration.serial == paused.settings
+      selected == paused.device, !serialConnected, configuration.serial == paused.settings
     else { return }
     do {
       try connectSerial(selected)
@@ -2794,82 +2738,44 @@ final class Workspace {
 
   private func releaseUARTMonitor(for connection: ChipConnection) async -> SerialMonitor? {
     guard case .uart(let device) = connection else { return nil }
-    var monitor: SerialMonitor?
-    if let activePort = serial?.device, activePort.isSamePort(as: device) {
-      monitor = (activePort, configuration.serial)
-      dropSerial()
-    }
-    let pending = closingSerialDevices.compactMap { id, port in
-      port.isSamePort(as: device) ? serialReleaseTasks[id] : nil
-    }
-    for release in pending { await release.value }
-    return monitor
+    return await serialMonitor.closeForProgrammer(on: device)
   }
 
   private func connectSerial(_ device: SerialDevice) throws {
-    let identity = UUID()
-    serialID = identity
-    let inbox = SerialInbox()
-    output.serialInbox = inbox
-    let receive: @Sendable (Data) -> Void = {
-      [weak self] bytes in
-      guard inbox.append(bytes) else { return }
-      Task { @MainActor in
-        try? await Task.sleep(for: .milliseconds(24))
-        guard let self, self.output.serialInbox === inbox else { return }
-        self.flushPendingSerial(scheduled: true)
-      }
+    try serialMonitor.open(device, settings: configuration.serial) { [weak self] event in
+      self?.receiveSerialEvent(event)
     }
-    let disconnected: ToolLog = { [weak self] message in
-      Task { @MainActor in
-        guard let self, self.serialID == identity else { return }
-        let shouldReconnect = self.autoReconnectSerial
-        self.dropSerial()
-        if shouldReconnect {
-          self.setPendingAutoReconnect(device)
-          self.output.appendSerialNotice(
-            self.l10n.tr(
-              .init(
-                "log.serialReconnectingHint",
-                defaultValue: "\(message) Waiting to reconnect…")),
-            timestamp: self.currentSerialTimestamp(),
-            showTimestamp: self.showTimestamps)
-        } else {
-          self.output.appendSerialNotice(
-            self.l10n.tr(
-              .init(
-                "log.serialDisconnectedHint",
-                defaultValue: "\(message) Reconnect it to resume listening.")),
-            timestamp: self.currentSerialTimestamp(),
-            showTimestamp: self.showTimestamps)
-        }
-        self.refreshDevices()
-      }
-    }
-    serial = try serialConnector(device, configuration.serial, receive, disconnected)
-    serialConnected = true
   }
 
-  @discardableResult
-  private func dropSerial() -> Task<Void, Never>? {
-    flushPendingSerial()
-    output.finishSerialStream()
-    output.serialInbox = SerialInbox()
-    let connection = serial
-    serial = nil
-    serialID = UUID()
-    serialConnected = false
-    sendingSerial = false
-    guard let connection else { return nil }
-    let releaseID = UUID()
-    closingSerialDevices[releaseID] = connection.device
-    let task = Task { [weak self] in
-      await connection.close()
-      self?.closingSerialDevices.removeValue(forKey: releaseID)
-      self?.serialReleaseTasks.removeValue(forKey: releaseID)
+  private func receiveSerialEvent(_ event: SerialMonitorSession.Event) {
+    switch event {
+    case .opened(let inbox):
+      output.serialInbox = inbox
+    case .received:
+      flushPendingSerial(scheduled: true)
+    case .closed:
+      flushPendingSerial()
+      output.finishSerialStream()
+      output.serialInbox = SerialInbox()
+    case .disconnected(let device, let message):
+      if autoReconnectSerial {
+        setPendingAutoReconnect(device)
+        output.appendSerialNotice(
+          l10n.tr(
+            .init(
+              "log.serialReconnectingHint",
+              defaultValue: "\(message) Waiting to reconnect…")),
+          timestamp: currentSerialTimestamp(), showTimestamp: showTimestamps)
+      } else {
+        output.appendSerialNotice(
+          l10n.tr(
+            .init(
+              "log.serialDisconnectedHint",
+              defaultValue: "\(message) Reconnect it to resume listening.")),
+          timestamp: currentSerialTimestamp(), showTimestamp: showTimestamps)
+      }
+      refreshDevices()
     }
-    serialReleaseTasks[releaseID] = task
-    return task
   }
 
   private func requireCube() throws -> CubeCLI {

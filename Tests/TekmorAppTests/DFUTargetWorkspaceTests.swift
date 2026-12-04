@@ -77,6 +77,51 @@ struct DFUTargetWorkspaceTests {
     #expect(workspace.errorMessage == changed)
   }
 
+  @Test func switchingProjectsCancelsListenRequestWaitingForChipRead() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    try fixture.installMockProgrammer()
+    let firstProject = try fixture.makeProject("First")
+    let secondProject = try fixture.makeProject("Second")
+    let port = SerialDevice(
+      id: "/dev/cu.test", label: "Test", registryID: 1, isUSB: true)
+    let dfu = DFUDevice(id: 2, label: "STM32 DFU", serialNumber: "SERIAL2")
+    let workspace = Workspace(
+      preferences: fixture.defaults, discoverSerial: { [port] }, discoverProbes: { [] },
+      discoverDFU: { [] },
+      serialConnector: { device, _, _, _ in TestSerialConnection(device: device) })
+
+    await workspace.refreshTools()
+    try #require(workspace.acceptDrop([firstProject]))
+    try #require(workspace.selectedSerial == port)
+    workspace.applyDiscoveredHardware(
+      devices: [port], probes: [], dfuDevices: [dfu], autoSelect: false)
+    try #require(workspace.chipReadings[dfu.id] == .reading)
+
+    workspace.toggleSerial()
+    try #require(!workspace.serialConnected)
+    try #require(workspace.acceptDrop([secondProject]))
+    try #require(workspace.selectedSerial == port)
+
+    let deadline = ContinuousClock.now + .seconds(2)
+    while !workspace.canReadChip(.dfu(dfu)), ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    try #require(workspace.canReadChip(.dfu(dfu)))
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(!workspace.serialConnected)
+
+    workspace.toggleSerial()
+    #expect(workspace.serialConnected)
+  }
+
+  private struct TestSerialConnection: WorkspaceSerialConnection {
+    let device: SerialDevice
+
+    func send(_ bytes: Data) async throws {}
+    func close() async {}
+  }
+
   @MainActor
   private struct Fixture {
     let directory: URL
