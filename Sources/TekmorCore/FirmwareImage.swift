@@ -195,13 +195,22 @@ public struct FirmwareImage: Sendable {
             bundle: .atURL(Bundle.module.bundleURL))))
     }
     let span = last.range.upperBound - first.address
-    guard span > 0, span <= 64 * 1024 * 1024 else {
+    guard span > 0 else {
       throw TekmorError(
         TekmorLocalization.core(
           .init(
             "core.image.invalidSegments",
             defaultValue:
               "Firmware contains empty segments, overlapping addresses, or a 32-bit address overflow.",
+            bundle: .atURL(Bundle.module.bundleURL))))
+    }
+    guard span <= 64 * 1024 * 1024 else {
+      throw TekmorError(
+        TekmorLocalization.core(
+          .init(
+            "core.image.flatBinarySpanTooLarge",
+            defaultValue:
+              "Firmware spans more than 64 MiB and cannot be exported as a flat binary.",
             bundle: .atURL(Bundle.module.bundleURL))))
     }
     var output = Data(repeating: fillByte, count: Int(span))

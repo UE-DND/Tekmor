@@ -1238,9 +1238,7 @@ final class Workspace {
   func chooseFirmware() {
     guard canChooseFirmware else { return }
     let panel = NSOpenPanel()
-    panel.allowedContentTypes = ["elf", "axf", "out", "hex", "bin"].map {
-      UTType(filenameExtension: $0) ?? .data
-    }
+    panel.allowedContentTypes = UTType.firmwareOpenTypes
     panel.message = l10n.tr(
       .init("panel.chooseFirmware", defaultValue: "Select an ELF, Intel HEX, or BIN firmware file"))
     chooseFile(using: panel) { url in
@@ -1279,7 +1277,7 @@ final class Workspace {
     let chipPrefix = chipReadings[connection.id]?.chip?.title ?? "stm32"
     let sanitized = chipPrefix.replacingOccurrences(of: "/", with: "-")
     let dialog = NSSavePanel()
-    dialog.allowedContentTypes = ["bin", "hex"].map { UTType(filenameExtension: $0) ?? .data }
+    dialog.allowedContentTypes = [.firmwareBIN, .firmwareHEX]
     dialog.nameFieldStringValue = "\(sanitized)-flash-backup.bin"
     dialog.message = l10n.tr(
       .init(
@@ -2540,25 +2538,25 @@ final class Workspace {
     let stem = artifact.deletingPathExtension().lastPathComponent
     let ext = format == .hex ? "hex" : "bin"
     let dialog = NSSavePanel()
-    dialog.allowedContentTypes = [UTType(filenameExtension: ext) ?? .data]
+    dialog.allowedContentTypes = [format == .hex ? .firmwareHEX : .firmwareBIN]
     dialog.nameFieldStringValue = "\(stem).\(ext)"
     chooseFile(using: dialog) { destination in
       do {
-        let result: (data: Data, baseAddress: UInt64?) = try await Task.detached(
-          priority: .userInitiated
-        ) {
+        let baseAddress: UInt64? = try await Task.detached(priority: .userInitiated) {
           let image = try FirmwareImage(file: artifact, binaryAddress: binaryAddress)
           switch format {
           case .hex:
-            return (image.intelHEX(), nil)
+            try image.intelHEX().write(to: destination, options: .atomic)
+            return nil
           case .bin:
             let binary = try image.flatBinary()
-            return (binary.data, binary.baseAddress)
+            try binary.data.write(to: destination, options: .atomic)
+            return binary.baseAddress
           }
         }.value
-        try result.data.write(to: destination, options: .atomic)
-        if let base = result.baseAddress {
-          let addrText = String(format: "0x%08llX", base)
+        if let baseAddress {
+          let hex = String(baseAddress, radix: 16, uppercase: true)
+          let addrText = "0x" + String(repeating: "0", count: max(0, 8 - hex.count)) + hex
           self.flashNotice(
             self.l10n.tr(
               .init(
@@ -3214,5 +3212,29 @@ extension Workspace: STM32Workflow.Interaction {
       writing = true
       statusState = .erasingFlash
     }
+  }
+}
+
+extension UTType {
+  fileprivate static var firmwareELF: UTType {
+    UTType("com.tekmor.firmware.elf") ?? UTType(filenameExtension: "elf") ?? .data
+  }
+
+  fileprivate static var firmwareHEX: UTType {
+    UTType("com.tekmor.firmware.hex") ?? UTType(filenameExtension: "hex") ?? .plainText
+  }
+
+  fileprivate static var firmwareBIN: UTType {
+    UTType("com.tekmor.firmware.bin") ?? UTType(filenameExtension: "bin") ?? .data
+  }
+
+  fileprivate static var firmwareOpenTypes: [UTType] {
+    var types: [UTType] = [.firmwareELF, .firmwareHEX, .firmwareBIN]
+    for ext in ["elf", "axf", "out", "hex", "bin"] {
+      if let resolved = UTType(filenameExtension: ext), !types.contains(resolved) {
+        types.append(resolved)
+      }
+    }
+    return types
   }
 }

@@ -39,6 +39,7 @@
 "core.image.missingBinaryAddress" = "请为 BIN 文件填写有效的 32 位烧录起始地址。";
 "core.image.unsupportedFormat" = "请选择 ELF、Intel HEX 或 BIN 固件。";
 "core.image.invalidSegments" = "固件包含空加载段、重叠地址或 32 位地址溢出。";
+"core.image.flatBinarySpanTooLarge" = "固件地址跨度超过 64 MiB，无法导出为连续 BIN 文件。";
 "core.image.noWritableData" = "固件没有可写入的数据。";
 "core.image.unknownFlashCapacity" = "未能确认目标内部 Flash 容量，无法校验固件地址。";
 "core.image.addressOutOfFlash" = "固件地址 %@ 超出目标内部 Flash %@。";

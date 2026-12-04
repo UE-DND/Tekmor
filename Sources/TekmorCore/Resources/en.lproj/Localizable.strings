@@ -39,6 +39,7 @@
 "core.image.missingBinaryAddress" = "Enter a valid 32-bit start address for the BIN file.";
 "core.image.unsupportedFormat" = "Select an ELF, Intel HEX, or BIN firmware file.";
 "core.image.invalidSegments" = "Firmware contains empty segments, overlapping addresses, or a 32-bit address overflow.";
+"core.image.flatBinarySpanTooLarge" = "Firmware spans more than 64 MiB and cannot be exported as a flat binary.";
 "core.image.noWritableData" = "Firmware contains no writable data.";
 "core.image.unknownFlashCapacity" = "Cannot verify firmware addresses because the target internal Flash capacity is unknown.";
 "core.image.addressOutOfFlash" = "Firmware address range %@ exceeds target internal Flash %@.";

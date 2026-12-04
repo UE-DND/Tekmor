@@ -122,4 +122,17 @@ import Testing
   let exported = try image.flatBinary(fillByte: 0xFF)
   #expect(exported.baseAddress == 0x0800_0000)
   #expect(exported.data == Data([0xAA, 0xBB, 0xFF, 0xFF, 0xFF, 0xFF, 0xCC, 0xDD]))
+
+  let oversizedHex = """
+    :020000040800F2
+    :02000000AABB99
+    :020000040D00ED
+    :02000000CCDD55
+    :00000001FF
+    """
+  let oversizedImage = try FirmwareImage(data: Data(oversizedHex.utf8), format: "hex")
+  let spanError = #expect(throws: TekmorError.self) {
+    try oversizedImage.flatBinary(fillByte: 0xFF)
+  }
+  #expect(spanError?.localizedDescription.contains("64 MiB") == true)
 }
