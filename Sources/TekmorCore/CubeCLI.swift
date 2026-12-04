@@ -121,29 +121,6 @@ public struct ChipInformation: Equatable, Sendable {
     .compactMap { $0 }.joined(separator: " · ")
   }
 
-  public enum Match { case exact, ambiguous, mismatch }
-
-  public func match(expected: String?) -> Match {
-    guard let expected else { return .ambiguous }
-    guard let name else { return .ambiguous }
-    let reported = name.uppercased().split(separator: "/").map { field -> String? in
-      let component = field.trimmingCharacters(in: .whitespaces)
-      let model = component.hasPrefix("STM32") ? component : "STM32" + component
-      guard let range = model.range(of: #"^STM32[A-Z][A-Z0-9]+"#, options: .regularExpression)
-      else { return nil }
-      return String(model[range])
-    }
-    let models = reported.compactMap { $0 }
-    guard !models.isEmpty, models.count == reported.count,
-      models.allSatisfy({ $0.prefix { $0 != "X" }.count >= 7 })
-    else { return .ambiguous }
-    if models == [expected], expected.count >= 13 { return .exact }
-    return models.contains {
-      let prefix = $0.prefix { $0 != "X" }
-      return expected.hasPrefix(prefix) || prefix.hasPrefix(expected)
-    } ? .ambiguous : .mismatch
-  }
-
   func sameTarget(as previous: Self) -> Bool {
     id == previous.id && name == previous.name && flashBytes == previous.flashBytes
       && revision == previous.revision && bootloader == previous.bootloader

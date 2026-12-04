@@ -425,7 +425,7 @@ private func stlink(_ id: UInt64, serial: String? = "066EFF1234") -> STLinkProbe
   #expect(noProbeFallback.flashMethod == .uart)
 }
 
-@Test func formatsSerialDeviceDisplayNameAndValidatesMCUIdentifiers() {
+@Test func formatsSerialDeviceDisplayName() {
   let withProduct = SerialDevice(
     id: "/dev/cu.usbmodem14203", label: "cu.usbmodem14203", registryID: 1, isUSB: true,
     productName: "STM32 STLink")
@@ -434,12 +434,6 @@ private func stlink(_ id: UInt64, serial: String? = "066EFF1234") -> STLinkProbe
 
   #expect(withProduct.displayName == "STM32 STLink · cu.usbmodem14203")
   #expect(withoutProduct.displayName == "cu.usbserial-3110")
-
-  #expect(ProjectConfiguration.isValidMCU("STM32F407VG"))
-  #expect(ProjectConfiguration.isValidMCU("STM32H743VI"))
-  #expect(!ProjectConfiguration.isValidMCU("F407"))
-  #expect(!ProjectConfiguration.isValidMCU("STM32F407-TEST"))
-  #expect(!ProjectConfiguration.isValidMCU(""))
 }
 
 @Test func autoSelectionPrioritizesSWDOverDFUOverUARTAndHandlesMultiDFU() {

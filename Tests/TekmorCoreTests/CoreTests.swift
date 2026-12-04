@@ -6,10 +6,8 @@ import Testing
 
 @Test func projectConfigurationValidatesRuntimeSettings() throws {
   var configuration = ProjectConfiguration()
-  #expect(configuration.mcu == nil)
   try configuration.validate()
 
-  configuration.mcu = "STM32F407VGT6"
   configuration.cmake = CMakeSettings(configurePreset: "Debug", target: "Blink_Test")
   configuration.flash = .swd
   try configuration.validate()
@@ -17,10 +15,6 @@ import Testing
   var toolchainOnly = ProjectConfiguration()
   toolchainOnly.cmake = CMakeSettings(target: "Blink", toolchainFile: "cmake/gcc-arm.cmake")
   try toolchainOnly.validate()
-
-  var invalidMCU = configuration
-  invalidMCU.mcu = "F407"
-  #expect(throws: TekmorError.self) { try invalidMCU.validate() }
 
   var outsideToolchain = ProjectConfiguration()
   outsideToolchain.cmake = CMakeSettings(target: "Build", toolchainFile: "../outside.cmake")
@@ -283,9 +277,6 @@ private func setWord(_ data: inout Data, at offset: Int, value: Int) {
   #expect(info.id == 0x414)
   #expect(info.flashBytes == 256 * 1024)
   #expect(info.bootloader == nil)
-  #expect(info.match(expected: "STM32F103VCT6") == .ambiguous)
-  #expect(info.match(expected: "STM32F411CEU6") == .mismatch)
-  #expect(info.match(expected: "STM32F103C8T6") == .ambiguous)
   #expect(throws: TekmorError.self) {
     try ChipInformation.parseProgrammer("Error: No STM32 target found!")
   }

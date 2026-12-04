@@ -3023,22 +3023,6 @@
         }
       }
     },
-    "inspector.expectedMCUPrompt" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Expected STM32 MCU (e.g. STM32F407VG)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "预期 STM32 型号（如 STM32F407VG）"
-          }
-        }
-      }
-    },
     "inspector.firmwareData" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3089,39 +3073,6 @@
         }
       }
     },
-    "inspector.generator" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Generator"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "生成器"
-          }
-        }
-      }
-    },
-    "inspector.invalidMCUHint" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enter a full STM32 part number, e.g. STM32F407VG."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请输入完整的 STM32 型号，例如 STM32F407VG。"
-          }
-        }
-      }
-    },
     "inspector.loadAddresses" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3135,23 +3086,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "加载地址"
-          }
-        }
-      }
-    },
-    "inspector.projectSettings" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Project Settings"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "工程设置"
           }
         }
       }
@@ -3248,22 +3182,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "CMake 工具链文件"
-          }
-        }
-      }
-    },
-    "inspector.useDetectedMCU" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Use detected %@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "使用已识别型号 %@"
           }
         }
       }
@@ -6499,9 +6417,6 @@
         }
       }
     },
-    "ST-LINK / SWD" : {
-      "shouldTranslate" : false
-    },
     "status.buildComplete" : {
       "localizations" : {
         "en" : {
@@ -7654,9 +7569,6 @@
           }
         }
       }
-    },
-    "UART Bootloader" : {
-      "shouldTranslate" : false
     },
     "workbench.enlargePane" : {
       "localizations" : {

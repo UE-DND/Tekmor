@@ -406,7 +406,6 @@ final class Workspace {
   var configuration = ProjectConfiguration() {
     didSet { saveProjectPreferences() }
   }
-  private(set) var expectedMCUDraft = ""
   private(set) var presets: [String] = []
   private(set) var targets: [String] = []
   private(set) var devices: [SerialDevice] = []
@@ -483,8 +482,6 @@ final class Workspace {
   private(set) var programmerBundleRows: [CubeBundle] = CubeCLI.defaultProgrammerBundles
   private(set) var buildToolsIssue: String?
   private(set) var programmerIssue: String?
-  private(set) var buildGenerator: String?
-  private(set) var buildToolsDescription: String?
   private(set) var lastArtifact: URL?
   private(set) var firmwareByteCount: Int?
   private(set) var firmwareFlashBytes: Int?
@@ -674,46 +671,22 @@ final class Workspace {
     return canConfigureProject && targets.contains(target)
   }
   var canRunProject: Bool {
-    canBuildProject && canUseProgrammer && expectedMCUIssue == nil
+    canBuildProject && canUseProgrammer
   }
   var canFlashLastArtifact: Bool {
     guard let artifact = lastArtifact else { return false }
     if standaloneImage?.file == artifact { return canChooseFirmware && !loadingCube }
-    return canUseProgrammer && expectedMCUIssue == nil
+    return canUseProgrammer
   }
   var canResetTarget: Bool {
-    canUseProgrammer && configuration.flash == .swd && expectedMCUIssue == nil
+    canUseProgrammer && configuration.flash == .swd
   }
-  var canEraseFlash: Bool { canUseProgrammer && expectedMCUIssue == nil }
-  var canDumpFlash: Bool { canUseProgrammer && expectedMCUIssue == nil }
+  var canEraseFlash: Bool { canUseProgrammer }
+  var canDumpFlash: Bool { canUseProgrammer }
   var canInspectOptionBytes: Bool {
     canUseProgrammer && (currentTarget.map(canInspectOptionBytes(for:)) ?? false)
   }
   var canExportArtifact: Bool { lastArtifact != nil && !choosingFile }
-
-  private var normalizedExpectedMCU: String {
-    expectedMCUDraft.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-  }
-
-  var expectedMCUIssue: String? {
-    let model = normalizedExpectedMCU
-    guard !model.isEmpty, !ProjectConfiguration.isValidMCU(model) else { return nil }
-    return l10n.tr(
-      .init(
-        "inspector.invalidMCUHint",
-        defaultValue: "Enter a full STM32 part number, e.g. STM32F407VG."))
-  }
-
-  var detectedSingleMCUModel: String? {
-    guard let target = currentTarget, let name = chipReadings[target.id]?.chip?.name else {
-      return nil
-    }
-    let normalized = name.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-    guard !normalized.contains("/"), !normalized.contains("XX"),
-      ProjectConfiguration.isValidMCU(normalized)
-    else { return nil }
-    return normalized
-  }
 
   private var canUseProgrammer: Bool {
     canStartAction && programmerIssue == nil && !loadingCube && flashSelectionIssue == nil
@@ -964,7 +937,6 @@ final class Workspace {
       project = url
       preferences.set(url.path, forKey: "lastProject")
       configuration = nextConfiguration
-      expectedMCUDraft = nextConfiguration.mcu ?? ""
       serialPath = saved?.monitorPort
       flashSerialPath = saved?.flashPort
       preferredDFUSerialNumber = saved?.dfuSerialNumber
@@ -994,8 +966,6 @@ final class Workspace {
       output.clearSerial()
       output.resetSearch()
       errorMessage = nil
-      buildGenerator = nil
-      buildToolsDescription = nil
       statusState = .ready
       lastArtifact = nil
       clearArtifactDetails()
@@ -1027,7 +997,6 @@ final class Workspace {
     showProjectArea()
     preferences.removeObject(forKey: "lastProject")
     configuration = defaultConfiguration()
-    expectedMCUDraft = ""
     serialPath = preferences.string(forKey: "monitorSerialPath")
     flashSerialPath = preferences.string(forKey: "flashSerialPath")
     preferredDFUSerialNumber = nil
@@ -1048,8 +1017,6 @@ final class Workspace {
     showsStandaloneConsole = false
     workbench.select(.buildLog)
     statusState = .ready
-    buildGenerator = nil
-    buildToolsDescription = nil
   }
 
   func removeProject(_ path: String) {
@@ -1152,15 +1119,6 @@ final class Workspace {
     }
   }
 
-  func setExpectedMCUDraft(_ draft: String) {
-    guard canStartAction, project != nil else { return }
-    expectedMCUDraft = draft
-    let model = normalizedExpectedMCU
-    guard model.isEmpty || ProjectConfiguration.isValidMCU(model) else { return }
-    let expected = model.isEmpty ? nil : model
-    if configuration.mcu != expected { configuration.mcu = expected }
-  }
-
   func setConfigurePreset(_ preset: String?) {
     guard canStartAction, configuration.cmake.configurePreset != preset else { return }
     var cmake = configuration.cmake
@@ -1173,8 +1131,6 @@ final class Workspace {
   private func invalidateTargets() {
     configuration.cmake.target = nil
     targets = []
-    buildGenerator = nil
-    buildToolsDescription = nil
     scheduleTargetDiscovery(chooseDefaultPreset: false)
   }
 
@@ -1594,8 +1550,7 @@ final class Workspace {
     case .dumpFlash:
       guard canDumpFlash else { return }
     case .flash(_, _, let standalone):
-      guard canChooseFirmware, standalone ? confirmedTarget != nil : expectedMCUIssue == nil
-      else { return }
+      guard canChooseFirmware, !standalone || confirmedTarget != nil else { return }
     }
     let operationConnection: ChipConnection?
     switch action {
@@ -2227,8 +2182,6 @@ final class Workspace {
   private func invalidateToolchainSelection() {
     _ = cancelTargetDiscovery()
     targets = []
-    buildGenerator = nil
-    buildToolsDescription = nil
   }
 
   private func refreshCube() async {
@@ -2623,8 +2576,6 @@ final class Workspace {
     case .cleanProjectCache:
       guard let project else { return }
       if standaloneImage == nil { receive(.clearArtifact) }
-      buildGenerator = nil
-      buildToolsDescription = nil
       let cleanup = Task.detached(priority: .userInitiated) {
         try CMakeBuild().cleanCache(for: project)
       }
@@ -2956,9 +2907,6 @@ final class Workspace {
         guard targetDiscoveryID == token, !Task.isCancelled else { return }
         let selected = CMakeBuild.selectTarget(
           configuration.cmake.target, from: selection.targets, replaceMissing: true)
-        receive(
-          .configuredBuild(
-            generator: selection.generator, toolsDescription: selection.toolsDescription))
         receive(.targets(selection.targets, selected: selected))
       } catch is CancellationError {
       } catch {
@@ -3104,9 +3052,6 @@ extension Workspace: STM32Workflow.Interaction {
       break
     case .stage(let stage):
       updateStage(stage)
-    case .configuredBuild(let generator, let toolsDescription):
-      buildGenerator = generator
-      buildToolsDescription = toolsDescription
     case .presets(let names, let selected):
       presets = names
       configuration.cmake.configurePreset = selected

@@ -54,7 +54,6 @@ public struct STM32Workflow {
     case stage(Stage)
     case presets([String], selected: String?)
     case targets([String], selected: String?)
-    case configuredBuild(generator: String, toolsDescription: String)
     case builtArtifact(URL, usage: FirmwareUsage?)
     case selectedImage(URL, address: UInt64?, standalone: Bool)
     case chipRead(ChipConnection, ChipInformation)
@@ -166,9 +165,6 @@ public struct STM32Workflow {
     let fresh = if case .reconfigure = action { true } else { false }
     let selection = try await builder.configure(
       project: project, options: configuration.cmake, cli: cli, fresh: fresh, log: log)
-    interaction.receive(
-      .configuredBuild(generator: selection.generator, toolsDescription: selection.toolsDescription)
-    )
     let inspecting =
       switch action {
       case .inspect, .reconfigure: true
@@ -192,7 +188,6 @@ public struct STM32Workflow {
   private struct FlashTarget {
     let connection: ChipConnection
     let cube: CubeCLI
-    let expectedMCU: String?
     let confirmedChip: ChipInformation?
     let options: FlashOptions
   }
@@ -226,7 +221,6 @@ public struct STM32Workflow {
     }
     return FlashTarget(
       connection: connection, cube: try requireCube(context),
-      expectedMCU: standalone ? nil : context.configuration.mcu,
       confirmedChip: context.confirmedTarget?.chip,
       options: context.configuration.flashOptions)
   }
@@ -256,7 +250,6 @@ public struct STM32Workflow {
       target.connection, confirming: target.confirmedChip, options: target.options, log: log)
     interaction.receive(.chipRead(target.connection, info))
     try image.validateInternalFlash(capacity: info.flashBytes)
-    try checkMCU(info, expected: target.expectedMCU)
     try await write(interaction: interaction) {
       try await cube.write(
         image, to: target.connection, confirmed: info, options: target.options, log: log)
@@ -312,7 +305,6 @@ public struct STM32Workflow {
     let info = try await cube.read(
       target.connection, confirming: target.confirmedChip, options: target.options, log: log)
     interaction.receive(.chipRead(target.connection, info))
-    try checkMCU(info, expected: target.expectedMCU)
     interaction.receive(.stage(.readingFlash))
     let bytes = try await cube.dumpFlash(
       from: target.connection, confirmed: info, to: destination, options: target.options, log: log)
@@ -340,7 +332,6 @@ public struct STM32Workflow {
     let info = try await cube.read(
       target.connection, confirming: target.confirmedChip, options: target.options, log: log)
     interaction.receive(.chipRead(target.connection, info))
-    try checkMCU(info, expected: target.expectedMCU)
     if erase {
       try Task.checkCancellation()
       interaction.receive(.stage(.erasing))
@@ -352,19 +343,6 @@ public struct STM32Workflow {
     try await cube.resetTarget(
       target.connection, confirmed: info, options: target.options, log: log)
     return .targetReset
-  }
-
-  private func checkMCU(_ info: ChipInformation, expected: String?) throws {
-    let match = info.match(expected: expected)
-    if match == .mismatch, let expected {
-      throw TekmorError(
-        TekmorLocalization.core(
-          .init(
-            "core.workflow.targetMismatch",
-            defaultValue:
-              "Connected target \(info.title) does not match expected project MCU \(expected).",
-            bundle: .atURL(Bundle.module.bundleURL))))
-    }
   }
 
   private func write(

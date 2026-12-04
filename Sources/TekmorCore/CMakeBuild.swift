@@ -6,8 +6,6 @@ public struct BuildSelection: Sendable {
   public let directory: URL
   fileprivate let artifacts: [String: URL]
   fileprivate let project: URL
-  public let generator: String
-  public let toolsDescription: String
   fileprivate let cli: CubeCLI
 }
 
@@ -262,7 +260,7 @@ public struct CMakeBuild: Sendable {
             defaultValue: "CMake did not return the selected compiler information.",
             bundle: .atURL(Bundle.module.bundleURL))))
     }
-    let compiler = try compilerBundle(
+    _ = try compilerBundle(
       at: try jsonFile(toolchains.jsonFile, in: reply), bundles: runtime.bundles)
     guard let codemodel = index.reply["codemodel-v2"] else {
       throw TekmorError(
@@ -299,8 +297,7 @@ public struct CMakeBuild: Sendable {
     }
     return BuildSelection(
       targets: artifacts.keys.sorted(), directory: directory, artifacts: artifacts,
-      project: project, generator: generator,
-      toolsDescription: "\(compiler.name) \(compiler.version) · \(generator)", cli: runtime.cli)
+      project: project, cli: runtime.cli)
   }
 
   private static let ownershipFile = ".tekmor-project"

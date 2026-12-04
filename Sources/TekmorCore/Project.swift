@@ -142,7 +142,6 @@ public struct CMakeSettings: Equatable, Sendable {
 }
 
 public struct ProjectConfiguration: Equatable, Sendable {
-  public var mcu: String?
   public var cmake = CMakeSettings()
   public var flash = FlashMethod.uart
   public var flashOptions = FlashOptions()
@@ -151,14 +150,6 @@ public struct ProjectConfiguration: Equatable, Sendable {
   public init() {}
 
   public func validate() throws {
-    if let mcu, !Self.isValidMCU(mcu) {
-      throw TekmorError(
-        TekmorLocalization.core(
-          .init(
-            "core.project.invalidMCU",
-            defaultValue: "Enter a full STM32 part number, or leave the expected MCU blank.",
-            bundle: .atURL(Bundle.module.bundleURL))))
-    }
     if let file = cmake.toolchainFile {
       guard Self.isRelative(file), cmake.configurePreset == nil else {
         throw TekmorError(
@@ -192,11 +183,6 @@ public struct ProjectConfiguration: Equatable, Sendable {
     }
     try flashOptions.validate()
     try serial.validate()
-  }
-
-  /// Returns whether `mcu` matches a normalized STM32 part number identifier.
-  public static func isValidMCU(_ mcu: String) -> Bool {
-    mcu.range(of: #"^STM32[A-Z0-9]+$"#, options: .regularExpression) != nil
   }
 
   public static func isRelative(_ path: String) -> Bool {

@@ -5,7 +5,6 @@
 
 /* Project & Template */
 "core.serial.invalidSettings" = "Select a supported baud rate and stop bits.";
-"core.project.invalidMCU" = "Enter a full STM32 part number, or leave the expected MCU blank.";
 "core.project.invalidToolchainPath" = "Without a preset, the CMake toolchain file must be a relative path inside the project.";
 "core.project.invalidPresetName" = "Invalid CMake preset name.";
 "core.project.invalidTargetName" = "Invalid CMake target name.";
@@ -74,7 +73,6 @@
 
 "core.workflow.openProjectFirst" = "Open an existing CMake project first.";
 "core.workflow.requireCube" = "Install STM32CubeCLI in Tools first.";
-"core.workflow.targetMismatch" = "Connected target %@ does not match expected project MCU %@.";
 
 /* CubeCLI */
 "core.cmake.compilerMissing" = "CMake did not select a C compiler.";

@@ -5,7 +5,6 @@
 
 /* Project & Template */
 "core.serial.invalidSettings" = "请选择支持的波特率和停止位。";
-"core.project.invalidMCU" = "请填写 STM32 完整料号，或将预期型号留空。";
 "core.project.invalidToolchainPath" = "未使用预设时，CMake 工具链文件须为项目内的相对路径。";
 "core.project.invalidPresetName" = "CMake 预设名称无效。";
 "core.project.invalidTargetName" = "CMake 目标名称无效。";
@@ -74,7 +73,6 @@
 
 "core.workflow.openProjectFirst" = "请先打开已有的 CMake 工程。";
 "core.workflow.requireCube" = "请先在工具页安装 STM32CubeCLI。";
-"core.workflow.targetMismatch" = "当前目标 %@ 与工程预期 %@ 不匹配。";
 
 /* CubeCLI */
 "core.cmake.compilerMissing" = "CMake 没有选定 C 编译器。";

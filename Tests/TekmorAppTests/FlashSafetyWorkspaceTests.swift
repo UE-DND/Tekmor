@@ -39,38 +39,6 @@ struct FlashSafetyWorkspaceTests {
     #expect(!workspace.running)
   }
 
-  @Test func invalidMCUDraftBlocksProjectHardwareActionsUntilCorrected() async throws {
-    let fixture = try Fixture()
-    defer { fixture.remove() }
-    let workspace = fixture.workspace
-    await workspace.refreshTools()
-    try #require(workspace.programmerIssue == nil)
-
-    try Data("cmake_minimum_required(VERSION 3.22)\nproject(Demo C)\n".utf8).write(
-      to: fixture.directory.appendingPathComponent("CMakeLists.txt"))
-    try #require(workspace.acceptDrop([fixture.directory]))
-    let port = SerialDevice(id: "/dev/cu.target", label: "Target", registryID: 1, isUSB: true)
-    workspace.applyDiscoveredHardware(devices: [port], probes: [])
-    let firmware = fixture.directory.appendingPathComponent("firmware.elf")
-    workspace.receive(.builtArtifact(firmware, usage: nil))
-    try #require(workspace.canFlashLastArtifact)
-    try #require(workspace.canEraseFlash)
-
-    workspace.setExpectedMCUDraft("STM32F407-VG")
-    #expect(workspace.configuration.mcu == nil)
-    #expect(workspace.expectedMCUIssue != nil)
-    #expect(!workspace.canFlashLastArtifact)
-    #expect(!workspace.canEraseFlash)
-    workspace.start(.flash(firmware, address: nil, standalone: false))
-    #expect(!workspace.running)
-
-    workspace.setExpectedMCUDraft(" stm32f407vg ")
-    #expect(workspace.expectedMCUIssue == nil)
-    #expect(workspace.configuration.mcu == "STM32F407VG")
-    #expect(workspace.canFlashLastArtifact)
-    #expect(workspace.canEraseFlash)
-  }
-
   @MainActor
   private struct Fixture {
     let directory = URL.temporaryDirectory.appendingPathComponent("TekmorFlashSafety-\(UUID())")

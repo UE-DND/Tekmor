@@ -8,10 +8,6 @@ struct ProjectInspectorView: View {
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 0) {
-        if workspace.project != nil {
-          projectSection
-          HairlineDivider()
-        }
         if workspace.project != nil && workspace.configuration.cmake.configurePreset == nil {
           toolchainSection
           HairlineDivider()
@@ -38,56 +34,6 @@ struct ProjectInspectorView: View {
       }
     }
     .background(TekmorColor.chromeBackground)
-  }
-
-  private var projectSection: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      sectionTitle(l10n.tr(.init("inspector.projectSettings", defaultValue: "Project Settings")))
-      VStack(alignment: .leading, spacing: 5) {
-        TextField(
-          l10n.tr(
-            .init(
-              "inspector.expectedMCUPrompt",
-              defaultValue: "Expected STM32 MCU (e.g. STM32F407VG)")),
-          text: Binding(
-            get: { workspace.expectedMCUDraft }, set: workspace.setExpectedMCUDraft)
-        )
-        .font(.system(size: 11.5))
-        .disabled(!workspace.canStartAction)
-
-        if let issue = workspace.expectedMCUIssue {
-          Text(issue)
-            .font(.system(size: 10.5))
-            .foregroundStyle(TekmorColor.warning)
-        } else if let detected = workspace.detectedSingleMCUModel,
-          detected != workspace.configuration.mcu
-        {
-          Button {
-            workspace.setExpectedMCUDraft(detected)
-          } label: {
-            Text(
-              l10n.tr(
-                .init("inspector.useDetectedMCU", defaultValue: "Use detected \(detected)")))
-          }
-          .buttonStyle(TekmorFlatActionButtonStyle(tint: TekmorColor.brand, compact: true))
-          .disabled(!workspace.canStartAction)
-        }
-      }
-      if let generator = workspace.buildGenerator {
-        LabeledContent(
-          l10n.tr(.init("inspector.generator", defaultValue: "Generator")), value: generator
-        )
-        .font(.system(size: 11.5))
-        .foregroundStyle(TekmorColor.textSecondary)
-      }
-      if let description = workspace.buildToolsDescription {
-        Text(description)
-          .font(.system(size: 11, design: .monospaced))
-          .foregroundStyle(TekmorColor.textSecondary)
-          .textSelection(.enabled)
-      }
-    }
-    .padding(14)
   }
 
   private var toolchainSection: some View {
