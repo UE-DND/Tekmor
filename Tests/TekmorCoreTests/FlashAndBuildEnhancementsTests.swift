@@ -56,6 +56,138 @@ import Testing
   }
 }
 
+@Test func parsesOptionBytesAndDecodesRDPLevels() {
+  let rdp0Output = """
+    \u{001B}[32mST-LINK SN  : 00112233\u{001B}[0m
+    Voltage     : 3.29V
+    OPTION BYTES BANK: 0
+       Read Out Protection:
+         RDP          : 0xAA (Level 0, no protection)
+       BOR Level:
+         BOR_LEV      : 0x0 (BOR Level 0)
+       User Configuration:
+         nSWBOOT0     : 0x1 (BOOT0 taken from PH3/BOOT0 pin)
+    """
+  let parsed0 = OptionBytesInfo.parse(rdp0Output)
+  #expect(parsed0.rdpLevel == .level0)
+  #expect(parsed0.rdpValue == "0xAA")
+  #expect(!parsed0.isReadProtected)
+  #expect(parsed0.entries.count == 3)
+  #expect(
+    parsed0.entries[0]
+      == OptionByteEntry(name: "RDP", value: "0xAA", description: "Level 0, no protection"))
+  #expect(parsed0.entries[1].name == "BOR_LEV")
+  #expect(parsed0.entries[2].name == "nSWBOOT0")
+
+  let parsedHalf = OptionBytesInfo.parse(
+    "OPTION BYTES\nRDP : 0x55 (Level 0.5, only non-secure debug access is possible)\n")
+  #expect(parsedHalf.rdpLevel == .levelHalf)
+  #expect(parsedHalf.rdpValue == "0x55")
+  #expect(!parsedHalf.isReadProtected)
+  #expect(OptionBytesInfo.parse("OPTION BYTES\nRDP : 0x55\n").rdpLevel == .unknown)
+  #expect(
+    OptionBytesInfo.parse("OPTION BYTES\nRDP : 0x55 (Level 1, read protection)\n").rdpLevel
+      == .level1)
+
+  let parsed1 = OptionBytesInfo.parse("OPTION BYTES\nRDP : 0xBB (Level 1, read protection)\n")
+  #expect(parsed1.rdpLevel == .level1)
+  #expect(parsed1.rdpValue == "0xBB")
+  #expect(parsed1.isReadProtected)
+
+  let parsed2 = OptionBytesInfo.parse("OPTION BYTES\nRDP : 0xCC (Level 2, chip locked)\n")
+  #expect(parsed2.rdpLevel == .level2)
+  #expect(parsed2.isReadProtected)
+
+  let parsedUnknown = OptionBytesInfo.parse("OPTION BYTES\nBOR_LEV : 0x0\n")
+  #expect(parsedUnknown.rdpLevel == .unknown)
+  #expect(!parsedUnknown.isReadProtected)
+}
+
+@Test func programmerReadsOptionBytesDumpsFlashAndStartsDFUApplication() async throws {
+  let directory = URL.temporaryDirectory.appendingPathComponent("TekmorCubeEnh-\(UUID())")
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+
+  let executable = directory.appendingPathComponent("cube")
+  let script = #"""
+    #!/bin/sh
+    root=$(/usr/bin/dirname "$0")
+    printf '%s\n' "$*" >> "$root/commands"
+    case "$*" in
+      'programmer '*'-ob displ')
+        printf 'OPTION BYTES BANK: 0\nRDP : 0xAA (Level 0, no protection)\nBOR_LEV : 0x0 (BOR 0)\n' ;;
+      'programmer '*'--upload '*)
+        for output do :; done
+        /bin/cp "$root/upload.${output##*.}" "$output" ;;
+      'programmer '*'-w '*)
+        printf 'Download verified successfully\n' ;;
+      'programmer '*'--start'*)
+        printf 'Start operation achieved successfully\n' ;;
+      'programmer '*)
+        printf 'Device ID: 0x413\nDevice name: STM32F407xx\nFlash size: 16 bytes\n' ;;
+      *) exit 5 ;;
+    esac
+    """#
+  try Data(script.utf8).write(to: executable)
+  try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+
+  let dfu = DFUDevice(id: 77, label: "STM32 BOOTLOADER", serialNumber: "DFU77")
+  let connection = ChipConnection.dfu(dfu)
+  let programmer = CubeProgrammer(
+    cli: CubeCLI(executable: executable),
+    isPresent: { _ in true },
+    probes: { [] },
+    dfuDevices: { [dfu] })
+
+  let ob = try await programmer.readOptionBytes(connection)
+  #expect(ob.rdpLevel == .level0)
+  #expect(ob.entries.count == 2)
+
+  let chip = try await programmer.read(connection)
+  let fullData = Data(0..<16)
+  let uploadBIN = directory.appendingPathComponent("upload.bin")
+  try fullData.write(to: uploadBIN)
+  let dumpDestination = directory.appendingPathComponent("backup.bin")
+  let dumpedBytes = try await programmer.dumpFlash(
+    from: connection, confirmed: chip, to: dumpDestination)
+  #expect(dumpedBytes == fullData.count)
+  #expect(try Data(contentsOf: dumpDestination) == fullData)
+
+  try fullData.dropLast().write(to: uploadBIN)
+  await #expect(throws: TekmorError.self) {
+    _ = try await programmer.dumpFlash(from: connection, confirmed: chip, to: dumpDestination)
+  }
+  #expect(try Data(contentsOf: dumpDestination) == fullData)
+
+  let start = FirmwareImage.standardFlashStart
+  let fullHEX = try FirmwareImage(data: fullData, format: "bin", binaryAddress: start).intelHEX()
+  let uploadHEX = directory.appendingPathComponent("upload.hex")
+  let hexDestination = directory.appendingPathComponent("backup.hex")
+  try fullHEX.write(to: uploadHEX)
+  _ = try await programmer.dumpFlash(from: connection, confirmed: chip, to: hexDestination)
+  #expect(try Data(contentsOf: hexDestination) == fullHEX)
+
+  let shiftedHEX = try FirmwareImage(
+    data: fullData, format: "bin", binaryAddress: start + 1
+  ).intelHEX()
+  try shiftedHEX.write(to: uploadHEX)
+  await #expect(throws: TekmorError.self) {
+    _ = try await programmer.dumpFlash(from: connection, confirmed: chip, to: hexDestination)
+  }
+  #expect(try Data(contentsOf: hexDestination) == fullHEX)
+
+  let image = try FirmwareImage(
+    data: Data([1, 2, 3, 4]), format: "bin", binaryAddress: 0x0800_0000)
+  try await programmer.write(image, to: connection, confirmed: chip)
+  try await programmer.startDFUApplication(connection, address: 0x0800_0000, log: { _ in })
+
+  let commands = try String(
+    contentsOf: directory.appendingPathComponent("commands"), encoding: .utf8)
+  #expect(commands.contains("port=USB1 sn=DFU77 -ob displ"))
+  #expect(commands.contains("--upload 0x08000000 0x10"))
+  #expect(commands.contains("--start 0x08000000"))
+}
+
 @Test func deviceMonitorStartsAndStopsCleanly() {
   let monitor = DeviceMonitor {}
   monitor.stop()

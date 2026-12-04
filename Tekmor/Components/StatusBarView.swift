@@ -495,7 +495,7 @@ struct StatusBarView: View {
     switch workspace.statusState {
     case .failed: TekmorColor.error
     case .buildComplete, .verifiedNeedsReset, .verifiedAndReset, .verifiedAndStarted,
-      .targetReset, .flashErased, .projectCacheCleared, .toolsReady, .toolInstalled:
+      .targetReset, .flashErased, .flashDumped, .projectCacheCleared, .toolsReady, .toolInstalled:
       TekmorColor.success
     default: TekmorColor.brandBright
     }

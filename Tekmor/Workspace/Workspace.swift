@@ -30,6 +30,7 @@ final class Workspace {
   enum Action {
     case inspect, reconfigure, cleanProjectCache, build, run
     case resetTarget, eraseFlash
+    case dumpFlash(URL)
     case flash(URL, address: UInt64?, standalone: Bool)
     case installCube
     case installBundle(String)
@@ -39,10 +40,17 @@ final class Workspace {
       switch self {
       case .installCube, .installBundle, .prepareAllTools: true
       case .inspect, .reconfigure, .cleanProjectCache, .build, .run, .flash, .resetTarget,
-        .eraseFlash:
+        .eraseFlash, .dumpFlash:
         false
       }
     }
+  }
+
+  struct OptionBytesSession: Identifiable {
+    let id = UUID()
+    let connection: ChipConnection
+    var loading: Bool = true
+    var result: Result<OptionBytesInfo, TekmorError>?
   }
 
   struct HardwareConfirmation: Identifiable {
@@ -181,6 +189,8 @@ final class Workspace {
     case buildComplete(String)
     case checkingFirmware
     case readingChip
+    case readingFlash
+    case flashDumped(String)
     case writingAndVerifying
     case verifiedResetting
     case flashingUART
@@ -219,6 +229,10 @@ final class Workspace {
       case .checkingFirmware:
         l10n.tr(.init("status.checkingFirmware", defaultValue: "Inspecting firmware"))
       case .readingChip: l10n.tr(.init("status.readingChip", defaultValue: "Reading target chip"))
+      case .readingFlash:
+        l10n.tr(.init("status.readingFlash", defaultValue: "Reading internal Flash"))
+      case .flashDumped(let filename):
+        l10n.tr(.init("status.flashDumped", defaultValue: "Flash backed up · \(filename)"))
       case .writingAndVerifying:
         l10n.tr(.init("status.writingAndVerifying", defaultValue: "Writing and verifying"))
       case .verifiedResetting:
@@ -408,6 +422,13 @@ final class Workspace {
   var hardwareConfirmation: HardwareConfirmation? {
     didSet { hardwareTargetRead = nil }
   }
+  var optionBytesSession: OptionBytesSession? {
+    didSet {
+      if optionBytesSession == nil {
+        optionBytesTask?.cancel()
+      }
+    }
+  }
   private(set) var hardwareTargetRead: Result<ChipInformation, TekmorError>?
   private var identifyingHardware = false
   private(set) var serialPath: String? {
@@ -482,6 +503,7 @@ final class Workspace {
   @ObservationIgnored private var hasCompletedHardwareScan = false
   @ObservationIgnored private var operation: Task<Void, Never>?
   @ObservationIgnored private var operationTarget: ChipConnection?
+  private var optionBytesTask: Task<Void, Never>?
   @ObservationIgnored private var restoringProjectPreferences = false
   @ObservationIgnored private var targetDiscovery: Task<Void, Never>?
   @ObservationIgnored private var targetDiscoveryID = UUID()
@@ -618,7 +640,8 @@ final class Workspace {
 
   var selectedSerial: SerialDevice? { devices.first { $0.id == serialPath } }
   var canStartAction: Bool {
-    !running && !choosingFile && hardwareConfirmation == nil && !identifyingHardware
+    !running && !choosingFile && hardwareConfirmation == nil && optionBytesSession == nil
+      && optionBytesTask == nil && !identifyingHardware
   }
   var canSendSerial: Bool {
     serialConnected && !sendingSerial
@@ -626,7 +649,7 @@ final class Workspace {
   }
   var selectedFlashSerial: SerialDevice? { devices.first { $0.id == flashSerialPath } }
   var canSelectMonitorPort: Bool {
-    !choosingFile && hardwareConfirmation == nil && !identifyingHardware
+    !choosingFile && hardwareConfirmation == nil && optionBytesTask == nil && !identifyingHardware
   }
   var canToggleSerial: Bool {
     guard canSelectMonitorPort else { return false }
@@ -660,6 +683,10 @@ final class Workspace {
     canUseProgrammer && configuration.flash == .swd && expectedMCUIssue == nil
   }
   var canEraseFlash: Bool { canUseProgrammer && expectedMCUIssue == nil }
+  var canDumpFlash: Bool { canUseProgrammer && expectedMCUIssue == nil }
+  var canInspectOptionBytes: Bool {
+    canUseProgrammer && (currentTarget.map(canInspectOptionBytes(for:)) ?? false)
+  }
 
   private var normalizedExpectedMCU: String {
     expectedMCUDraft.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
@@ -1113,6 +1140,80 @@ final class Workspace {
     hardwareConfirmation = HardwareConfirmation(action: .erase, connection: connection)
   }
 
+  func requestDumpFlash() {
+    guard canDumpFlash, let connection = currentTarget else { return }
+    let chipPrefix = chipReadings[connection.id]?.chip?.title ?? "stm32"
+    let sanitized = chipPrefix.replacingOccurrences(of: "/", with: "-")
+    let dialog = NSSavePanel()
+    dialog.allowedContentTypes = ["bin", "hex"].map { UTType(filenameExtension: $0) ?? .data }
+    dialog.nameFieldStringValue = "\(sanitized)-flash-backup.bin"
+    dialog.message = l10n.tr(
+      .init(
+        "panel.dumpFlash",
+        defaultValue: "Choose a .bin or .hex destination for the target Flash backup"))
+    chooseFile(using: dialog) { destination in
+      self.start(.dumpFlash(destination), targetConnection: connection)
+    }
+  }
+
+  func canInspectOptionBytes(for connection: ChipConnection) -> Bool {
+    guard canStartAction, programmerIssue == nil, !loadingCube else { return false }
+    switch connection {
+    case .swd(let probe): return canIdentify(probe)
+    case .dfu(let device): return canIdentify(device)
+    case .uart(let device):
+      return !closingSerialDevices.values.contains(where: { $0.isSamePort(as: device) })
+    }
+  }
+
+  func openOptionBytes(for customConnection: ChipConnection? = nil) {
+    guard let connection = customConnection ?? currentTarget,
+      canInspectOptionBytes(for: connection)
+    else { return }
+    optionBytesSession = OptionBytesSession(connection: connection, loading: true, result: nil)
+    reloadOptionBytes()
+  }
+
+  func reloadOptionBytes() {
+    guard let session = optionBytesSession, optionBytesTask == nil else { return }
+    let sessionID = session.id
+    let connection = session.connection
+    optionBytesSession?.loading = true
+    optionBytesSession?.result = nil
+    optionBytesTask = Task { [weak self] in
+      guard let self else { return }
+      var monitor: SerialMonitor?
+      defer {
+        self.resumeUARTMonitor(monitor)
+        if self.optionBytesSession?.id == sessionID {
+          self.optionBytesSession?.loading = false
+        }
+        self.optionBytesTask = nil
+      }
+      do {
+        try Task.checkCancellation()
+        if let programmerIssue = self.programmerIssue { throw TekmorError(programmerIssue) }
+        let cube = CubeProgrammer(cli: try self.requireCube())
+        let reading = self.chipTask
+        reading?.cancel()
+        await reading?.value
+        try Task.checkCancellation()
+        monitor = await self.releaseUARTMonitor(for: connection)
+        try Task.checkCancellation()
+        let info = try await cube.readOptionBytes(
+          connection, options: self.configuration.flashOptions,
+          log: self.logger(token: self.operationID))
+        try Task.checkCancellation()
+        guard self.optionBytesSession?.id == sessionID else { return }
+        self.optionBytesSession?.result = .success(info)
+      } catch is CancellationError {
+      } catch {
+        guard self.optionBytesSession?.id == sessionID else { return }
+        self.optionBytesSession?.result = .failure(TekmorError(error.localizedDescription))
+      }
+    }
+  }
+
   var identifiedHardwareChip: ChipInformation? {
     try? hardwareTargetRead?.get()
   }
@@ -1387,12 +1488,14 @@ final class Workspace {
       guard canResetTarget else { return }
     case .eraseFlash:
       guard canEraseFlash, confirmedTarget != nil else { return }
+    case .dumpFlash:
+      guard canDumpFlash else { return }
     case .flash(_, _, let standalone):
       guard canChooseFirmware, standalone ? confirmedTarget != nil : expectedMCUIssue == nil
       else { return }
     }
     switch action {
-    case .run, .flash, .resetTarget, .eraseFlash:
+    case .run, .flash, .resetTarget, .eraseFlash, .dumpFlash:
       guard let target = expectedTarget ?? currentTarget else {
         reportError(flashSelectionIssue ?? changedTargetMessage)
         return
@@ -1403,7 +1506,7 @@ final class Workspace {
     }
     let shouldResumeDiscovery: Bool
     switch action {
-    case .flash, .resetTarget, .eraseFlash: shouldResumeDiscovery = discoveringTargets
+    case .flash, .resetTarget, .eraseFlash, .dumpFlash: shouldResumeDiscovery = discoveringTargets
     default: shouldResumeDiscovery = isTool
     }
     let discovery = cancelTargetDiscovery()
@@ -1437,14 +1540,14 @@ final class Workspace {
       toolActivity = .preparingAll(
         includesCube: cubeVersion == nil, bundles: missing.isEmpty ? all : missing)
     case .inspect, .reconfigure, .cleanProjectCache, .build, .run, .flash, .resetTarget,
-      .eraseFlash:
+      .eraseFlash, .dumpFlash:
       showProjectArea()
       revealConsoleOutput(.buildLog)
     }
     let startedAt = ContinuousClock.now
     let recordsBuildDuration: Bool =
       switch action {
-      case .inspect, .reconfigure, .build, .run, .flash, .resetTarget, .eraseFlash: true
+      case .inspect, .reconfigure, .build, .run, .flash, .resetTarget, .eraseFlash, .dumpFlash: true
       case .cleanProjectCache, .installCube, .installBundle, .prepareAllTools: false
       }
     if !isTool { lastBuildDuration = nil }
@@ -2400,6 +2503,9 @@ final class Workspace {
       try await performWorkflow(.resetTarget, token: token)
     case .eraseFlash:
       try await performWorkflow(.eraseFlash, confirmedTarget: confirmedTarget, token: token)
+    case .dumpFlash(let destination):
+      defer { resumeUARTMonitor(pausedUARTMonitor) }
+      try await performWorkflow(.dumpFlash(destination), token: token)
     case .build:
       try await performWorkflow(.build, token: token)
     case .run:
@@ -2441,6 +2547,10 @@ final class Workspace {
       statusState = .targetReset
     case .flashErased:
       statusState = .flashErased
+    case .flashDumped(let file, _):
+      statusState = .flashDumped(file.lastPathComponent)
+      flashNotice(
+        l10n.tr(.init("notice.exportedFile", defaultValue: "Exported \(file.lastPathComponent)")))
     }
   }
 
@@ -2949,6 +3059,8 @@ extension Workspace: STM32Workflow.Interaction {
       statusState = .checkingFirmware
     case .readingChip:
       statusState = .readingChip
+    case .readingFlash:
+      statusState = .readingFlash
     case .writing:
       writing = true
       statusState = .writingAndVerifying

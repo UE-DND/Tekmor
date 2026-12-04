@@ -235,6 +235,22 @@
         }
       }
     },
+    "action.backupFlashEllipsis" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Backup Flash…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "备份 Flash…"
+          }
+        }
+      }
+    },
     "action.build" : {
       "localizations" : {
         "en" : {
@@ -649,6 +665,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "打开工具"
+          }
+        }
+      }
+    },
+    "action.optionBytesEllipsis" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Option Bytes…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Option Bytes…"
           }
         }
       }
@@ -3594,6 +3626,22 @@
         }
       }
     },
+    "notice.copiedOptionBytes" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Option Bytes copied"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已复制 Option Bytes"
+          }
+        }
+      }
+    },
     "notice.copiedSerialLine" : {
       "localizations" : {
         "en" : {
@@ -3638,6 +3686,150 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已导出 %@"
+          }
+        }
+      }
+    },
+    "optionBytes.copyRaw" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy Raw Output"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "复制原始输出"
+          }
+        }
+      }
+    },
+    "optionBytes.empty" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Option Bytes fields were returned by STM32CubeProgrammer."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "STM32CubeProgrammer 未返回任何 Option Bytes 字段。"
+          }
+        }
+      }
+    },
+    "optionBytes.rdp.level0" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RDP Level 0 (%@) — No read protection"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RDP 等级 0（%@）— 未开启读保护"
+          }
+        }
+      }
+    },
+    "optionBytes.rdp.level1" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RDP Level 1 (%@) — Flash read and programming are locked until protection is cleared"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RDP 等级 1（%@）— Flash 读取与烧录已锁定，需先解除读保护"
+          }
+        }
+      }
+    },
+    "optionBytes.rdp.level2" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RDP Level 2 (%@) — Chip is permanently locked"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RDP 等级 2（%@）— 芯片已永久锁定"
+          }
+        }
+      }
+    },
+    "optionBytes.rdp.levelHalf" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RDP Level 0.5 (%@) — Debug access is limited to the non-secure domain"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RDP 等级 0.5（%@）— 仅允许调试非安全域"
+          }
+        }
+      }
+    },
+    "optionBytes.rdp.unknown" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read Out Protection (RDP) status unavailable"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法识别读保护（RDP）状态"
+          }
+        }
+      }
+    },
+    "optionBytes.reading" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reading target Option Bytes…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在读取目标 Option Bytes…"
+          }
+        }
+      }
+    },
+    "optionBytes.title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Option Bytes"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Option Bytes"
           }
         }
       }
@@ -3734,6 +3926,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "选择工具安装目录"
+          }
+        }
+      }
+    },
+    "panel.dumpFlash" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose a .bin or .hex destination for the target Flash backup"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择目标芯片 Flash 备份的 .bin 或 .hex 保存位置"
           }
         }
       }
@@ -6255,6 +6463,22 @@
         }
       }
     },
+    "status.flashDumped" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flash backed up · %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flash 备份完成 · %@"
+          }
+        }
+      }
+    },
     "status.flashErased" : {
       "localizations" : {
         "en" : {
@@ -6392,6 +6616,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在读取目标芯片"
+          }
+        }
+      }
+    },
+    "status.readingFlash" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reading internal Flash"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在读取内部 Flash"
           }
         }
       }

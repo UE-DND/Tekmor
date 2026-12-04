@@ -221,6 +221,122 @@ public struct ChipInformation: Equatable, Sendable {
   }
 }
 
+/// A single parsed STM32 Option Byte field returned by `STM32_Programmer_CLI -ob displ`.
+public struct OptionByteEntry: Identifiable, Equatable, Sendable {
+  public let id: String
+  public let name: String
+  public let value: String
+  public let description: String?
+
+  /// Creates an option byte entry.
+  public init(name: String, value: String, description: String? = nil) {
+    self.id = name
+    self.name = name
+    self.value = value
+    self.description = description
+  }
+}
+
+/// Parsed STM32 Option Bytes summary including read-out protection (RDP) status.
+public struct OptionBytesInfo: Equatable, Sendable {
+  /// Decoded STM32 Read Out Protection (RDP) level.
+  public enum RDPLevel: Equatable, Sendable {
+    case level0
+    case levelHalf
+    case level1
+    case level2
+    case unknown
+  }
+
+  public let entries: [OptionByteEntry]
+  public let rdpValue: String?
+  public let rdpLevel: RDPLevel
+  public let rawOutput: String
+
+  /// Whether internal Flash readout protection (Level 1 or Level 2) is enabled.
+  public var isReadProtected: Bool {
+    rdpLevel == .level1 || rdpLevel == .level2
+  }
+
+  /// Creates an option bytes summary.
+  public init(
+    entries: [OptionByteEntry], rdpValue: String?, rdpLevel: RDPLevel, rawOutput: String
+  ) {
+    self.entries = entries
+    self.rdpValue = rdpValue
+    self.rdpLevel = rdpLevel
+    self.rawOutput = rawOutput
+  }
+
+  /// Parses `STM32_Programmer_CLI -ob displ` output into structured entries and RDP status.
+  public static func parse(_ output: String) -> Self {
+    let plain = ChipInformation.plainText(output)
+    var entries: [OptionByteEntry] = []
+    var seenNames: Set<String> = []
+    var inOptionBytes = false
+
+    for rawLine in plain.split(whereSeparator: \.isNewline) {
+      let line = rawLine.trimmingCharacters(in: .whitespaces)
+      if line.localizedCaseInsensitiveContains("OPTION BYTES") {
+        inOptionBytes = true
+        continue
+      }
+      guard let colon = line.firstIndex(of: ":") else { continue }
+      let key = line[..<colon].trimmingCharacters(in: .whitespaces)
+      let rest = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+      guard !key.isEmpty, !rest.isEmpty,
+        key.range(of: #"^[A-Za-z][A-Za-z0-9_]*$"#, options: .regularExpression) != nil
+      else { continue }
+      // Before seeing the OPTION BYTES header, only accept explicit hex/numeric option fields
+      // so device metadata (Voltage, Board, etc.) is excluded.
+      if !inOptionBytes && !rest.lowercased().hasPrefix("0x") { continue }
+
+      let valueToken: String
+      let description: String?
+      if let openParen = rest.firstIndex(of: "("), let closeParen = rest.lastIndex(of: ")"),
+        openParen < closeParen
+      {
+        valueToken = rest[..<openParen].trimmingCharacters(in: .whitespaces)
+        let note = rest[rest.index(after: openParen)..<closeParen].trimmingCharacters(
+          in: .whitespaces)
+        description = note.isEmpty ? nil : note
+      } else {
+        valueToken = rest
+        description = nil
+      }
+      guard !valueToken.isEmpty else { continue }
+      guard seenNames.insert(key).inserted else { continue }
+      entries.append(OptionByteEntry(name: key, value: valueToken, description: description))
+    }
+
+    let rdp = entries.first { $0.name.uppercased() == "RDP" }
+    return Self(
+      entries: entries, rdpValue: rdp?.value, rdpLevel: rdp.map(decodeRDP) ?? .unknown,
+      rawOutput: plain)
+  }
+
+  private static func decodeRDP(_ entry: OptionByteEntry) -> RDPLevel {
+    let value = entry.value.lowercased()
+    let digits = value.hasPrefix("0x") ? value.dropFirst(2) : value[...]
+    guard let byte = UInt8(digits, radix: 16) else { return .unknown }
+    // CubeProgrammer's device-specific description distinguishes the TrustZone Level 0.5.
+    let level = entry.description?.firstMatch(of: /(?i)\blevel\s+([012](?:\.5)?)(?![0-9.])/)?.1
+    switch level {
+    case "0": return .level0
+    case "0.5": return .levelHalf
+    case "1": return .level1
+    case "2": return .level2
+    default:
+      switch byte {
+      case 0xAA: return .level0
+      case 0xBB: return .level1
+      case 0xCC: return .level2
+      default: return .unknown
+      }
+    }
+  }
+}
+
 public enum ChipConnection: Equatable, Sendable {
   case uart(SerialDevice)
   case swd(STLinkProbe)
@@ -598,6 +714,90 @@ public struct CubeProgrammer: Sendable {
             defaultValue: "Full Flash erase was not confirmed. See the log for details.",
             bundle: .atURL(Bundle.module.bundleURL))))
     }
+  }
+
+  /// Reads internal Flash from the confirmed target and saves it to `destination` (`.bin` or `.hex`).
+  public func dumpFlash(
+    from connection: ChipConnection, confirmed: ChipInformation, to destination: URL,
+    options: FlashOptions = FlashOptions(), log: @escaping ToolLog = { _ in }
+  ) async throws -> Int {
+    guard let flashBytes = confirmed.flashBytes, flashBytes > 0 else {
+      throw TekmorError(
+        TekmorLocalization.core(
+          .init(
+            "core.image.unknownFlashCapacity",
+            defaultValue:
+              "Cannot verify firmware addresses because the target internal Flash capacity is unknown.",
+            bundle: .atURL(Bundle.module.bundleURL))))
+    }
+    _ = try await read(connection, confirming: confirmed, options: options, log: log)
+    let folder = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let ext = destination.pathExtension.lowercased()
+    let tempName = ext == "hex" ? "backup.hex" : "backup.bin"
+    let snapshot = folder.appendingPathComponent(tempName)
+    let startAddress = String(format: "0x%08llX", FirmwareImage.standardFlashStart)
+    let sizeHex = String(format: "0x%X", flashBytes)
+    let result = try await execute(
+      connection, ["--upload", startAddress, sizeHex, snapshot.path],
+      confirmedSerial: confirmed.probeSerialNumber, reuseUART: true, options: options,
+      timeout: deadline(connection.flashMethod, flashBytes), log: log)
+    guard result.succeeded, !Self.reportsError(result.diagnostic),
+      let data = try? Data(contentsOf: snapshot)
+    else {
+      throw TekmorError(
+        TekmorLocalization.core(
+          .init(
+            "core.cube.dumpFailed",
+            defaultValue: "Reading internal Flash failed. Check read protection or see the log.",
+            bundle: .atURL(Bundle.module.bundleURL))))
+    }
+    let isComplete: Bool
+    if ext == "hex" {
+      let start = FirmwareImage.standardFlashStart
+      let expectedRange = start..<(start + UInt64(flashBytes))
+      isComplete = (try? FirmwareImage(data: data, format: "hex"))?.ranges == [expectedRange]
+    } else {
+      isComplete = data.count == flashBytes
+    }
+    guard isComplete else {
+      throw TekmorError(
+        TekmorLocalization.core(
+          .init(
+            "core.cube.incompleteFlashDump",
+            defaultValue: "The backup does not cover the target’s full internal Flash.",
+            bundle: .atURL(Bundle.module.bundleURL))))
+    }
+    try Task.checkCancellation()
+    try data.write(to: destination, options: .atomic)
+    return data.count
+  }
+
+  /// Reads and parses Option Bytes (including Read Out Protection status) from `connection`.
+  public func readOptionBytes(
+    _ connection: ChipConnection, options: FlashOptions = FlashOptions(),
+    log: @escaping ToolLog = { _ in }
+  ) async throws -> OptionBytesInfo {
+    let result = try await execute(
+      connection, ["-ob", "displ"], options: options, timeout: .seconds(15), log: log)
+    let diagnostic = result.output + "\n" + result.errorOutput
+    if let problem = diagnostic.split(whereSeparator: \.isNewline).last(where: {
+      $0.localizedCaseInsensitiveContains("error:")
+    }) {
+      throw TekmorError(
+        TekmorLocalization.core(
+          .init(
+            "core.cube.optionBytesFailed",
+            defaultValue:
+              "Failed to read Option Bytes: \(problem.trimmingCharacters(in: .whitespaces))",
+            bundle: .atURL(Bundle.module.bundleURL))))
+    }
+    try result.requireSuccess(
+      TekmorLocalization.core(
+        .init(
+          "core.cube.opReadOptionBytes", defaultValue: "Reading Option Bytes",
+          bundle: .atURL(Bundle.module.bundleURL))))
+    return OptionBytesInfo.parse(diagnostic)
   }
 
   func startUARTApplication(

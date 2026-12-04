@@ -25,6 +25,9 @@ struct MainSplitView: View {
       .sheet(item: $workspace.hardwareConfirmation) { confirmation in
         HardwareConfirmationSheet(workspace: workspace, confirmation: confirmation)
       }
+      .sheet(item: $workspace.optionBytesSession) { session in
+        OptionBytesSheet(workspace: workspace, session: session)
+      }
       .sheet(isPresented: $workspace.showingToolLog) {
         ToolLogSheet(workspace: workspace)
       }

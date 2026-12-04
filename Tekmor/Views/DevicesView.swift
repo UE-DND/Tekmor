@@ -184,6 +184,12 @@ struct DevicesView: View {
           ) {
             HStack(spacing: 8) {
               readButton(.swd(probe))
+              Button(l10n.tr(.init("action.optionBytesEllipsis", defaultValue: "Option Bytes…"))) {
+                workspace.openOptionBytes(for: .swd(probe))
+              }
+              .buttonStyle(.bordered)
+              .controlSize(.small)
+              .disabled(!workspace.canInspectOptionBytes(for: .swd(probe)))
               if !selected || workspace.configuration.flash != .swd {
                 Button(
                   l10n.tr(
@@ -278,6 +284,12 @@ struct DevicesView: View {
           ) {
             HStack(spacing: 8) {
               readButton(.dfu(dfu))
+              Button(l10n.tr(.init("action.optionBytesEllipsis", defaultValue: "Option Bytes…"))) {
+                workspace.openOptionBytes(for: .dfu(dfu))
+              }
+              .buttonStyle(.bordered)
+              .controlSize(.small)
+              .disabled(!workspace.canInspectOptionBytes(for: .dfu(dfu)))
               if !selected || workspace.configuration.flash != .dfu {
                 Button(
                   l10n.tr(

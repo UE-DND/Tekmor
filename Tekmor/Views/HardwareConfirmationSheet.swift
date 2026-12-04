@@ -193,6 +193,16 @@ struct TargetOperationButtons: View {
     }
     .disabled(!workspace.canResetTarget)
     Button(
+      l10n.tr(.init("action.optionBytesEllipsis", defaultValue: "Option Bytes…")),
+      action: { workspace.openOptionBytes() }
+    )
+    .disabled(!workspace.canInspectOptionBytes)
+    Button(
+      l10n.tr(.init("action.backupFlashEllipsis", defaultValue: "Backup Flash…")),
+      action: workspace.requestDumpFlash
+    )
+    .disabled(!workspace.canDumpFlash)
+    Button(
       l10n.tr(.init("action.eraseFlashEllipsis", defaultValue: "Erase Flash…")),
       action: workspace.requestEraseFlash
     )

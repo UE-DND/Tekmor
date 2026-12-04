@@ -6,6 +6,7 @@ public struct STM32Workflow {
   public enum Action: Sendable {
     case inspect, reconfigure, build, run
     case resetTarget, eraseFlash
+    case dumpFlash(URL)
     case flash(URL, address: UInt64?, standalone: Bool)
   }
 
@@ -40,7 +41,7 @@ public struct STM32Workflow {
   public enum Stage: Equatable, Sendable {
     case listingPresets, configuring
     case building(String)
-    case checkingFirmware, readingChip
+    case checkingFirmware, readingChip, readingFlash
     case writing, resetting, startingApplication, resettingTarget, erasing
   }
 
@@ -63,6 +64,7 @@ public struct STM32Workflow {
     case awaitingTarget
     case built(URL)
     case flashed, targetReset, flashErased
+    case flashDumped(URL, bytes: Int)
   }
 
   @MainActor
@@ -110,6 +112,9 @@ public struct STM32Workflow {
         let erase = if case .eraseFlash = action { true } else { false }
         return try await operateOnTarget(
           erase: erase, context: context, interaction: interaction, log: log)
+      case .dumpFlash(let destination):
+        return try await dumpTargetFlash(
+          to: destination, context: context, interaction: interaction, log: log)
       case .inspect, .reconfigure, .build, .run:
         return try await configureAndBuild(
           action, context: context, interaction: interaction, log: log)
@@ -285,6 +290,25 @@ public struct STM32Workflow {
         }
       }
     }
+  }
+
+  private func dumpTargetFlash(
+    to destination: URL, context: Context, interaction: any Interaction, log: @escaping ToolLog
+  ) async throws -> Outcome {
+    try await interaction.checkTools(build: false, programmer: true)
+    try context.configuration.validate()
+    let target = try flashTarget(standalone: false, context: context, interaction: interaction)
+    let cube = cubeProgrammer(target.cube)
+    try await interaction.prepareProgrammerConnection(target.connection)
+    interaction.receive(.stage(.readingChip))
+    let info = try await cube.read(
+      target.connection, confirming: target.confirmedChip, options: target.options, log: log)
+    interaction.receive(.chipRead(target.connection, info))
+    try checkMCU(info, expected: target.expectedMCU)
+    interaction.receive(.stage(.readingFlash))
+    let bytes = try await cube.dumpFlash(
+      from: target.connection, confirmed: info, to: destination, options: target.options, log: log)
+    return .flashDumped(destination, bytes: bytes)
   }
 
   private func operateOnTarget(

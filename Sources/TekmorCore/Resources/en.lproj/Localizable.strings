@@ -113,5 +113,9 @@
 "core.cube.startUnconfirmed" = "UART application start was not confirmed. Reset the board manually.";
 "core.cube.dfuStartUnconfirmed" = "USB DFU application start was not confirmed. Reset the board manually.";
 "core.cube.ambiguousDFU" = "Cannot distinguish the selected USB DFU device. Keep only the target board connected.";
+"core.cube.dumpFailed" = "Reading internal Flash failed. Check read protection or see the log.";
+"core.cube.incompleteFlashDump" = "The backup does not cover the target’s full internal Flash.";
+"core.cube.opReadOptionBytes" = "Reading Option Bytes";
+"core.cube.optionBytesFailed" = "Failed to read Option Bytes: %@";
 "core.flash.invalidOptions" = "Select a supported SWD frequency and UART bootloader baud rate.";
 "core.cmake.invalidCacheDirectory" = "Tekmor's build cache directory is invalid.";

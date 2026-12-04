@@ -123,6 +123,14 @@ struct WorkspaceCommands: Commands {
       }
       .keyboardShortcut("r", modifiers: [.command, .option])
       .disabled(workspace?.canResetTarget != true)
+      Button(l10n.tr(.init("action.optionBytesEllipsis", defaultValue: "Option Bytes…"))) {
+        workspace?.openOptionBytes()
+      }
+      .disabled(workspace?.canInspectOptionBytes != true)
+      Button(l10n.tr(.init("action.backupFlashEllipsis", defaultValue: "Backup Flash…"))) {
+        workspace?.requestDumpFlash()
+      }
+      .disabled(workspace?.canDumpFlash != true)
       Button(l10n.tr(.init("action.eraseFlashEllipsis", defaultValue: "Erase Flash…"))) {
         workspace?.requestEraseFlash()
       }
