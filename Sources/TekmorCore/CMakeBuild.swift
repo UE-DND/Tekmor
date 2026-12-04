@@ -122,7 +122,10 @@ public struct CMakeBuild: Sendable {
               defaultValue: "CMake toolchain file \"\(toolchain)\" not found.",
               bundle: .atURL(Bundle.module.bundleURL))))
       }
-      args += ["-G", "Ninja", "--toolchain", toolchainURL.path, "-DCMAKE_BUILD_TYPE=Debug"]
+      args += [
+        "-G", "Ninja", "--toolchain", toolchainURL.path,
+        "-DCMAKE_BUILD_TYPE=\(options.buildType.rawValue)",
+      ]
     }
     let configureArgs = ["cmake"] + (fresh ? ["--fresh"] : []) + args
     let configureStarted = Date.now
@@ -356,6 +359,7 @@ public struct CMakeBuild: Sendable {
   {
     var identity = [
       project.path, options.configurePreset ?? "", options.toolchainFile ?? "",
+      options.configurePreset == nil ? options.buildType.rawValue : "",
       runtime.cli.executable.path, try await runtime.cli.version(),
     ]
     let resolved = try await runtime.cli.resolve("cmake")

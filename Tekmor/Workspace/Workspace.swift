@@ -1041,6 +1041,14 @@ final class Workspace {
     projectFolders[index].tint = tint
   }
 
+  func setBuildType(_ buildType: CMakeBuildType) {
+    guard canStartAction, configuration.cmake.configurePreset == nil,
+      configuration.cmake.buildType != buildType
+    else { return }
+    configuration.cmake.buildType = buildType
+    invalidateTargets()
+  }
+
   func setSWDMode(_ mode: FlashOptions.SWDConnectMode) {
     guard canStartAction, configuration.flashOptions.swdMode != mode else { return }
     configuration.flashOptions.swdMode = mode

@@ -75,6 +75,16 @@ public struct FlashOptions: Equatable, Codable, Sendable {
   }
 }
 
+/// Build type passed to CMake when configuring projects without a configure preset.
+public enum CMakeBuildType: String, CaseIterable, Identifiable, Codable, Sendable {
+  case debug = "Debug"
+  case release = "Release"
+  case relWithDebInfo = "RelWithDebInfo"
+  case minSizeRel = "MinSizeRel"
+
+  public var id: String { rawValue }
+}
+
 public struct SerialSettings: Equatable, Sendable {
   public enum Parity: String, CaseIterable, Sendable {
     case none, even, odd
@@ -105,11 +115,16 @@ public struct CMakeSettings: Equatable, Sendable {
   public var configurePreset: String?
   public var target: String?
   public var toolchainFile: String?
+  public var buildType: CMakeBuildType
 
-  public init(configurePreset: String? = nil, target: String? = nil, toolchainFile: String? = nil) {
+  public init(
+    configurePreset: String? = nil, target: String? = nil, toolchainFile: String? = nil,
+    buildType: CMakeBuildType = .debug
+  ) {
     self.configurePreset = configurePreset
     self.target = target
     self.toolchainFile = toolchainFile
+    self.buildType = buildType
   }
 
   /// Rejects a selected preset that is absent from CMake's current configure preset list.

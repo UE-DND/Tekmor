@@ -103,6 +103,80 @@ import Testing
   #expect(!parsedUnknown.isReadProtected)
 }
 
+@Test func nonPresetCMakeBuildUsesSelectedBuildTypeAndDistinctCacheDirectories() async throws {
+  let root = URL.temporaryDirectory.appendingPathComponent("TekmorBuildType-\(UUID())")
+  let project = root.appendingPathComponent("project")
+  let cache = root.appendingPathComponent("cache")
+  let gccDir = root.appendingPathComponent("gcc/bin")
+  let cmakeDir = root.appendingPathComponent("cmake/bin")
+  let ninjaDir = root.appendingPathComponent("ninja/bin")
+  try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+  try FileManager.default.createDirectory(at: gccDir, withIntermediateDirectories: true)
+  try FileManager.default.createDirectory(at: cmakeDir, withIntermediateDirectories: true)
+  try FileManager.default.createDirectory(at: ninjaDir, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: root) }
+
+  try Data("# toolchain\n".utf8).write(to: project.appendingPathComponent("arm-gcc.cmake"))
+  try Data("# project\n".utf8).write(to: project.appendingPathComponent("CMakeLists.txt"))
+  let gcc = gccDir.appendingPathComponent("arm-none-eabi-gcc")
+  let gxx = gccDir.appendingPathComponent("arm-none-eabi-g++")
+  let cmake = cmakeDir.appendingPathComponent("cmake")
+  let ninja = ninjaDir.appendingPathComponent("ninja")
+  for tool in [gcc, gxx, cmake, ninja] {
+    try Data("#!/bin/sh\nprintf '1.0\\n'\n".utf8).write(to: tool)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+  }
+
+  let bundlesJSON = """
+    [
+      {"path":"\(root.appendingPathComponent("cmake").path)","details":{"name":"cmake","version":"1.0","platform":"all"}},
+      {"path":"\(root.appendingPathComponent("ninja").path)","details":{"name":"ninja","version":"1.0","platform":"all"}},
+      {"path":"\(root.appendingPathComponent("gcc").path)","details":{"name":"gnu-tools-for-stm32","version":"1.0","platform":"all"}}
+    ]
+    """
+  try Data(bundlesJSON.utf8).write(to: root.appendingPathComponent("bundles.json"))
+
+  let cube = root.appendingPathComponent("cube")
+  let script = #"""
+    #!/bin/sh
+    root=$(/usr/bin/dirname "$0")
+    printf '%s\n' "$*" >> "$root/commands"
+    case "$*" in
+      '--version') printf 'Mock CubeCLI\n' ;;
+      '--json bundle list') /bin/cat "$root/bundles.json" ;;
+      '--json --resolve '*) printf '{"command":["%s/cmake/bin/cmake"],"bundle":{"name":"cmake","version":"1.0"}}\n' "$root" ;;
+      'cmake '*)
+        while [ "$1" != -B ]; do [ "$#" -gt 0 ] || exit 3; shift; done
+        reply="$2/.cmake/api/v1/reply"
+        /bin/mkdir -p "$reply"
+        printf '%s' '{"cmake":{"generator":{"name":"Ninja"}},"reply":{"codemodel-v2":{"jsonFile":"model.json"},"toolchains-v1":{"jsonFile":"toolchains.json"},"cmakeFiles-v1":{"jsonFile":"inputs.json"}}}' > "$reply/index-test.json"
+        printf '{"version":{"minor":1},"inputs":[{"path":"CMakeLists.txt"}],"globsDependent":[]}' > "$reply/inputs.json"
+        printf '{"toolchains":[{"language":"C","compiler":{"path":"%s/gcc/bin/arm-none-eabi-gcc"}}]}\n' "$root" > "$reply/toolchains.json"
+        printf '%s' '{"configurations":[{"targets":[{"name":"App","jsonFile":"target.json"}]}]}' > "$reply/model.json"
+        printf '%s' '{"type":"EXECUTABLE","artifacts":[{"path":"App.elf"}]}' > "$reply/target.json" ;;
+      *) exit 4 ;;
+    esac
+    """#
+  try Data(script.utf8).write(to: cube)
+  try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cube.path)
+
+  let builder = CMakeBuild(cache: cache)
+  let cli = CubeCLI(executable: cube)
+  let debugSelection = try await builder.configure(
+    project: project,
+    options: CMakeSettings(toolchainFile: "arm-gcc.cmake", buildType: .debug),
+    cli: cli)
+  let releaseSelection = try await builder.configure(
+    project: project,
+    options: CMakeSettings(toolchainFile: "arm-gcc.cmake", buildType: .release),
+    cli: cli)
+  #expect(debugSelection.directory != releaseSelection.directory)
+
+  let logged = try String(contentsOf: root.appendingPathComponent("commands"), encoding: .utf8)
+  #expect(logged.contains("-DCMAKE_BUILD_TYPE=Debug"))
+  #expect(logged.contains("-DCMAKE_BUILD_TYPE=Release"))
+}
+
 @Test func programmerReadsOptionBytesDumpsFlashAndStartsDFUApplication() async throws {
   let directory = URL.temporaryDirectory.appendingPathComponent("TekmorCubeEnh-\(UUID())")
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

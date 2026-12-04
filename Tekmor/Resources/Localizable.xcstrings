@@ -2915,6 +2915,22 @@
     "HEX" : {
 
     },
+    "inspector.buildType" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Build Type"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "构建类型"
+          }
+        }
+      }
+    },
     "inspector.expectedMCUPrompt" : {
       "localizations" : {
         "en" : {

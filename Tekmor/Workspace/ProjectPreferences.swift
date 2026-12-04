@@ -35,7 +35,7 @@ struct ProjectPreferences: Codable {
   }
 
   private enum CodingKeys: String, CodingKey {
-    case preset, target, toolchain, mcu, method, flashOptions, baud, parity, stopBits
+    case preset, target, toolchain, buildType, mcu, method, flashOptions, baud, parity, stopBits
     case monitorPort, flashPort, dfuSerialNumber, receiveFormat, sendFormat, lineEnding, snippets
   }
 
@@ -45,7 +45,8 @@ struct ProjectPreferences: Codable {
     configuration.cmake = CMakeSettings(
       configurePreset: try values.decodeIfPresent(String.self, forKey: .preset),
       target: try values.decodeIfPresent(String.self, forKey: .target),
-      toolchainFile: try values.decodeIfPresent(String.self, forKey: .toolchain))
+      toolchainFile: try values.decodeIfPresent(String.self, forKey: .toolchain),
+      buildType: try values.decodeIfPresent(CMakeBuildType.self, forKey: .buildType) ?? .debug)
     configuration.mcu = try values.decodeIfPresent(String.self, forKey: .mcu)
     configuration.flash =
       try FlashMethod(rawValue: values.decode(String.self, forKey: .method)) ?? .uart
@@ -71,6 +72,7 @@ struct ProjectPreferences: Codable {
     try values.encodeIfPresent(configuration.cmake.configurePreset, forKey: .preset)
     try values.encodeIfPresent(configuration.cmake.target, forKey: .target)
     try values.encodeIfPresent(configuration.cmake.toolchainFile, forKey: .toolchain)
+    try values.encode(configuration.cmake.buildType, forKey: .buildType)
     try values.encodeIfPresent(configuration.mcu, forKey: .mcu)
     try values.encode(configuration.flash.rawValue, forKey: .method)
     try values.encode(configuration.flashOptions, forKey: .flashOptions)

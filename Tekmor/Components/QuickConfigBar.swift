@@ -116,6 +116,18 @@ struct PresetInlineMenu: View {
 
       if workspace.configuration.cmake.configurePreset == nil {
         Divider()
+        Picker(
+          l10n.tr(.init("inspector.buildType", defaultValue: "Build Type")),
+          selection: Binding(
+            get: { workspace.configuration.cmake.buildType },
+            set: workspace.setBuildType
+          )
+        ) {
+          ForEach(CMakeBuildType.allCases) { type in
+            Text(type.rawValue).tag(type)
+          }
+        }
+        .pickerStyle(.menu)
         Button(
           l10n.tr(
             .init("quickbar.preset.toolchainSettings", defaultValue: "Toolchain File Settings…"))
@@ -127,10 +139,7 @@ struct PresetInlineMenu: View {
       } else {
         InlineMenuTrigger(
           label: l10n.tr(.init("quickbar.preset.label", defaultValue: "Preset")),
-          value: workspace.configuration.cmake.configurePreset
-            ?? (workspace.configuration.cmake.toolchainFile.map {
-              URL(filePath: $0).lastPathComponent
-            } ?? l10n.tr(.init("quickbar.preset.chooseToolchain", defaultValue: "Select Toolchain")))
+          value: triggerValue
         )
       }
     }
@@ -139,6 +148,18 @@ struct PresetInlineMenu: View {
     .menuIndicator(.hidden)
     .fixedSize()
     .help(l10n.tr(.init("help.preset", defaultValue: "CMake configure preset or toolchain file")))
+  }
+
+  private var triggerValue: String {
+    if let preset = workspace.configuration.cmake.configurePreset {
+      return preset
+    }
+    if let toolchain = workspace.configuration.cmake.toolchainFile {
+      let name = URL(filePath: toolchain).lastPathComponent
+      let buildType = workspace.configuration.cmake.buildType
+      return buildType == .debug ? name : "\(name) · \(buildType.rawValue)"
+    }
+    return l10n.tr(.init("quickbar.preset.chooseToolchain", defaultValue: "Select Toolchain"))
   }
 }
 

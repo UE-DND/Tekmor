@@ -117,6 +117,28 @@ struct ProjectInspectorView: View {
             .init(
               "inspector.selectToolchainHelp",
               defaultValue: "Choose a toolchain file for projects without CMake presets")))
+
+      HStack {
+        Text(l10n.tr(.init("inspector.buildType", defaultValue: "Build Type")))
+          .font(.system(size: 11.5))
+          .foregroundStyle(TekmorColor.textSecondary)
+        Spacer()
+        Picker(
+          l10n.tr(.init("inspector.buildType", defaultValue: "Build Type")),
+          selection: Binding(
+            get: { workspace.configuration.cmake.buildType },
+            set: workspace.setBuildType
+          )
+        ) {
+          ForEach(CMakeBuildType.allCases) { type in
+            Text(type.rawValue).tag(type)
+          }
+        }
+        .labelsHidden()
+        .controlSize(.small)
+        .fixedSize()
+        .disabled(!workspace.canStartAction)
+      }
     }
     .padding(14)
   }

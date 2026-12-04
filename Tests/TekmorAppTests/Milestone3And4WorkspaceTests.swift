@@ -6,6 +6,66 @@ import Testing
 
 @MainActor
 struct Milestone3And4WorkspaceTests {
+  @Test func projectPreferencesPersistBuildTypeAndFlashOptions() throws {
+    let suiteName = "app.tekmor.tests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    var configuration = ProjectConfiguration()
+    configuration.flash = .dfu
+    configuration.cmake.buildType = .release
+    configuration.flashOptions = FlashOptions(
+      swdMode: .underReset, swdFrequencyKHz: 480, uartBaudRate: 230400)
+
+    let projectPath = "/tmp/TekmorPrefsTest"
+    ProjectPreferences(configuration: configuration, monitorPort: nil, flashPort: nil)
+      .save(for: projectPath, in: defaults)
+
+    let loaded = try #require(ProjectPreferences.load(for: projectPath, from: defaults))
+    #expect(loaded.configuration.flash == .dfu)
+    #expect(loaded.configuration.cmake.buildType == .release)
+    #expect(loaded.configuration.flashOptions.swdMode == .underReset)
+    #expect(loaded.configuration.flashOptions.swdFrequencyKHz == 480)
+    #expect(loaded.configuration.flashOptions.uartBaudRate == 230400)
+  }
+
+  @Test func workspaceSupportsDFUAutoSelectionFlashOptionsAndBuildType() throws {
+    try #require(Workspace.isHostingAppTests)
+    let suiteName = "app.tekmor.tests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    let dfu = DFUDevice(id: 90, label: "STM32 BOOTLOADER", serialNumber: "DFU90")
+    let workspace = Workspace(
+      preferences: defaults,
+      discoverSerial: { [] },
+      discoverProbes: { [] },
+      discoverDFU: { [dfu] })
+
+    workspace.applyDiscoveredHardware(devices: [], probes: [], dfuDevices: [dfu])
+    #expect(workspace.configuration.flash == .dfu)
+    #expect(workspace.flashDFU == dfu)
+    #expect(workspace.dfuIssue == nil)
+    #expect(workspace.connectedDeviceCount == 1)
+
+    workspace.setBuildType(.minSizeRel)
+    #expect(workspace.configuration.cmake.buildType == .minSizeRel)
+
+    workspace.setSWDMode(.underReset)
+    workspace.setSWDFrequencyKHz(950)
+    workspace.setUARTFlashBaudRate(460800)
+    #expect(workspace.configuration.flashOptions.swdMode == .underReset)
+    #expect(workspace.configuration.flashOptions.swdFrequencyKHz == 950)
+    #expect(workspace.configuration.flashOptions.uartBaudRate == 460800)
+
+    workspace.hardwareConfirmation = Workspace.HardwareConfirmation(
+      action: .erase, connection: nil)
+    workspace.selectConfirmationTarget(.dfu(dfu))
+    #expect(workspace.hardwareConfirmation?.connection == .dfu(dfu))
+    #expect(workspace.configuration.flash == .dfu)
+    #expect(workspace.selectedDFUID == dfu.id)
+  }
+
   @Test func workspaceGuardsOptionBytesTargetsAndWaitsForDismissedReads() async throws {
     try #require(Workspace.isHostingAppTests)
     let directory = URL.temporaryDirectory.appendingPathComponent("TekmorOBTest-\(UUID())")
