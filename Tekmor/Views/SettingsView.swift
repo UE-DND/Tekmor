@@ -123,6 +123,18 @@ private struct GeneralSettingsTab: View {
         Toggle(
           l10n.tr(
             .init(
+              "settings.autoReconnectSerial",
+              defaultValue: "Automatically reconnect serial port after disconnect")),
+          isOn: $workspace.autoReconnectSerial)
+        Toggle(
+          l10n.tr(
+            .init(
+              "settings.autoMonitorAfterFlash",
+              defaultValue: "Open serial monitor and listen after flashing")),
+          isOn: $workspace.autoMonitorAfterFlash)
+        Toggle(
+          l10n.tr(
+            .init(
               "settings.terminalManagedPATH", defaultValue: "Prefer Tekmor tools in new terminals")),
           isOn: $workspace.terminalUsesManagedTools
         )
@@ -164,7 +176,7 @@ private struct GeneralSettingsTab: View {
       }
     }
     .formStyle(.grouped)
-    .frame(height: 510)
+    .frame(height: 565)
   }
 }
 

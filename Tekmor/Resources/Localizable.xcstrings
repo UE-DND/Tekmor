@@ -669,6 +669,22 @@
         }
       }
     },
+    "action.reconnecting" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reconnecting…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "等待重连…"
+          }
+        }
+      }
+    },
     "action.refresh" : {
       "localizations" : {
         "en" : {
@@ -2191,6 +2207,22 @@
         }
       }
     },
+    "help.cancelSerialReconnect" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting for serial port to return — click to stop waiting"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在等待串口重新接入，点击取消等待"
+          }
+        }
+      }
+    },
     "help.cancelTask" : {
       "localizations" : {
         "en" : {
@@ -2336,6 +2368,7 @@
       }
     },
     "help.framingConnected" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -3132,6 +3165,38 @@
         }
       }
     },
+    "log.serialReconnected" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reconnected to %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已自动重新连接 %@。"
+          }
+        }
+      }
+    },
+    "log.serialReconnectingHint" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ Waiting to reconnect…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 正在等待自动重连…"
+          }
+        }
+      }
+    },
     "menu.project" : {
       "localizations" : {
         "en" : {
@@ -3822,7 +3887,40 @@
         }
       }
     },
+    "quickbar.probe.picker" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ST-LINK Probe"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ST-LINK 探针"
+          }
+        }
+      }
+    },
+    "quickbar.probe.select" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select Probe"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择探针"
+          }
+        }
+      }
+    },
     "quickbar.probeDetected" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -4259,6 +4357,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "主题外观"
+          }
+        }
+      }
+    },
+    "settings.autoMonitorAfterFlash" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open serial monitor and listen after flashing"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "烧录完成后自动打开串口并监听"
+          }
+        }
+      }
+    },
+    "settings.autoReconnectSerial" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatically reconnect serial port after disconnect"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "串口断开后自动尝试重连"
           }
         }
       }
@@ -6155,6 +6285,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "串口正在后台监听 — 点击打开串口监视器"
+          }
+        }
+      }
+    },
+    "statusBar.serialReconnectingHelp" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting to reconnect serial port — click to open Serial Monitor"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在等待串口重连，点击打开串口监控"
           }
         }
       }

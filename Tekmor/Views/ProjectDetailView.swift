@@ -327,7 +327,7 @@ private struct ProjectOutputHeaderAccessory: View {
           .disabled(!workspace.canSelectMonitorPort)
           .focused($focusedControl, equals: .port)
         SerialFramingInlineMenu(workspace: workspace)
-          .disabled(!workspace.canSelectMonitorPort || workspace.serialConnected)
+          .disabled(!workspace.canSelectMonitorPort)
           .focused($focusedControl, equals: .framing)
         serialConnectButton()
         VerticalHairline(height: 12)
@@ -342,7 +342,7 @@ private struct ProjectOutputHeaderAccessory: View {
           .disabled(!workspace.canSelectMonitorPort)
           .focused($focusedControl, equals: .port)
         SerialFramingInlineMenu(workspace: workspace)
-          .disabled(!workspace.canSelectMonitorPort || workspace.serialConnected)
+          .disabled(!workspace.canSelectMonitorPort)
           .focused($focusedControl, equals: .framing)
         serialConnectButton()
         VerticalHairline(height: 12)
@@ -422,22 +422,35 @@ private struct ProjectOutputHeaderAccessory: View {
   }
 
   private func serialConnectButton(compact: Bool = false) -> some View {
+    let reconnecting = workspace.isWaitingSerialReconnect
     let title = l10n.tr(
       workspace.serialConnected
         ? .init("action.disconnect", defaultValue: "Stop Listening")
-        : .init("action.connect", defaultValue: "Listen"))
+        : (reconnecting
+          ? .init("action.reconnecting", defaultValue: "Reconnecting…")
+          : .init("action.connect", defaultValue: "Listen")))
     return Button {
       activate()
       workspace.toggleSerial()
     } label: {
       if compact {
-        Image(systemName: workspace.serialConnected ? "stop.fill" : "play.fill")
-          .frame(width: 12, height: 14)
+        if reconnecting {
+          MiniActivitySpinner(size: 10, tint: TekmorColor.warning)
+            .frame(width: 12, height: 14)
+        } else {
+          Image(systemName: workspace.serialConnected ? "stop.fill" : "play.fill")
+            .frame(width: 12, height: 14)
+        }
       } else if workspace.serialConnected {
         HStack(spacing: 5) {
           Circle()
             .fill(TekmorColor.success)
             .frame(width: 6, height: 6)
+          Text(title)
+        }
+      } else if reconnecting {
+        HStack(spacing: 5) {
+          MiniActivitySpinner(size: 10, tint: TekmorColor.warning)
           Text(title)
         }
       } else {
@@ -450,21 +463,26 @@ private struct ProjectOutputHeaderAccessory: View {
     }
     .buttonStyle(
       TekmorFlatActionButtonStyle(
-        tint: TekmorColor.brand,
-        active: workspace.serialConnected,
-        activeTint: TekmorColor.success,
-        activeFill: TekmorColor.successSubtle,
+        tint: reconnecting ? TekmorColor.warning : TekmorColor.brand,
+        active: workspace.serialConnected || reconnecting,
+        activeTint: reconnecting ? TekmorColor.warning : TekmorColor.success,
+        activeFill: reconnecting ? TekmorColor.warningSubtle : TekmorColor.successSubtle,
         compact: true)
     )
     .accessibilityLabel(title)
     .focused($focusedControl, equals: .connect)
     .disabled(!workspace.canToggleSerial)
     .help(
-      workspace.serialSelectionIssue
-        ?? l10n.tr(
-          workspace.serialConnected
-            ? .init("help.disconnectSerial", defaultValue: "Stop listening to serial output")
-            : .init("help.connectSerial", defaultValue: "Listen to serial output"))
+      reconnecting
+        ? l10n.tr(
+          .init(
+            "help.cancelSerialReconnect",
+            defaultValue: "Waiting for serial port to return — click to stop waiting"))
+        : (workspace.serialSelectionIssue
+          ?? l10n.tr(
+            workspace.serialConnected
+              ? .init("help.disconnectSerial", defaultValue: "Stop listening to serial output")
+              : .init("help.connectSerial", defaultValue: "Listen to serial output")))
     )
     .fixedSize()
   }
@@ -531,7 +549,7 @@ private struct ProjectOutputHeaderAccessory: View {
     Menu {
       if isSerial {
         SerialFramingInlineMenu(workspace: workspace)
-          .disabled(!workspace.canSelectMonitorPort || workspace.serialConnected)
+          .disabled(!workspace.canSelectMonitorPort)
         Toggle(
           l10n.tr(.init("accessibility.showTimestamps", defaultValue: "Show timestamps")),
           isOn: filterBinding)

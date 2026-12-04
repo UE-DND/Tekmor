@@ -369,7 +369,7 @@ struct StatusBarView: View {
   }
 
   private var showsBackgroundSerialIndicator: Bool {
-    workspace.serialConnected
+    (workspace.serialConnected || workspace.isWaitingSerialReconnect)
       && !(workspace.canArrangeConsole && workspace.workbench.root.visiblePanes.contains(.serial))
   }
 
@@ -420,16 +420,25 @@ struct StatusBarView: View {
   }
 
   private var backgroundSerialIndicator: some View {
+    let reconnecting = workspace.isWaitingSerialReconnect && !workspace.serialConnected
     let portLabel = workspace.selectedSerial?.label ?? ""
     let summary =
-      portLabel.isEmpty
-      ? "\(workspace.configuration.serial.baud)"
-      : "\(portLabel) · \(workspace.configuration.serial.baud)"
+      if reconnecting {
+        l10n.tr(.init("action.reconnecting", defaultValue: "Reconnecting…"))
+      } else {
+        portLabel.isEmpty
+          ? "\(workspace.configuration.serial.baud)"
+          : "\(portLabel) · \(workspace.configuration.serial.baud)"
+      }
     return Button(action: workspace.showSerialMonitor) {
       HStack(spacing: 5) {
-        Circle()
-          .fill(TekmorColor.success)
-          .frame(width: 6, height: 6)
+        if reconnecting {
+          MiniActivitySpinner(size: 9, tint: TekmorColor.warning)
+        } else {
+          Circle()
+            .fill(TekmorColor.success)
+            .frame(width: 6, height: 6)
+        }
         Text(summary)
           .font(.system(size: 11.5 * textScale, weight: .medium, design: .monospaced))
           .lineLimit(1)
@@ -437,12 +446,19 @@ struct StatusBarView: View {
           .frame(maxWidth: 220, alignment: .leading)
       }
     }
-    .buttonStyle(TekmorFlatActionButtonStyle(tint: TekmorColor.textSecondary, compact: true))
+    .buttonStyle(
+      TekmorFlatActionButtonStyle(
+        tint: reconnecting ? TekmorColor.warning : TekmorColor.textSecondary, compact: true)
+    )
     .help(
       l10n.tr(
-        .init(
-          "statusBar.serialBackgroundHelp",
-          defaultValue: "Listening in background — click to open Serial Monitor")))
+        reconnecting
+          ? .init(
+            "statusBar.serialReconnectingHelp",
+            defaultValue: "Waiting to reconnect serial port — click to open Serial Monitor")
+          : .init(
+            "statusBar.serialBackgroundHelp",
+            defaultValue: "Listening in background — click to open Serial Monitor")))
   }
 
   private var outputMetrics: some View {

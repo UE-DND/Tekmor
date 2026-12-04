@@ -108,10 +108,11 @@ struct WorkspaceCommands: Commands {
       Divider()
       Button(
         l10n.tr(
-          workspace?.serialConnected == true
+          workspace?.serialConnected == true || workspace?.isWaitingSerialReconnect == true
             ? .init("action.disconnectSerial", defaultValue: "Stop Listening")
             : .init("action.openSerial", defaultValue: "Listen"))
       ) { workspace?.toggleSerial() }
+      .keyboardShortcut("l", modifiers: [.command, .shift])
       .disabled(workspace?.canToggleSerial != true)
       Button(l10n.tr(.init("action.flashFirmwareEllipsis", defaultValue: "Flash Firmware…"))) {
         workspace?.chooseFirmware()

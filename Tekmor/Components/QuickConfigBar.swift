@@ -43,7 +43,7 @@ struct QuickConfigBar<Trailing: View>: View {
       FlashMethodInlineMenu(workspace: workspace)
 
       if workspace.configuration.flash == .swd {
-        swdProbeStatus
+        STLinkProbeInlineMenu(workspace: workspace)
       } else {
         SerialDeviceInlineMenu(workspace: workspace, forFlashing: true, maxValueWidth: 168)
       }
@@ -59,13 +59,7 @@ struct QuickConfigBar<Trailing: View>: View {
         }
         FlashMethodInlineMenu(workspace: workspace, inOverflow: true)
         if workspace.configuration.flash == .swd {
-          if let probe = workspace.flashProbe {
-            Text(
-              l10n.tr(.init("quickbar.probeDetected", defaultValue: "\(probe.label) Detected")))
-          }
-          Button(l10n.tr(.init("help.openDevices", defaultValue: "Open Devices"))) {
-            workspace.selectSidebarItem(.devices)
-          }
+          STLinkProbeInlineMenu(workspace: workspace, inOverflow: true)
         }
         if workspace.configuration.flash == .uart {
           SerialDeviceInlineMenu(workspace: workspace, forFlashing: true, inOverflow: true)
@@ -87,26 +81,6 @@ struct QuickConfigBar<Trailing: View>: View {
       }
     }
     .accessibilityElement(children: .contain)
-  }
-
-  @ViewBuilder
-  private var swdProbeStatus: some View {
-    if let issue = workspace.probeIssue {
-      Button {
-        workspace.selectSidebarItem(.devices)
-      } label: {
-        Label(issue, systemImage: "exclamationmark.triangle").lineLimit(1)
-      }
-      .buttonStyle(TekmorFlatActionButtonStyle(tint: TekmorColor.warning, compact: true))
-      .help(l10n.tr(.init("help.openDevices", defaultValue: "Open Devices")))
-    } else if let probe = workspace.flashProbe {
-      InlineStatusIndicator(
-        text: l10n.tr(.init("quickbar.probeDetected", defaultValue: "\(probe.label) Detected")),
-        color: TekmorColor.success
-      )
-      .help(
-        l10n.tr(.init("help.swdProbe", defaultValue: "Probe currently selected for SWD flashing")))
-    }
   }
 
 }
@@ -270,6 +244,103 @@ struct FlashMethodInlineMenu: View {
   }
 }
 
+struct STLinkProbeInlineMenu: View {
+  let workspace: Workspace
+  var inOverflow = false
+  @Environment(\.l10n) private var l10n
+
+  private var title: String {
+    l10n.tr(.init("quickbar.probe.picker", defaultValue: "ST-LINK Probe"))
+  }
+
+  private var triggerValue: String {
+    if let probe = workspace.flashProbe, workspace.probeIssue == nil {
+      if workspace.probes.count > 1, let serial = probe.serialNumber {
+        return "\(probe.label) · \(serial.suffix(6))"
+      }
+      return probe.label
+    }
+    if workspace.probes.isEmpty {
+      return l10n.tr(.init("issue.noSTLink", defaultValue: "No ST-LINK detected"))
+    }
+    return l10n.tr(.init("quickbar.probe.select", defaultValue: "Select Probe"))
+  }
+
+  var body: some View {
+    let hasIssue = workspace.probeIssue != nil
+    Menu {
+      if workspace.probes.isEmpty {
+        Text(l10n.tr(.init("issue.noSTLink", defaultValue: "No ST-LINK detected")))
+      } else {
+        ForEach(workspace.probes) { probe in
+          let ready = workspace.canIdentify(probe)
+          let selected = workspace.flashProbe?.id == probe.id
+          Button {
+            workspace.selectProbe(probe)
+          } label: {
+            if selected {
+              Label(probeMenuLabel(probe), systemImage: "checkmark")
+            } else {
+              Text(probeMenuLabel(probe))
+            }
+          }
+          .disabled(!workspace.canStartAction || !ready)
+        }
+      }
+
+      if let probe = workspace.flashProbe, let chip = workspace.chipReadings[probe.id]?.chip {
+        Divider()
+        Text("\(chip.title) · \(chip.details)")
+      }
+
+      Divider()
+      Button {
+        workspace.refreshDevices()
+      } label: {
+        Label(
+          l10n.tr(.init("action.refreshDevices", defaultValue: "Refresh Devices")),
+          systemImage: "arrow.clockwise")
+      }
+      Button {
+        workspace.selectSidebarItem(.devices)
+      } label: {
+        Label(
+          l10n.tr(.init("help.openDevices", defaultValue: "Open Devices")),
+          systemImage: "cable.connector")
+      }
+    } label: {
+      if inOverflow {
+        Text(title)
+      } else {
+        InlineMenuTrigger(
+          label: nil,
+          value: triggerValue,
+          valueColor: hasIssue ? TekmorColor.warning : TekmorColor.textInk,
+          dotColor: hasIssue ? TekmorColor.warning : TekmorColor.success,
+          maxValueWidth: 180,
+          accessibilityTitle: title
+        )
+      }
+    }
+    .menuStyle(.button)
+    .buttonStyle(.plain)
+    .menuIndicator(.hidden)
+    .fixedSize()
+    .help(
+      workspace.probeIssue
+        ?? workspace.flashProbe.map { probeMenuLabel($0) }
+        ?? l10n.tr(
+          .init("help.swdProbe", defaultValue: "Probe currently selected for SWD flashing")))
+  }
+
+  private func probeMenuLabel(_ probe: STLinkProbe) -> String {
+    if let serial = probe.serialNumber {
+      return "\(probe.label) · \(serial)"
+    }
+    return probe.label
+  }
+}
+
 struct SerialDeviceInlineMenu: View {
   let workspace: Workspace
   var compact = false
@@ -311,7 +382,7 @@ struct SerialDeviceInlineMenu: View {
         Text(l10n.tr(.init("quickbar.serial.none", defaultValue: "No Port Selected"))).tag(
           String?.none)
         ForEach(workspace.devices) { device in
-          Text(device.label).tag(Optional(device.id))
+          Text(device.displayName).tag(Optional(device.id))
         }
       }
       .pickerStyle(.inline)
@@ -360,6 +431,7 @@ struct SerialDeviceInlineMenu: View {
     .accessibilityIdentifier(forFlashing ? "serial.flashPort" : "serial.listeningPort")
     .help(
       (forFlashing ? workspace.flashHardwareIssue : workspace.serialSelectionIssue)
+        ?? device?.displayName
         ?? l10n.tr(
           forFlashing
             ? .init("help.selectFlashSerial", defaultValue: "Select serial port for UART flashing")
@@ -368,14 +440,17 @@ struct SerialDeviceInlineMenu: View {
 }
 
 struct SerialFramingInlineMenu: View {
-  @Bindable var workspace: Workspace
+  let workspace: Workspace
   @Environment(\.l10n) private var l10n
 
   var body: some View {
     Menu {
       Picker(
         l10n.tr(.init("quickbar.framing.baud", defaultValue: "Baud Rate")),
-        selection: $workspace.configuration.serial.baud
+        selection: Binding(
+          get: { workspace.configuration.serial.baud },
+          set: { rate in workspace.updateSerialSettings { $0.baud = rate } }
+        )
       ) {
         ForEach(SerialSettings.baudRates, id: \.self) { rate in
           Text("\(rate)").tag(rate)
@@ -385,7 +460,10 @@ struct SerialFramingInlineMenu: View {
 
       Picker(
         l10n.tr(.init("quickbar.framing.parity", defaultValue: "Parity")),
-        selection: $workspace.configuration.serial.parity
+        selection: Binding(
+          get: { workspace.configuration.serial.parity },
+          set: { parity in workspace.updateSerialSettings { $0.parity = parity } }
+        )
       ) {
         Text(l10n.tr(.init("quickbar.framing.parityNone", defaultValue: "None (N)"))).tag(
           SerialSettings.Parity.none)
@@ -398,7 +476,10 @@ struct SerialFramingInlineMenu: View {
 
       Picker(
         l10n.tr(.init("quickbar.framing.stopBits", defaultValue: "Stop Bits")),
-        selection: $workspace.configuration.serial.stopBits
+        selection: Binding(
+          get: { workspace.configuration.serial.stopBits },
+          set: { stopBits in workspace.updateSerialSettings { $0.stopBits = stopBits } }
+        )
       ) {
         Text(l10n.tr(.init("quickbar.framing.stopBits1", defaultValue: "1 bit"))).tag(1)
         Text(l10n.tr(.init("quickbar.framing.stopBits2", defaultValue: "2 bits"))).tag(2)
@@ -418,11 +499,8 @@ struct SerialFramingInlineMenu: View {
     .fixedSize()
     .help(
       l10n.tr(
-        workspace.serialConnected
-          ? .init(
-            "help.framingConnected", defaultValue: "Stop listening to change port settings")
-          : .init(
-            "help.framingDisconnected", defaultValue: "Listening baud rate, parity, and stop bits"))
+        .init(
+          "help.framingDisconnected", defaultValue: "Listening baud rate, parity, and stop bits"))
     )
   }
 }
