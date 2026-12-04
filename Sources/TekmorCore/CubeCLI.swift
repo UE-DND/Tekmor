@@ -313,7 +313,7 @@ public struct OptionBytesInfo: Equatable, Sendable {
   }
 }
 
-public enum ChipConnection: Equatable, Sendable {
+public enum ChipConnection: Hashable, Sendable {
   case uart(SerialDevice)
   case swd(STLinkProbe)
   case dfu(DFUDevice)

@@ -5,13 +5,13 @@ import IOKit.serial
 import Synchronization
 
 /// A discovered macOS serial callout device (`/dev/cu.*`).
-public struct SerialDevice: Identifiable, Sendable, Equatable {
+public struct SerialDevice: Identifiable, Hashable, Sendable {
   /// USB descriptor values that identify a serial port across re-enumeration.
-  public struct USBIdentity: Equatable, Sendable {
-    private let vendorID: UInt16
-    private let productID: UInt16
-    private let serialNumber: String
-    private let interfaceNumber: UInt8?
+  public struct USBIdentity: Hashable, Sendable {
+    public let vendorID: UInt16
+    public let productID: UInt16
+    public let serialNumber: String
+    public let interfaceNumber: UInt8?
 
     /// Creates an identity from the device and, when available, interface descriptors.
     public init(vendorID: UInt16, productID: UInt16, serialNumber: String, interfaceNumber: UInt8?)
@@ -61,7 +61,7 @@ public struct SerialDevice: Identifiable, Sendable, Equatable {
 }
 
 /// A connected ST-LINK debug probe discovered through USB.
-public struct STLinkProbe: Identifiable, Sendable, Equatable {
+public struct STLinkProbe: Identifiable, Hashable, Sendable {
   public let id: UInt64
   public let label: String
   public let serialNumber: String?
@@ -75,15 +75,12 @@ public struct STLinkProbe: Identifiable, Sendable, Equatable {
 
   /// Returns whether CubeProgrammer can address this probe unambiguously among connected probes.
   public func canIdentify(among probes: [STLinkProbe]) -> Bool {
-    probes.count == 1
-      || (serialNumber.map { serial in
-        probes.filter { $0.serialNumber == serial }.count == 1
-      } ?? false)
+    DeviceDiscovery.canIdentifyUSBDevice(serialNumber: serialNumber, in: probes.map(\.serialNumber))
   }
 }
 
 /// A connected STM32 USB DFU bootloader device (`0x0483:0xDF11`) discovered through USB.
-public struct DFUDevice: Identifiable, Sendable, Equatable {
+public struct DFUDevice: Identifiable, Hashable, Sendable {
   public let id: UInt64
   public let label: String
   public let serialNumber: String?
@@ -98,14 +95,21 @@ public struct DFUDevice: Identifiable, Sendable, Equatable {
   /// Returns whether CubeProgrammer can address this DFU device unambiguously among connected
   /// DFU devices.
   public func canIdentify(among devices: [DFUDevice]) -> Bool {
-    devices.count == 1
-      || (serialNumber.map { serial in
-        devices.filter { $0.serialNumber == serial }.count == 1
-      } ?? false)
+    DeviceDiscovery.canIdentifyUSBDevice(
+      serialNumber: serialNumber, in: devices.map(\.serialNumber))
   }
 }
 
 public enum DeviceDiscovery {
+  fileprivate static func canIdentifyUSBDevice(
+    serialNumber: String?, in serialNumbers: [String?]
+  ) -> Bool {
+    serialNumbers.count == 1
+      || (serialNumber.map { serial in
+        serialNumbers.filter { $0 == serial }.count == 1
+      } ?? false)
+  }
+
   public static func serial() -> [SerialDevice] {
     scan(kIOSerialBSDServiceValue) { service in
       guard let path = property(service, kIOCalloutDeviceKey) as? String,
@@ -129,11 +133,10 @@ public enum DeviceDiscovery {
         products.contains(product),
         let id = registryID(service)
       else { return nil }
-      let name = property(service, "USB Product Name") as? String ?? "ST-LINK"
-      let serial = property(service, "USB Serial Number") as? String
-      let usableSerial = serial.flatMap {
-        $0.range(of: #"^[a-zA-Z0-9_-]+$"#, options: .regularExpression) == nil ? nil : $0
-      }
+      let name =
+        trimmedUSBString(service, keys: ["USB Product Name", "kUSBProductString"]) ?? "ST-LINK"
+      let usableSerial = usableUSBSerial(
+        service, keys: ["USB Serial Number", "kUSBSerialNumberString"])
       return STLinkProbe(id: id, label: name, serialNumber: usableSerial)
     }
   }
@@ -145,20 +148,29 @@ public enum DeviceDiscovery {
         (property(service, "idProduct") as? NSNumber)?.intValue == 0xDF11,
         let id = registryID(service)
       else { return nil }
-      let rawName =
-        (property(service, "USB Product Name") as? String)
-        ?? (property(service, "kUSBProductString") as? String)
-      let trimmedName = rawName?.trimmingCharacters(in: .whitespacesAndNewlines)
-      let name = trimmedName.flatMap { $0.isEmpty ? nil : $0 } ?? "STM32 DFU"
-      let rawSerial =
-        (property(service, "USB Serial Number") as? String)
-        ?? (property(service, "kUSBSerialNumberString") as? String)
-      let trimmedSerial = rawSerial?.trimmingCharacters(in: .whitespacesAndNewlines)
-      let usableSerial = trimmedSerial.flatMap {
-        $0.range(of: #"^[a-zA-Z0-9_-]+$"#, options: .regularExpression) == nil ? nil : $0
-      }
+      let name =
+        trimmedUSBString(service, keys: ["USB Product Name", "kUSBProductString"]) ?? "STM32 DFU"
+      let usableSerial = usableUSBSerial(
+        service, keys: ["USB Serial Number", "kUSBSerialNumberString"])
       return DFUDevice(id: id, label: name, serialNumber: usableSerial)
     }.sorted { $0.id < $1.id }
+  }
+
+  private static func trimmedUSBString(_ service: io_service_t, keys: [String]) -> String? {
+    for key in keys {
+      if let raw = property(service, key) as? String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+      }
+    }
+    return nil
+  }
+
+  private static func usableUSBSerial(_ service: io_service_t, keys: [String]) -> String? {
+    guard let serial = trimmedUSBString(service, keys: keys),
+      serial.wholeMatch(of: /^[a-zA-Z0-9_-]+$/) != nil
+    else { return nil }
+    return serial
   }
 
   private static func scan<T>(_ service: String, map: (io_service_t) -> T?) -> [T] {
@@ -212,24 +224,19 @@ public enum DeviceDiscovery {
       if IOObjectConformsTo(parent, "IOUSBHostDevice") != 0
         || IOObjectConformsTo(parent, "IOUSBDevice") != 0
       {
-        let rawName =
-          (property(parent, "USB Product Name") as? String)
-          ?? (property(parent, "kUSBProductString") as? String)
-        let trimmed = rawName?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let rawSerial =
-          (property(parent, "USB Serial Number") as? String)
-          ?? (property(parent, "kUSBSerialNumberString") as? String)
+        let productName = trimmedUSBString(
+          parent, keys: ["USB Product Name", "kUSBProductString"])
         var identity: SerialDevice.USBIdentity?
         if let vendorID = property(parent, "idVendor") as? NSNumber,
           let productID = property(parent, "idProduct") as? NSNumber,
-          let serialNumber = rawSerial?.trimmingCharacters(in: .whitespacesAndNewlines),
-          !serialNumber.isEmpty
+          let serialNumber = trimmedUSBString(
+            parent, keys: ["USB Serial Number", "kUSBSerialNumberString"])
         {
           identity = SerialDevice.USBIdentity(
             vendorID: vendorID.uint16Value, productID: productID.uint16Value,
             serialNumber: serialNumber, interfaceNumber: interfaceNumber)
         }
-        return (true, trimmed?.isEmpty == false ? trimmed : nil, identity)
+        return (true, productName, identity)
       }
     }
   }
@@ -237,11 +244,15 @@ public enum DeviceDiscovery {
 
 /// Observes IOKit USB and serial arrival/removal events and emits debounced notifications.
 public final class DeviceMonitor: Sendable {
-  private final class CallbackBox: @unchecked Sendable {
-    let queue: DispatchQueue
-    let onChange: @Sendable () -> Void
-    var pendingWork: DispatchWorkItem?
-    var active = true
+  private final class CallbackBox: Sendable {
+    private struct State: Sendable {
+      var active = true
+      var generation: UInt64 = 0
+    }
+
+    private let queue: DispatchQueue
+    private let state = Mutex(State())
+    private let onChange: @Sendable () -> Void
 
     init(queue: DispatchQueue, onChange: @escaping @Sendable () -> Void) {
       self.queue = queue
@@ -249,15 +260,21 @@ public final class DeviceMonitor: Sendable {
     }
 
     func scheduleNotification() {
-      guard active else { return }
-      pendingWork?.cancel()
-      let work = DispatchWorkItem { [weak self] in
-        guard let self, self.active else { return }
-        self.pendingWork = nil
-        self.onChange()
+      let ticket = state.withLock { state -> UInt64? in
+        guard state.active else { return nil }
+        state.generation &+= 1
+        return state.generation
       }
-      pendingWork = work
-      queue.asyncAfter(deadline: .now() + .milliseconds(150), execute: work)
+      guard let ticket else { return }
+      queue.asyncAfter(deadline: .now() + .milliseconds(150)) { [weak self] in
+        guard let self else { return }
+        let shouldNotify = self.state.withLock { $0.active && $0.generation == ticket }
+        if shouldNotify { self.onChange() }
+      }
+    }
+
+    func cancel() {
+      state.withLock { $0.active = false }
     }
   }
 
@@ -317,15 +334,12 @@ public final class DeviceMonitor: Sendable {
       IOObjectRelease(iterator)
     }
     if let port = released.port {
-      IONotificationPortSetDispatchQueue(port, nil)
       IONotificationPortDestroy(port)
     }
     if let context = released.context {
+      context.takeUnretainedValue().cancel()
       queue.async {
-        let box = context.takeRetainedValue()
-        box.active = false
-        box.pendingWork?.cancel()
-        box.pendingWork = nil
+        _ = context.takeRetainedValue()
       }
     }
   }

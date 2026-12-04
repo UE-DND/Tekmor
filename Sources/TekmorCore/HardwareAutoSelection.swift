@@ -181,18 +181,20 @@ public struct HardwareAutoSelection: Sendable {
         suppressed: &suppressFlashPortAutoSelect
       )
 
-      next.selectedProbeID = resolveProbeID(
+      next.selectedProbeID = resolveTargetID(
         current: next.selectedProbeID,
-        probes: probes,
-        probeIDs: probeIDs,
-        addedProbes: addedProbes
+        devices: probes,
+        presentIDs: probeIDs,
+        added: addedProbes,
+        canIdentify: { $0.canIdentify(among: $1) }
       )
 
-      next.selectedDFUID = resolveDFUID(
+      next.selectedDFUID = resolveTargetID(
         current: next.selectedDFUID,
-        dfuDevices: dfuDevices,
-        dfuIDs: dfuIDs,
-        addedDFU: addedDFU
+        devices: dfuDevices,
+        presentIDs: dfuIDs,
+        added: addedDFU,
+        canIdentify: { $0.canIdentify(among: $1) }
       )
 
       let hasSWD = !probes.isEmpty
@@ -260,38 +262,21 @@ public struct HardwareAutoSelection: Sendable {
     return current
   }
 
-  private func resolveProbeID(
+  private func resolveTargetID<Device: Identifiable>(
     current: UInt64?,
-    probes: [STLinkProbe],
-    probeIDs: Set<UInt64>,
-    addedProbes: [STLinkProbe]
-  ) -> UInt64? {
-    if let current, probeIDs.contains(current) {
+    devices: [Device],
+    presentIDs: Set<UInt64>,
+    added: [Device],
+    canIdentify: (Device, [Device]) -> Bool
+  ) -> UInt64? where Device.ID == UInt64 {
+    if let current, presentIDs.contains(current) {
       return current
     }
-    if probes.count == 1 {
-      return probes[0].id
+    if devices.count == 1 {
+      return devices[0].id
     }
-    if addedProbes.count == 1, addedProbes[0].canIdentify(among: probes) {
-      return addedProbes[0].id
-    }
-    return nil
-  }
-
-  private func resolveDFUID(
-    current: UInt64?,
-    dfuDevices: [DFUDevice],
-    dfuIDs: Set<UInt64>,
-    addedDFU: [DFUDevice]
-  ) -> UInt64? {
-    if let current, dfuIDs.contains(current) {
-      return current
-    }
-    if dfuDevices.count == 1 {
-      return dfuDevices[0].id
-    }
-    if addedDFU.count == 1, addedDFU[0].canIdentify(among: dfuDevices) {
-      return addedDFU[0].id
+    if added.count == 1, canIdentify(added[0], devices) {
+      return added[0].id
     }
     return nil
   }
@@ -309,113 +294,63 @@ public struct HardwareAutoSelection: Sendable {
     removedDevicePaths: Set<String>
   ) -> FlashMethod {
     if let preference = flashMethodPreference {
+      let preferred: FlashMethod
+      let isManual: Bool
       switch preference {
-      case .manual(.uart):
-        if !addedProbes.isEmpty {
-          flashMethodPreference = nil
-          return .swd
-        }
-        if !addedDFU.isEmpty {
-          flashMethodPreference = nil
-          return .dfu
-        }
-        if !removedDevicePaths.isEmpty, !hasUART {
-          if hasSWD {
-            flashMethodPreference = nil
-            return .swd
-          }
-          if hasDFU {
-            flashMethodPreference = nil
-            return .dfu
-          }
-        }
-        return .uart
-      case .manual(.swd):
-        if !removedProbes.isEmpty || !addedDFU.isEmpty || !addedUSB.isEmpty, !hasSWD {
-          if hasDFU {
-            flashMethodPreference = nil
-            return .dfu
-          }
-          if hasUART {
-            flashMethodPreference = nil
-            return .uart
-          }
-        }
+      case .manual(let method):
+        preferred = method
+        isManual = true
+      case .saved(let method):
+        preferred = method
+        isManual = false
+      }
+
+      if preferred != .swd, !addedProbes.isEmpty {
+        flashMethodPreference = nil
         return .swd
-      case .manual(.dfu):
-        if !addedProbes.isEmpty {
-          flashMethodPreference = nil
-          return .swd
-        }
-        if !removedDFU.isEmpty || !addedUSB.isEmpty, !hasDFU {
-          if hasSWD {
-            flashMethodPreference = nil
-            return .swd
-          }
-          if hasUART {
-            flashMethodPreference = nil
-            return .uart
-          }
-        }
-        return .dfu
-      case .saved(.uart):
-        if !addedProbes.isEmpty {
-          flashMethodPreference = nil
-          return .swd
-        }
-        if !addedDFU.isEmpty {
-          flashMethodPreference = nil
-          return .dfu
-        }
-        if !hasUART {
-          if hasSWD {
-            flashMethodPreference = nil
-            return .swd
-          }
-          if hasDFU {
-            flashMethodPreference = nil
-            return .dfu
-          }
-        }
-        return .uart
-      case .saved(.swd):
-        if !addedDFU.isEmpty, !hasSWD {
-          flashMethodPreference = nil
-          return .dfu
-        }
-        if !hasSWD {
-          if hasDFU {
-            flashMethodPreference = nil
-            return .dfu
-          }
-          if hasUART {
-            flashMethodPreference = nil
-            return .uart
-          }
-        }
-        return .swd
-      case .saved(.dfu):
-        if !addedProbes.isEmpty {
-          flashMethodPreference = nil
-          return .swd
-        }
-        if !hasDFU {
-          if hasSWD {
-            flashMethodPreference = nil
-            return .swd
-          }
-          if hasUART {
-            flashMethodPreference = nil
-            return .uart
-          }
-        }
+      }
+      if preferred == .uart, !addedDFU.isEmpty {
+        flashMethodPreference = nil
         return .dfu
       }
+
+      let hasPreferred = isMethodAvailable(
+        preferred, hasSWD: hasSWD, hasDFU: hasDFU, hasUART: hasUART)
+      if !hasPreferred {
+        let manualRemovalTriggered: Bool =
+          switch preferred {
+          case .uart: !removedDevicePaths.isEmpty
+          case .swd: !removedProbes.isEmpty || !addedDFU.isEmpty || !addedUSB.isEmpty
+          case .dfu: !removedDFU.isEmpty || !addedUSB.isEmpty
+          }
+        let shouldFallback = !isManual || manualRemovalTriggered
+        if shouldFallback,
+          let fallback = bestAvailableMethod(hasSWD: hasSWD, hasDFU: hasDFU, hasUART: hasUART)
+        {
+          flashMethodPreference = nil
+          return fallback
+        }
+      }
+      return preferred
     }
 
+    return bestAvailableMethod(hasSWD: hasSWD, hasDFU: hasDFU, hasUART: hasUART) ?? current
+  }
+
+  private func isMethodAvailable(
+    _ method: FlashMethod, hasSWD: Bool, hasDFU: Bool, hasUART: Bool
+  ) -> Bool {
+    switch method {
+    case .swd: hasSWD
+    case .dfu: hasDFU
+    case .uart: hasUART
+    }
+  }
+
+  private func bestAvailableMethod(hasSWD: Bool, hasDFU: Bool, hasUART: Bool) -> FlashMethod? {
     if hasSWD { return .swd }
     if hasDFU { return .dfu }
     if hasUART { return .uart }
-    return current
+    return nil
   }
 }
