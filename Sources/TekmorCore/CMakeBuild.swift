@@ -325,8 +325,7 @@ public struct CMakeBuild: Sendable {
     for directory in directories {
       try Task.checkCancellation()
       guard
-        directory.lastPathComponent.range(of: "^[a-f0-9]{64}$", options: .regularExpression)
-          != nil,
+        directory.lastPathComponent.wholeMatch(of: /^[a-f0-9]{64}$/) != nil,
         let values = try? directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
         values.isDirectory == true, values.isSymbolicLink != true,
         Self.cachedProjectPath(in: directory) == path

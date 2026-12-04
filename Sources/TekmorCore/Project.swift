@@ -56,15 +56,8 @@ public struct FlashOptions: Equatable, Codable, Sendable {
 
   /// Validates that selected SWD frequency and UART bootloader baud rate are supported.
   public func validate() throws {
-    if let frequency = swdFrequencyKHz, !Self.swdFrequenciesKHz.contains(frequency) {
-      throw TekmorError(
-        TekmorLocalization.core(
-          .init(
-            "core.flash.invalidOptions",
-            defaultValue: "Select a supported SWD frequency and UART bootloader baud rate.",
-            bundle: .atURL(Bundle.module.bundleURL))))
-    }
-    guard Self.uartBaudRates.contains(uartBaudRate) else {
+    let validFrequency = swdFrequencyKHz.map(Self.swdFrequenciesKHz.contains) ?? true
+    guard validFrequency, Self.uartBaudRates.contains(uartBaudRate) else {
       throw TekmorError(
         TekmorLocalization.core(
           .init(
@@ -172,7 +165,7 @@ public struct ProjectConfiguration: Equatable, Sendable {
     }
     if let target = cmake.target {
       guard !target.hasPrefix("-"),
-        target.range(of: #"^[A-Za-z0-9_.+\-]+$"#, options: .regularExpression) != nil
+        target.wholeMatch(of: /^[A-Za-z0-9_.+\-]+$/) != nil
       else {
         throw TekmorError(
           TekmorLocalization.core(

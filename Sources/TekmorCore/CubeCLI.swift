@@ -128,8 +128,7 @@ public struct ChipInformation: Equatable, Sendable {
   }
 
   static func plainText(_ output: String) -> String {
-    output.replacingOccurrences(
-      of: "\u{001B}\\[[0-?]*[ -/]*[@-~]", with: "", options: .regularExpression)
+    output.replacing(/\u{001B}\[[0-?]*[ -\/]*[@-~]/, with: "")
   }
 
   public static func parseProgrammer(_ output: String) throws -> Self {
@@ -173,7 +172,7 @@ public struct ChipInformation: Equatable, Sendable {
         ?? value("bootloader protocol version"),
       voltage: value("voltage"),
       probeSerialNumber: value("st-link sn").flatMap { serial in
-        serial.range(of: #"^[A-Za-z0-9_-]+$"#, options: .regularExpression) == nil ? nil : serial
+        serial.wholeMatch(of: /^[A-Za-z0-9_-]+$/) == nil ? nil : serial
       })
   }
 
@@ -262,7 +261,7 @@ public struct OptionBytesInfo: Equatable, Sendable {
       let key = line[..<colon].trimmingCharacters(in: .whitespaces)
       let rest = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
       guard !key.isEmpty, !rest.isEmpty,
-        key.range(of: #"^[A-Za-z][A-Za-z0-9_]*$"#, options: .regularExpression) != nil
+        key.wholeMatch(of: /^[A-Za-z][A-Za-z0-9_]*$/) != nil
       else { continue }
       // Before seeing the OPTION BYTES header, only accept explicit hex/numeric option fields
       // so device metadata (Voltage, Board, etc.) is excluded.
