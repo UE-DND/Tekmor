@@ -377,3 +377,67 @@ private func stlink(_ id: UInt64, serial: String? = "066EFF1234") -> STLinkProbe
   #expect(switched.monitorPort == nil)
   #expect(switched.flashPort == nil)
 }
+
+@Test func preservesSavedFlashMethodWhenCompatibleHardwareIsConnected() {
+  var selector = HardwareAutoSelection()
+  let vcp = usbSerial("/dev/cu.usbmodem14203", registryID: 1)
+  let probe = stlink(10, serial: "SN-1")
+
+  // Establish baseline with both devices already connected.
+  _ = selector.resolve(
+    state: HardwareAutoSelection.State(
+      flashMethod: .swd, monitorPort: nil, flashPort: nil, selectedProbeID: nil),
+    devices: [vcp], probes: [probe])
+
+  // Opening a project saved as UART preserves UART while serial hardware is present.
+  selector.resetOverrides(preservingFlashMethod: .uart)
+  let preserved = selector.resolve(
+    state: HardwareAutoSelection.State(
+      flashMethod: .uart, monitorPort: "/dev/cu.usbserial-old", flashPort: "/dev/cu.usbserial-old",
+      selectedProbeID: nil),
+    devices: [vcp], probes: [probe])
+  #expect(preserved.flashMethod == .uart)
+  #expect(preserved.monitorPort == vcp.id)
+  #expect(preserved.flashPort == vcp.id)
+  #expect(preserved.selectedProbeID == probe.id)
+
+  // Plugging in a newly attached ST-LINK switches from saved UART to SWD.
+  let newProbe = stlink(11, serial: "SN-2")
+  let afterNewProbe = selector.resolve(
+    state: preserved, devices: [vcp], probes: [probe, newProbe])
+  #expect(afterNewProbe.flashMethod == .swd)
+  #expect(afterNewProbe.selectedProbeID == probe.id)
+
+  // Opening a project saved as UART when no USB serial is connected falls back to SWD.
+  selector.resetOverrides(preservingFlashMethod: .uart)
+  let noSerialFallback = selector.resolve(
+    state: HardwareAutoSelection.State(
+      flashMethod: .uart, monitorPort: nil, flashPort: nil, selectedProbeID: nil),
+    devices: [], probes: [probe])
+  #expect(noSerialFallback.flashMethod == .swd)
+
+  // Opening a project saved as SWD when no ST-LINK is connected falls back to UART.
+  selector.resetOverrides(preservingFlashMethod: .swd)
+  let noProbeFallback = selector.resolve(
+    state: HardwareAutoSelection.State(
+      flashMethod: .swd, monitorPort: nil, flashPort: nil, selectedProbeID: nil),
+    devices: [vcp], probes: [])
+  #expect(noProbeFallback.flashMethod == .uart)
+}
+
+@Test func formatsSerialDeviceDisplayNameAndValidatesMCUIdentifiers() {
+  let withProduct = SerialDevice(
+    id: "/dev/cu.usbmodem14203", label: "cu.usbmodem14203", registryID: 1, isUSB: true,
+    productName: "STM32 STLink")
+  let withoutProduct = SerialDevice(
+    id: "/dev/cu.usbserial-3110", label: "cu.usbserial-3110", registryID: 2, isUSB: true)
+
+  #expect(withProduct.displayName == "STM32 STLink · cu.usbmodem14203")
+  #expect(withoutProduct.displayName == "cu.usbserial-3110")
+
+  #expect(ProjectConfiguration.isValidMCU("STM32F407VG"))
+  #expect(ProjectConfiguration.isValidMCU("STM32H743VI"))
+  #expect(!ProjectConfiguration.isValidMCU("F407"))
+  #expect(!ProjectConfiguration.isValidMCU("STM32F407-TEST"))
+  #expect(!ProjectConfiguration.isValidMCU(""))
+}

@@ -41,26 +41,36 @@ struct DevicesView: View {
         )
       } else {
         ForEach(Array(workspace.devices.enumerated()), id: \.element.id) { index, device in
-          let isSelected = workspace.selectedSerial?.id == device.id
-          let isMonitoring = isSelected && workspace.serialConnected
+          let isMonitorPort = workspace.selectedSerial?.id == device.id
+          let isFlashPort = workspace.selectedFlashSerial?.id == device.id
+          let isMonitoring = isMonitorPort && workspace.serialConnected
+          let statuses = serialStatuses(
+            isMonitoring: isMonitoring, isMonitorPort: isMonitorPort, isFlashPort: isFlashPort)
           FlatDeviceRow(
             icon: "cable.connector",
             iconColor: isMonitoring
-              ? TekmorColor.success : (isSelected ? TekmorColor.brand : TekmorColor.textSecondary),
-            title: device.label,
+              ? TekmorColor.success
+              : ((isMonitorPort || isFlashPort) ? TekmorColor.brand : TekmorColor.textSecondary),
+            title: device.displayName,
             subtitle: device.id,
             connectionID: device.registryID,
             reading: workspace.chipReadings[device.registryID],
             workspace: workspace,
-            statusText: l10n.tr(
-              isMonitoring
-                ? .init("devices.status.monitoring", defaultValue: "Listening")
-                : .init("serial.disconnected", defaultValue: "Not Listening")),
-            statusColor: isMonitoring ? TekmorColor.success : TekmorColor.brand
+            statuses: statuses
           ) {
             HStack(spacing: 8) {
               readButton(.uart(device))
-              if !isSelected {
+              if !isFlashPort || workspace.configuration.flash != .uart {
+                Button(
+                  l10n.tr(.init("devices.action.useForFlashing", defaultValue: "Use for Flashing"))
+                ) {
+                  workspace.useSerialForFlashing(device)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(!workspace.canStartAction)
+              }
+              if !isMonitorPort {
                 Button(
                   l10n.tr(.init("devices.action.useForMonitor", defaultValue: "Use for Listening"))
                 ) {
@@ -86,11 +96,13 @@ struct DevicesView: View {
               .tint(TekmorColor.ctaBottom)
               .controlSize(.small)
               .disabled(!workspace.canSelectMonitorPort)
-              Button(l10n.tr(.init("pane.serial", defaultValue: "Serial Monitor"))) {
-                workspace.showSerialMonitor()
+              if isMonitorPort {
+                Button(l10n.tr(.init("pane.serial", defaultValue: "Serial Monitor"))) {
+                  workspace.openSerialMonitor(for: device)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
               }
-              .buttonStyle(.bordered)
-              .controlSize(.small)
             }
           }
 
@@ -141,6 +153,23 @@ struct DevicesView: View {
           let ready = workspace.canIdentify(probe)
           let selected = workspace.flashProbe?.id == probe.id
           let reading = workspace.chipReadings[probe.id]
+          let probeStatuses: [DeviceRowStatus] =
+            if selected {
+              [
+                DeviceRowStatus(
+                  text: l10n.tr(.init("devices.status.selectedProbe", defaultValue: "Selected")),
+                  color: ready ? TekmorColor.success : TekmorColor.warning)
+              ]
+            } else if !ready {
+              [
+                DeviceRowStatus(
+                  text: l10n.tr(
+                    .init("devices.status.ambiguousProbe", defaultValue: "Cannot Distinguish")),
+                  color: TekmorColor.warning)
+              ]
+            } else {
+              []
+            }
           FlatDeviceRow(
             icon: "bolt.fill",
             iconColor: ready ? TekmorColor.success : TekmorColor.warning,
@@ -150,13 +179,7 @@ struct DevicesView: View {
             connectionID: probe.id,
             reading: reading,
             workspace: workspace,
-            statusText: selected
-              ? l10n.tr(.init("devices.status.selectedProbe", defaultValue: "Selected"))
-              : (ready
-                ? nil
-                : l10n.tr(
-                  .init("devices.status.ambiguousProbe", defaultValue: "Cannot Distinguish"))),
-            statusColor: ready ? TekmorColor.success : TekmorColor.warning
+            statuses: probeStatuses
           ) {
             HStack(spacing: 8) {
               readButton(.swd(probe))
@@ -220,6 +243,30 @@ struct DevicesView: View {
     .padding(.bottom, 8)
   }
 
+  private func serialStatuses(
+    isMonitoring: Bool, isMonitorPort: Bool, isFlashPort: Bool
+  ) -> [DeviceRowStatus] {
+    var result: [DeviceRowStatus] = []
+    if isMonitoring {
+      result.append(
+        DeviceRowStatus(
+          text: l10n.tr(.init("devices.status.monitoring", defaultValue: "Listening")),
+          color: TekmorColor.success))
+    } else if isMonitorPort {
+      result.append(
+        DeviceRowStatus(
+          text: l10n.tr(.init("devices.status.monitorPort", defaultValue: "Listening Port")),
+          color: TekmorColor.brand))
+    }
+    if isFlashPort {
+      result.append(
+        DeviceRowStatus(
+          text: l10n.tr(.init("devices.status.flashPort", defaultValue: "UART Flash")),
+          color: TekmorColor.primaryTonal))
+    }
+    return result
+  }
+
   private func emptyRow(icon: String, text: String) -> some View {
     HStack(spacing: 10) {
       Image(systemName: icon)
@@ -235,6 +282,12 @@ struct DevicesView: View {
   }
 }
 
+private struct DeviceRowStatus: Identifiable {
+  let id = UUID()
+  let text: String
+  let color: Color
+}
+
 private struct FlatDeviceRow<Trailing: View>: View {
   let icon: String
   let iconColor: Color
@@ -243,8 +296,7 @@ private struct FlatDeviceRow<Trailing: View>: View {
   let connectionID: UInt64
   let reading: ChipReadStatus?
   let workspace: Workspace
-  let statusText: String?
-  let statusColor: Color
+  let statuses: [DeviceRowStatus]
   @ViewBuilder let trailing: () -> Trailing
   @State private var hovered = false
   @Environment(\.l10n) private var l10n
@@ -262,11 +314,11 @@ private struct FlatDeviceRow<Trailing: View>: View {
             .font(.system(size: 13, weight: .semibold, design: .monospaced))
             .foregroundStyle(TekmorColor.textInk)
 
-          if let statusText {
+          ForEach(statuses) { status in
             InlineStatusIndicator(
-              text: statusText,
-              color: statusColor,
-              textColor: statusColor
+              text: status.text,
+              color: status.color,
+              textColor: status.color
             )
           }
         }

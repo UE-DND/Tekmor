@@ -86,6 +86,11 @@ struct WorkspaceCommands: Commands {
       Button(l10n.tr(.init("action.build", defaultValue: "Build"))) { workspace?.start(.build) }
         .keyboardShortcut("b")
         .disabled(workspace?.canBuildProject != true)
+      Button(l10n.tr(.init("action.flashLastBuild", defaultValue: "Flash Last Artifact"))) {
+        workspace?.flashLastArtifact()
+      }
+      .keyboardShortcut("r", modifiers: [.command, .shift])
+      .disabled(workspace?.canFlashLastArtifact != true)
       Button(l10n.tr(.init("action.reconfigureCMake", defaultValue: "Reconfigure CMake"))) {
         workspace?.start(.reconfigure)
       }
@@ -115,6 +120,7 @@ struct WorkspaceCommands: Commands {
       Button(l10n.tr(.init("action.resetTarget", defaultValue: "Reset Target"))) {
         workspace?.start(.resetTarget)
       }
+      .keyboardShortcut("r", modifiers: [.command, .option])
       .disabled(workspace?.canResetTarget != true)
       Button(l10n.tr(.init("action.eraseFlashEllipsis", defaultValue: "Erase Flash…"))) {
         workspace?.requestEraseFlash()

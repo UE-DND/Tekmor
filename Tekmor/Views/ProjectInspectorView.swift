@@ -43,19 +43,36 @@ struct ProjectInspectorView: View {
   private var projectSection: some View {
     VStack(alignment: .leading, spacing: 10) {
       sectionTitle(l10n.tr(.init("inspector.projectSettings", defaultValue: "Project Settings")))
-      TextField(
-        l10n.tr(
-          .init("inspector.expectedMCUPrompt", defaultValue: "Expected STM32 MCU (optional)")),
-        text: Binding(
-          get: { workspace.configuration.mcu ?? "" },
-          set: { value in
-            let model = value.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-            workspace.configuration.mcu = model.isEmpty ? nil : model
-          }
+      VStack(alignment: .leading, spacing: 5) {
+        TextField(
+          l10n.tr(
+            .init(
+              "inspector.expectedMCUPrompt",
+              defaultValue: "Expected STM32 MCU (e.g. STM32F407VG)")),
+          text: Binding(
+            get: { workspace.expectedMCUDraft }, set: workspace.setExpectedMCUDraft)
         )
-      )
-      .font(.system(size: 11.5))
-      .disabled(!workspace.canStartAction)
+        .font(.system(size: 11.5))
+        .disabled(!workspace.canStartAction)
+
+        if let issue = workspace.expectedMCUIssue {
+          Text(issue)
+            .font(.system(size: 10.5))
+            .foregroundStyle(TekmorColor.warning)
+        } else if let detected = workspace.detectedSingleMCUModel,
+          detected != workspace.configuration.mcu
+        {
+          Button {
+            workspace.setExpectedMCUDraft(detected)
+          } label: {
+            Text(
+              l10n.tr(
+                .init("inspector.useDetectedMCU", defaultValue: "Use detected \(detected)")))
+          }
+          .buttonStyle(TekmorFlatActionButtonStyle(tint: TekmorColor.brand, compact: true))
+          .disabled(!workspace.canStartAction)
+        }
+      }
       if let generator = workspace.buildGenerator {
         LabeledContent(
           l10n.tr(.init("inspector.generator", defaultValue: "Generator")), value: generator

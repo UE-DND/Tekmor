@@ -98,7 +98,7 @@ struct HardwareAutoSelectionWorkspaceTests {
     #expect(workspace.selectedProbeID == probe.id)
   }
 
-  @Test func loadingProjectResetsOverridesAndReplacesStaleSavedSerialPort() throws {
+  @Test func loadingProjectPreservesSavedUARTMethodWhileReplacingStaleSavedSerialPort() throws {
     let (defaults, suite) = try makeIsolatedDefaults()
     defer { defaults.removePersistentDomain(forName: suite) }
 
@@ -114,25 +114,70 @@ struct HardwareAutoSelectionWorkspaceTests {
     ).save(for: projectPath, in: defaults)
 
     let vcp = SerialDevice(
-      id: "/dev/cu.usbmodem14203", label: "cu.usbmodem14203", registryID: 30, isUSB: true)
+      id: "/dev/cu.usbmodem14203", label: "cu.usbmodem14203", registryID: 30, isUSB: true,
+      productName: "STM32 STLink")
     let probe = STLinkProbe(id: 40, label: "STM32 STLink", serialNumber: "ST999")
 
     let workspace = try makeWorkspace(
       defaults: defaults, devices: { [vcp] }, probes: { [probe] })
     workspace.refreshDevices()
-    workspace.setFlashMethod(.uart)
-    #expect(workspace.configuration.flash == .uart)
-
-    // Opening the project resets previous overrides, replaces stale saved ports, and picks SWD.
-    #expect(workspace.acceptDrop([projectDir]))
     #expect(workspace.configuration.flash == .swd)
+
+    // Opening the saved UART project replaces stale saved ports while keeping its saved UART method
+    // because a USB serial port is available.
+    #expect(workspace.acceptDrop([projectDir]))
+    #expect(workspace.configuration.flash == .uart)
     #expect(workspace.selectedProbeID == probe.id)
     #expect(workspace.serialPath == vcp.id)
     #expect(workspace.flashSerialPath == vcp.id)
+    // Auto-selecting a UART serial port must not trigger intrusive background UART chip probing.
+    #expect(workspace.chipReadings[vcp.registryID] == nil)
 
     let persisted = ProjectPreferences.load(for: projectPath, from: defaults)
-    #expect(persisted?.configuration.flash == .swd)
+    #expect(persisted?.configuration.flash == .uart)
     #expect(persisted?.monitorPort == vcp.id)
     #expect(persisted?.flashPort == vcp.id)
+
+    // Attaching a newly plugged ST-LINK switches from saved UART to SWD and posts a notice.
+    let secondProbe = STLinkProbe(id: 41, label: "STM32 STLink", serialNumber: "ST1000")
+    workspace.applyDiscoveredHardware(devices: [vcp], probes: [probe, secondProbe])
+    #expect(workspace.configuration.flash == .swd)
+    #expect(workspace.copiedNotice != nil)
+  }
+
+  @Test func useSerialForFlashingAndConfirmationTargetSelectionUpdateWorkspaceCleanly() throws {
+    let (defaults, suite) = try makeIsolatedDefaults()
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    let first = SerialDevice(
+      id: "/dev/cu.usbserial-100", label: "cu.usbserial-100", registryID: 1, isUSB: true,
+      productName: "USB Serial")
+    let second = SerialDevice(
+      id: "/dev/cu.usbserial-200", label: "cu.usbserial-200", registryID: 2, isUSB: true,
+      productName: "CP2102")
+    let probe = STLinkProbe(id: 20, label: "STM32 STLink", serialNumber: "SN-20")
+
+    let workspace = try makeWorkspace(defaults: defaults)
+    workspace.applyDiscoveredHardware(devices: [first, second], probes: [probe])
+    #expect(workspace.configuration.flash == .swd)
+
+    workspace.useSerialForFlashing(second)
+    #expect(workspace.configuration.flash == .uart)
+    #expect(workspace.flashSerialPath == second.id)
+
+    // Manual UART selection sticks across subsequent scans.
+    workspace.applyDiscoveredHardware(devices: [first, second], probes: [probe])
+    #expect(workspace.configuration.flash == .uart)
+    #expect(workspace.flashSerialPath == second.id)
+
+    // Choosing a target inside an unresolved confirmation sheet preserves sheet identity.
+    let confirmation = Workspace.HardwareConfirmation(
+      action: .flash(URL(filePath: "/tmp/demo.bin")), connection: nil)
+    workspace.hardwareConfirmation = confirmation
+    workspace.selectConfirmationTarget(.swd(probe))
+    #expect(workspace.hardwareConfirmation?.id == confirmation.id)
+    #expect(workspace.hardwareConfirmation?.connection == .swd(probe))
+    #expect(workspace.configuration.flash == .swd)
+    #expect(workspace.selectedProbeID == probe.id)
   }
 }

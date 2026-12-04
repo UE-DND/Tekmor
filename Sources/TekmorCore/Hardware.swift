@@ -6,18 +6,52 @@ import Synchronization
 
 /// A discovered macOS serial callout device (`/dev/cu.*`).
 public struct SerialDevice: Identifiable, Sendable, Equatable {
+  /// USB descriptor values that identify a serial port across re-enumeration.
+  public struct USBIdentity: Equatable, Sendable {
+    private let vendorID: UInt16
+    private let productID: UInt16
+    private let serialNumber: String
+    private let interfaceNumber: UInt8?
+
+    /// Creates an identity from the device and, when available, interface descriptors.
+    public init(vendorID: UInt16, productID: UInt16, serialNumber: String, interfaceNumber: UInt8?)
+    {
+      self.vendorID = vendorID
+      self.productID = productID
+      self.serialNumber = serialNumber
+      self.interfaceNumber = interfaceNumber
+    }
+  }
+
   public let id: String
   public let label: String
   public let registryID: UInt64
   /// Whether this serial port is backed by a USB device in the I/O Registry.
   public let isUSB: Bool
+  /// The USB product name reported by the backing USB device, when available.
+  public let productName: String?
+  /// The identity reported by a USB device that supplies a serial number.
+  public let usbIdentity: USBIdentity?
 
   /// Creates a serial device descriptor.
-  public init(id: String, label: String, registryID: UInt64, isUSB: Bool = false) {
+  public init(
+    id: String, label: String, registryID: UInt64, isUSB: Bool = false,
+    productName: String? = nil, usbIdentity: USBIdentity? = nil
+  ) {
     self.id = id
     self.label = label
     self.registryID = registryID
     self.isUSB = isUSB
+    self.productName = productName
+    self.usbIdentity = usbIdentity
+  }
+
+  /// A user-facing name combining the USB product name (when present) and BSD callout name.
+  public var displayName: String {
+    if let productName, !productName.isEmpty {
+      return "\(productName) · \(label)"
+    }
+    return label
   }
 
   /// Returns whether both descriptors refer to the same physical or callout serial port.
@@ -57,7 +91,10 @@ public enum DeviceDiscovery {
         let id = registryID(service)
       else { return nil }
       let name = URL(filePath: path).lastPathComponent
-      return SerialDevice(id: path, label: name, registryID: id, isUSB: isUSBBacked(service))
+      let usb = usbDeviceInfo(service)
+      return SerialDevice(
+        id: path, label: name, registryID: id, isUSB: usb.isUSB, productName: usb.productName,
+        usbIdentity: usb.identity)
     }.sorted { $0.id < $1.id }
   }
 
@@ -103,7 +140,9 @@ public enum DeviceDiscovery {
     return IORegistryEntryGetRegistryEntryID(service, &id) == KERN_SUCCESS ? id : nil
   }
 
-  private static func isUSBBacked(_ service: io_service_t) -> Bool {
+  private static func usbDeviceInfo(_ service: io_service_t) -> (
+    isUSB: Bool, productName: String?, identity: SerialDevice.USBIdentity?
+  ) {
     var iterator: io_iterator_t = 0
     guard
       IORegistryEntryCreateIterator(
@@ -111,16 +150,40 @@ public enum DeviceDiscovery {
         IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents),
         &iterator
       ) == KERN_SUCCESS
-    else { return false }
+    else { return (false, nil, nil) }
     defer { IOObjectRelease(iterator) }
+    var interfaceNumber: UInt8?
     while true {
       let parent = IOIteratorNext(iterator)
-      if parent == 0 { return false }
+      if parent == 0 { return (false, nil, nil) }
       defer { IOObjectRelease(parent) }
+      if interfaceNumber == nil,
+        IOObjectConformsTo(parent, "IOUSBHostInterface") != 0
+          || IOObjectConformsTo(parent, "IOUSBInterface") != 0
+      {
+        interfaceNumber = (property(parent, "bInterfaceNumber") as? NSNumber)?.uint8Value
+      }
       if IOObjectConformsTo(parent, "IOUSBHostDevice") != 0
         || IOObjectConformsTo(parent, "IOUSBDevice") != 0
       {
-        return true
+        let rawName =
+          (property(parent, "USB Product Name") as? String)
+          ?? (property(parent, "kUSBProductString") as? String)
+        let trimmed = rawName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawSerial =
+          (property(parent, "USB Serial Number") as? String)
+          ?? (property(parent, "kUSBSerialNumberString") as? String)
+        var identity: SerialDevice.USBIdentity?
+        if let vendorID = property(parent, "idVendor") as? NSNumber,
+          let productID = property(parent, "idProduct") as? NSNumber,
+          let serialNumber = rawSerial?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !serialNumber.isEmpty
+        {
+          identity = SerialDevice.USBIdentity(
+            vendorID: vendorID.uint16Value, productID: productID.uint16Value,
+            serialNumber: serialNumber, interfaceNumber: interfaceNumber)
+        }
+        return (true, trimmed?.isEmpty == false ? trimmed : nil, identity)
       }
     }
   }

@@ -75,7 +75,7 @@ public struct ProjectConfiguration: Equatable, Sendable {
   public init() {}
 
   public func validate() throws {
-    if let mcu, mcu.range(of: #"^STM32[A-Z0-9]+$"#, options: .regularExpression) == nil {
+    if let mcu, !Self.isValidMCU(mcu) {
       throw TekmorError(
         TekmorLocalization.core(
           .init(
@@ -115,6 +115,11 @@ public struct ProjectConfiguration: Equatable, Sendable {
       }
     }
     try serial.validate()
+  }
+
+  /// Returns whether `mcu` matches a normalized STM32 part number identifier.
+  public static func isValidMCU(_ mcu: String) -> Bool {
+    mcu.range(of: #"^STM32[A-Z0-9]+$"#, options: .regularExpression) != nil
   }
 
   public static func isRelative(_ path: String) -> Bool {

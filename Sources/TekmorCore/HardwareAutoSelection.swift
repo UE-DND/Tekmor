@@ -49,21 +49,30 @@ public struct HardwareAutoSelection: Sendable {
     var probeIDs: Set<UInt64>
   }
 
+  private enum FlashMethodPreference: Equatable, Sendable {
+    case manual(FlashMethod)
+    case saved(FlashMethod)
+  }
+
   private var monitorBaseline: SerialBaseline?
   private var flashBaseline: FlashBaseline?
   private var suppressMonitorAutoSelect = false
   private var suppressFlashPortAutoSelect = false
-  private var manualFlashMethod: FlashMethod?
+  private var flashMethodPreference: FlashMethodPreference?
 
   /// Creates an empty hardware auto-selection tracker.
   public init() {}
 
   /// Clears user overrides when switching project contexts while preserving the connected-device
   /// baseline so already-connected devices are not misclassified as newly plugged in.
-  public mutating func resetOverrides() {
+  ///
+  /// When `preservingFlashMethod` is non-nil (for example, loaded from a project's saved
+  /// preferences), that method is kept as long as compatible hardware is connected and no new
+  /// opposing hardware is plugged in.
+  public mutating func resetOverrides(preservingFlashMethod: FlashMethod? = nil) {
     suppressMonitorAutoSelect = false
     suppressFlashPortAutoSelect = false
-    manualFlashMethod = nil
+    flashMethodPreference = preservingFlashMethod.map(FlashMethodPreference.saved)
   }
 
   /// Records an explicit user choice for the serial monitor port (`nil` means "No Port Selected").
@@ -78,7 +87,7 @@ public struct HardwareAutoSelection: Sendable {
 
   /// Records an explicit user choice for the flash method.
   public mutating func recordManualFlashMethod(_ method: FlashMethod) {
-    manualFlashMethod = method
+    flashMethodPreference = .manual(method)
   }
 
   /// Computes updated hardware selections from the latest device scan.
@@ -251,21 +260,37 @@ public struct HardwareAutoSelection: Sendable {
     addedUSB: [SerialDevice],
     removedDevicePaths: Set<String>
   ) -> FlashMethod {
-    if let manual = manualFlashMethod {
-      switch manual {
-      case .uart:
+    if let preference = flashMethodPreference {
+      switch preference {
+      case .manual(.uart):
         if !addedProbes.isEmpty {
-          manualFlashMethod = nil
+          flashMethodPreference = nil
           return .swd
         }
         if !removedDevicePaths.isEmpty, !hasUART, hasSWD {
-          manualFlashMethod = nil
+          flashMethodPreference = nil
           return .swd
         }
         return .uart
-      case .swd:
+      case .manual(.swd):
         if !removedProbes.isEmpty || !addedUSB.isEmpty, !hasSWD, hasUART {
-          manualFlashMethod = nil
+          flashMethodPreference = nil
+          return .uart
+        }
+        return .swd
+      case .saved(.uart):
+        if !addedProbes.isEmpty {
+          flashMethodPreference = nil
+          return .swd
+        }
+        if !hasUART, hasSWD {
+          flashMethodPreference = nil
+          return .swd
+        }
+        return .uart
+      case .saved(.swd):
+        if !hasSWD, hasUART {
+          flashMethodPreference = nil
           return .uart
         }
         return .swd

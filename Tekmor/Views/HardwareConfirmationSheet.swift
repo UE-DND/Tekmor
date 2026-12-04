@@ -2,25 +2,51 @@ import SwiftUI
 import TekmorCore
 
 struct HardwareConfirmationSheet: View {
+  private struct ReadTaskID: Equatable {
+    let connection: ChipConnection?
+    let attempt: Int
+  }
+
   let workspace: Workspace
   let confirmation: Workspace.HardwareConfirmation
-  @State private var address = ""
+  @State private var address: String
   @State private var readAttempt = 0
   @Environment(\.l10n) private var l10n
 
+  init(workspace: Workspace, confirmation: Workspace.HardwareConfirmation) {
+    self.workspace = workspace
+    self.confirmation = confirmation
+    _address = State(
+      initialValue: confirmation.initialAddress.map { String(format: "0x%08llX", $0) } ?? "")
+  }
+
+  private var trimmedAddress: String {
+    address.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
   private var value: UInt64? {
-    let input = address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let input = trimmedAddress.lowercased()
     let digits = input.hasPrefix("0x") ? input.dropFirst(2) : input[...]
     guard !digits.isEmpty, digits.count <= 8 else { return nil }
     return UInt64(digits, radix: 16)
   }
 
+  private var activeConfirmation: Workspace.HardwareConfirmation {
+    workspace.hardwareConfirmation ?? confirmation
+  }
+
   private var isErase: Bool {
-    if case .erase = confirmation.action { return true }
+    if case .erase = activeConfirmation.action { return true }
     return false
   }
 
+  private var selectableTargets: [ChipConnection] {
+    workspace.probes.filter(workspace.canIdentify).map(ChipConnection.swd)
+      + workspace.devices.map(ChipConnection.uart)
+  }
+
   var body: some View {
+    let current = activeConfirmation
     VStack(alignment: .leading, spacing: 12) {
       Text(
         l10n.tr(
@@ -30,12 +56,12 @@ struct HardwareConfirmationSheet: View {
       )
       .font(.headline)
 
-      if case .flash(let file) = confirmation.action {
+      if case .flash(let file) = current.action {
         Text(file.lastPathComponent)
           .truncationMode(.middle)
           .foregroundStyle(.secondary)
       }
-      if let target = confirmation.connection {
+      if let target = current.connection {
         LabeledContent(
           l10n.tr(.init("sheet.hardware.target", defaultValue: "Target")),
           value: workspace.targetLabel(target))
@@ -56,8 +82,26 @@ struct HardwareConfirmationSheet: View {
           )
           .controlSize(.small)
         }
-      } else if let issue = workspace.flashSelectionIssue {
-        Text(issue).foregroundStyle(.secondary)
+      } else {
+        if let issue = workspace.flashSelectionIssue {
+          Text(issue).foregroundStyle(TekmorColor.warning)
+        }
+        HStack(spacing: 8) {
+          if !selectableTargets.isEmpty {
+            Menu(l10n.tr(.init("sheet.hardware.chooseTarget", defaultValue: "Choose Target…"))) {
+              ForEach(Array(selectableTargets.enumerated()), id: \.offset) { _, target in
+                Button(workspace.targetLabel(target)) {
+                  workspace.selectConfirmationTarget(target)
+                }
+              }
+            }
+            .fixedSize()
+          }
+          Button(l10n.tr(.init("action.refreshDevices", defaultValue: "Refresh Devices"))) {
+            workspace.refreshDevices()
+          }
+          .controlSize(.small)
+        }
       }
       if let issue = workspace.programmerIssue {
         Text(issue).foregroundStyle(.secondary)
@@ -71,13 +115,39 @@ struct HardwareConfirmationSheet: View {
               defaultValue:
                 "This erases all firmware and stored data in the target's internal Flash.")))
       }
-      if confirmation.binary {
-        TextField(
-          l10n.tr(
-            .init("sheet.binary.placeholder", defaultValue: "Hex start address, e.g. 0x08000000")),
-          text: $address
-        )
-        .font(.system(.body, design: .monospaced))
+      if current.binary {
+        VStack(alignment: .leading, spacing: 5) {
+          HStack(spacing: 6) {
+            TextField(
+              l10n.tr(
+                .init(
+                  "sheet.binary.placeholder", defaultValue: "Hex start address, e.g. 0x08000000")),
+              text: $address
+            )
+            .font(.system(.body, design: .monospaced))
+
+            Button("0x08000000") {
+              address = "0x08000000"
+            }
+            .controlSize(.small)
+            .help(
+              l10n.tr(
+                .init(
+                  "sheet.binary.fillDefaultAddress",
+                  defaultValue: "Fill standard STM32 internal Flash base address")))
+          }
+
+          if !trimmedAddress.isEmpty && value == nil {
+            Text(
+              l10n.tr(
+                .init(
+                  "sheet.binary.invalidAddress",
+                  defaultValue: "Enter a valid 32-bit hex address, e.g. 0x08000000."))
+            )
+            .font(.caption)
+            .foregroundStyle(TekmorColor.error)
+          }
+        }
       }
 
       HStack {
@@ -100,13 +170,15 @@ struct HardwareConfirmationSheet: View {
           .keyboardShortcut(.defaultAction)
           .disabled(
             workspace.identifiedHardwareChip == nil || workspace.programmerIssue != nil
-              || (confirmation.binary && value == nil))
+              || (current.binary && value == nil))
         }
       }
     }
     .padding(20)
     .frame(width: 420)
-    .task(id: readAttempt) { await workspace.identifyHardwareTarget(confirmation) }
+    .task(id: ReadTaskID(connection: current.connection, attempt: readAttempt)) {
+      await workspace.identifyHardwareTarget(current)
+    }
   }
 }
 

@@ -53,6 +53,9 @@
         }
       }
     },
+    "0x08000000" : {
+
+    },
     "accessibility.closeSearch" : {
       "localizations" : {
         "en" : {
@@ -549,6 +552,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "烧录固件…"
+          }
+        }
+      }
+    },
+    "action.flashLastBuild" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flash Last Artifact"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "烧录上次构建产物"
           }
         }
       }
@@ -1757,6 +1776,22 @@
         }
       }
     },
+    "devices.action.useForFlashing" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use for Flashing"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设为烧录串口"
+          }
+        }
+      }
+    },
     "devices.action.useForMonitor" : {
       "localizations" : {
         "en" : {
@@ -1870,6 +1905,22 @@
         }
       }
     },
+    "devices.status.flashPort" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "UART Flash"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "烧录串口"
+          }
+        }
+      }
+    },
     "devices.status.monitoring" : {
       "localizations" : {
         "en" : {
@@ -1882,6 +1933,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "监听中"
+          }
+        }
+      }
+    },
+    "devices.status.monitorPort" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Listening Port"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "监听串口"
           }
         }
       }
@@ -2664,13 +2731,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Expected STM32 MCU (optional)"
+            "value" : "Expected STM32 MCU (e.g. STM32F407VG)"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "预期 STM32 型号（可留空）"
+            "value" : "预期 STM32 型号（如 STM32F407VG）"
           }
         }
       }
@@ -2738,6 +2805,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "生成器"
+          }
+        }
+      }
+    },
+    "inspector.invalidMCUHint" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter a full STM32 part number, e.g. STM32F407VG."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请输入完整的 STM32 型号，例如 STM32F407VG。"
           }
         }
       }
@@ -2868,6 +2951,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "CMake 工具链文件"
+          }
+        }
+      }
+    },
+    "inspector.useDetectedMCU" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use detected %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用已识别型号 %@"
           }
         }
       }
@@ -3062,6 +3161,86 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "视图"
+          }
+        }
+      }
+    },
+    "notice.autoSelectedFlashPort" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selected UART flash port %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已自动选择烧录串口 %@"
+          }
+        }
+      }
+    },
+    "notice.autoSelectedProbe" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selected probe %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已自动选择探针 %@"
+          }
+        }
+      }
+    },
+    "notice.autoSelectedSerial" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selected serial port %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已自动选择串口 %@"
+          }
+        }
+      }
+    },
+    "notice.autoSwitchedSWD" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switched flash method to ST-LINK / SWD"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已自动切换至 ST-LINK / SWD 烧录"
+          }
+        }
+      }
+    },
+    "notice.autoSwitchedUART" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switched flash method to UART"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已自动切换至 UART 烧录"
           }
         }
       }
@@ -3940,6 +4119,7 @@
       }
     },
     "serial.disconnected" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -4856,6 +5036,38 @@
         }
       }
     },
+    "sheet.binary.fillDefaultAddress" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fill standard STM32 internal Flash base address"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "填入标准 STM32 内部 Flash 起始地址"
+          }
+        }
+      }
+    },
+    "sheet.binary.invalidAddress" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter a valid 32-bit hex address, e.g. 0x08000000."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请输入有效的 32 位十六进制地址，例如 0x08000000。"
+          }
+        }
+      }
+    },
     "sheet.binary.placeholder" : {
       "localizations" : {
         "en" : {
@@ -4917,6 +5129,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "擦除片内 Flash？"
+          }
+        }
+      }
+    },
+    "sheet.hardware.chooseTarget" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose Target…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择目标设备…"
           }
         }
       }

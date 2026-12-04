@@ -254,10 +254,7 @@ struct ProjectDetailView: View {
         .accessibilityLabel(
           l10n.tr(.init("action.flashFirmware", defaultValue: "Flash Firmware"))
         )
-        .disabled(
-          !workspace.canStartAction || workspace.programmerIssue != nil
-            || workspace.flashSelectionIssue != nil
-        )
+        .disabled(!workspace.canFlashLastArtifact)
         .help(
           workspace.programmerIssue ?? workspace.flashHardwareIssue
             ?? l10n.tr(

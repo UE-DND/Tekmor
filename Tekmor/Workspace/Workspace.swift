@@ -38,9 +38,19 @@ final class Workspace {
       case flash(URL)
       case erase
     }
-    let id = UUID()
+    let id: UUID
     let action: Action
     let connection: ChipConnection?
+    let initialAddress: UInt64?
+
+    init(
+      id: UUID = UUID(), action: Action, connection: ChipConnection?, initialAddress: UInt64? = nil
+    ) {
+      self.id = id
+      self.action = action
+      self.connection = connection
+      self.initialAddress = initialAddress
+    }
 
     var binary: Bool {
       if case .flash(let file) = action { return file.pathExtension.lowercased() == "bin" }
@@ -350,6 +360,7 @@ final class Workspace {
   var configuration = ProjectConfiguration() {
     didSet { saveProjectPreferences() }
   }
+  private(set) var expectedMCUDraft = ""
   private(set) var presets: [String] = []
   private(set) var targets: [String] = []
   private(set) var devices: [SerialDevice] = []
@@ -425,6 +436,7 @@ final class Workspace {
   @ObservationIgnored private let discoverProbes: () -> [STLinkProbe]
   @ObservationIgnored private let workflow = STM32Workflow()
   @ObservationIgnored private var hardwareSelection = HardwareAutoSelection()
+  @ObservationIgnored private var hasCompletedHardwareScan = false
   @ObservationIgnored private var operation: Task<Void, Never>?
   @ObservationIgnored private var restoringProjectPreferences = false
   @ObservationIgnored private var targetDiscovery: Task<Void, Never>?
@@ -434,7 +446,7 @@ final class Workspace {
   @ObservationIgnored private var pausedUARTMonitor: SerialMonitor?
   @ObservationIgnored private var uartApplicationStarted = false
   @ObservationIgnored private var artifactReadID = UUID()
-  @ObservationIgnored private var standaloneImage: (file: URL, address: UInt64?)?
+  private var standaloneImage: (file: URL, address: UInt64?)?
   @ObservationIgnored private var chipTask: Task<Void, Never>?
   @ObservationIgnored private var activeChipConnection: ChipConnection?
   @ObservationIgnored private var programmerAvailable = false
@@ -563,10 +575,41 @@ final class Workspace {
     return canConfigureProject && targets.contains(target)
   }
   var canRunProject: Bool {
-    canBuildProject && canUseProgrammer
+    canBuildProject && canUseProgrammer && expectedMCUIssue == nil
   }
-  var canResetTarget: Bool { canUseProgrammer && configuration.flash == .swd }
-  var canEraseFlash: Bool { canUseProgrammer }
+  var canFlashLastArtifact: Bool {
+    guard let artifact = lastArtifact else { return false }
+    if standaloneImage?.file == artifact { return canChooseFirmware && !loadingCube }
+    return canUseProgrammer && expectedMCUIssue == nil
+  }
+  var canResetTarget: Bool {
+    canUseProgrammer && configuration.flash == .swd && expectedMCUIssue == nil
+  }
+  var canEraseFlash: Bool { canUseProgrammer && expectedMCUIssue == nil }
+
+  private var normalizedExpectedMCU: String {
+    expectedMCUDraft.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+  }
+
+  var expectedMCUIssue: String? {
+    let model = normalizedExpectedMCU
+    guard !model.isEmpty, !ProjectConfiguration.isValidMCU(model) else { return nil }
+    return l10n.tr(
+      .init(
+        "inspector.invalidMCUHint",
+        defaultValue: "Enter a full STM32 part number, e.g. STM32F407VG."))
+  }
+
+  var detectedSingleMCUModel: String? {
+    guard let target = currentTarget, let name = chipReadings[target.id]?.chip?.name else {
+      return nil
+    }
+    let normalized = name.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+    guard !normalized.contains("/"), !normalized.contains("XX"),
+      ProjectConfiguration.isValidMCU(normalized)
+    else { return nil }
+    return normalized
+  }
 
   private var canUseProgrammer: Bool {
     canStartAction && programmerIssue == nil && !loadingCube && flashSelectionIssue == nil
@@ -764,6 +807,7 @@ final class Workspace {
       project = url
       preferences.set(url.path, forKey: "lastProject")
       configuration = nextConfiguration
+      expectedMCUDraft = nextConfiguration.mcu ?? ""
       serialPath = saved?.monitorPort
       flashSerialPath = saved?.flashPort
       if saved == nil {
@@ -773,7 +817,7 @@ final class Workspace {
       let selectedPreset = nextConfiguration.cmake.configurePreset.map { [$0] } ?? []
       presets = CMakeBuild.sortedPresets(suggestedPresets + selectedPreset)
       targets = []
-      hardwareSelection.resetOverrides()
+      hardwareSelection.resetOverrides(preservingFlashMethod: saved?.configuration.flash)
       refreshDevices()
       restoringProjectPreferences = false
       saveProjectPreferences()
@@ -813,6 +857,7 @@ final class Workspace {
     showProjectArea()
     preferences.removeObject(forKey: "lastProject")
     configuration = defaultConfiguration()
+    expectedMCUDraft = ""
     serialPath = preferences.string(forKey: "monitorSerialPath")
     flashSerialPath = preferences.string(forKey: "flashSerialPath")
     hardwareSelection.resetOverrides()
@@ -864,6 +909,15 @@ final class Workspace {
     }
   }
 
+  func setExpectedMCUDraft(_ draft: String) {
+    guard canStartAction, project != nil else { return }
+    expectedMCUDraft = draft
+    let model = normalizedExpectedMCU
+    guard model.isEmpty || ProjectConfiguration.isValidMCU(model) else { return }
+    let expected = model.isEmpty ? nil : model
+    if configuration.mcu != expected { configuration.mcu = expected }
+  }
+
   func setConfigurePreset(_ preset: String?) {
     guard canStartAction, configuration.cmake.configurePreset != preset else { return }
     var cmake = configuration.cmake
@@ -890,7 +944,7 @@ final class Workspace {
     panel.message = l10n.tr(
       .init("panel.chooseFirmware", defaultValue: "Select an ELF, Intel HEX, or BIN firmware file"))
     chooseFile(using: panel) { url in
-      self.openFirmware(url, confirm: false)
+      self.openFirmware(url)
     }
   }
 
@@ -905,17 +959,14 @@ final class Workspace {
     guard type.isRegularFile == true,
       ["elf", "axf", "out", "hex", "bin"].contains(url.pathExtension.lowercased())
     else { return false }
-    openFirmware(url, confirm: true)
+    openFirmware(url)
     return true
   }
 
-  private func openFirmware(_ file: URL, confirm: Bool) {
+  private func openFirmware(_ file: URL, initialAddress: UInt64? = nil) {
     guard canStartAction else { return }
-    if confirm || file.pathExtension.lowercased() == "bin" {
-      hardwareConfirmation = HardwareConfirmation(action: .flash(file), connection: currentTarget)
-    } else {
-      start(.flash(file, address: nil, standalone: true))
-    }
+    hardwareConfirmation = HardwareConfirmation(
+      action: .flash(file), connection: currentTarget, initialAddress: initialAddress)
   }
 
   func requestEraseFlash() {
@@ -989,9 +1040,29 @@ final class Workspace {
         defaultValue: "The selected target changed or disconnected."))
   }
 
+  func selectConfirmationTarget(_ connection: ChipConnection) {
+    guard let confirmation = hardwareConfirmation, !identifyingHardware else { return }
+    switch connection {
+    case .uart(let device):
+      guard devices.contains(device) else { return }
+      hardwareSelection.recordManualFlashPort(device.id)
+      flashSerialPath = device.id
+      hardwareSelection.recordManualFlashMethod(.uart)
+      configuration.flash = .uart
+    case .swd(let probe):
+      guard probes.contains(probe), canIdentify(probe) else { return }
+      selectedProbeID = probe.id
+      hardwareSelection.recordManualFlashMethod(.swd)
+      configuration.flash = .swd
+    }
+    hardwareConfirmation = HardwareConfirmation(
+      id: confirmation.id, action: confirmation.action, connection: connection,
+      initialAddress: confirmation.initialAddress)
+  }
+
   func targetLabel(_ connection: ChipConnection) -> String {
     switch connection {
-    case .uart(let port): port.label
+    case .uart(let port): port.displayName
     case .swd(let probe):
       [probe.label, probe.serialNumber].compactMap { $0 }.joined(separator: " · ")
     }
@@ -1006,9 +1077,12 @@ final class Workspace {
   }
 
   func flashLastArtifact() {
-    guard canStartAction, let artifact = lastArtifact else { return }
-    let image = standaloneImage?.file == artifact ? standaloneImage : nil
-    start(.flash(artifact, address: image?.address, standalone: image != nil))
+    guard canFlashLastArtifact, let artifact = lastArtifact else { return }
+    if let image = standaloneImage, image.file == artifact {
+      openFirmware(artifact, initialAddress: image.address)
+    } else {
+      start(.flash(artifact, address: nil, standalone: false))
+    }
   }
 
   func requestConsoleSearch(_ action: ConsoleSearchAction = .toggle) {
@@ -1155,8 +1229,9 @@ final class Workspace {
       guard canResetTarget else { return }
     case .eraseFlash:
       guard canEraseFlash, confirmedTarget != nil else { return }
-    case .flash:
-      guard canChooseFirmware else { return }
+    case .flash(_, _, let standalone):
+      guard canChooseFirmware, standalone ? confirmedTarget != nil : expectedMCUIssue == nil
+      else { return }
     }
     let shouldResumeDiscovery: Bool
     switch action {
@@ -1290,14 +1365,14 @@ final class Workspace {
       if canSelectMonitorPort && pausedUARTMonitor == nil { scope.insert(.monitor) }
       if canStartAction { scope.insert(.flash) }
       if !scope.isEmpty {
-        let current = HardwareAutoSelection.State(
+        let previous = HardwareAutoSelection.State(
           flashMethod: configuration.flash,
           monitorPort: serialPath,
           flashPort: flashSerialPath,
           selectedProbeID: selectedProbeID
         )
         let resolved = hardwareSelection.resolve(
-          state: current,
+          state: previous,
           devices: devices,
           probes: probes,
           scope: scope,
@@ -1311,10 +1386,60 @@ final class Workspace {
         if resolved.flashMethod != configuration.flash {
           configuration.flash = resolved.flashMethod
         }
+        if hasCompletedHardwareScan && !restoringProjectPreferences {
+          announceHardwareAutoSelection(from: previous, to: resolved)
+        }
       }
+      hasCompletedHardwareScan = true
     }
 
     scheduleChipRead()
+  }
+
+  private func announceHardwareAutoSelection(
+    from previous: HardwareAutoSelection.State,
+    to resolved: HardwareAutoSelection.State
+  ) {
+    if resolved.flashMethod != previous.flashMethod {
+      switch resolved.flashMethod {
+      case .swd:
+        flashNotice(
+          l10n.tr(
+            .init(
+              "notice.autoSwitchedSWD",
+              defaultValue: "Switched flash method to ST-LINK / SWD")))
+      case .uart:
+        flashNotice(
+          l10n.tr(
+            .init(
+              "notice.autoSwitchedUART",
+              defaultValue: "Switched flash method to UART")))
+      }
+      return
+    }
+    if resolved.selectedProbeID != previous.selectedProbeID, let probe = flashProbe {
+      flashNotice(
+        l10n.tr(
+          .init(
+            "notice.autoSelectedProbe",
+            defaultValue: "Selected probe \(probe.label)")))
+      return
+    }
+    if resolved.monitorPort != previous.monitorPort, let device = selectedSerial {
+      flashNotice(
+        l10n.tr(
+          .init(
+            "notice.autoSelectedSerial",
+            defaultValue: "Selected serial port \(device.label)")))
+      return
+    }
+    if resolved.flashPort != previous.flashPort, let device = selectedFlashSerial {
+      flashNotice(
+        l10n.tr(
+          .init(
+            "notice.autoSelectedFlashPort",
+            defaultValue: "Selected UART flash port \(device.label)")))
+    }
   }
 
   func selectProbe(_ probe: STLinkProbe) {
@@ -1391,9 +1516,8 @@ final class Workspace {
 
   private func scheduleChipRead() {
     guard canStartAction, chipTask == nil else { return }
-    let uart = configuration.flash == .uart ? selectedFlashSerial : nil
-    let connections =
-      probes.filter(canIdentify).map(ChipConnection.swd) + (uart.map { [.uart($0)] } ?? [])
+    // Only probe SWD automatically (HOTPLUG is non-intrusive); UART probing sends 0x7F and is on-demand.
+    let connections = probes.filter(canIdentify).map(ChipConnection.swd)
     for connection in connections where canReadChip(connection) {
       if chipReadings.shouldRead(connection.id, toolsReady: programmerAvailable) {
         readChip(connection)
@@ -1427,7 +1551,19 @@ final class Workspace {
     if flashSerialPath != path {
       flashSerialPath = path
     }
-    scheduleChipRead()
+  }
+
+  func useSerialForFlashing(_ device: SerialDevice) {
+    guard canStartAction, devices.contains(device) else { return }
+    setFlashSerialPath(device.id)
+    setFlashMethod(.uart)
+  }
+
+  func openSerialMonitor(for device: SerialDevice) {
+    if selectedSerial?.id != device.id {
+      setSerialPath(device.id)
+    }
+    showSerialMonitor()
   }
 
   func selectDeviceAndMonitor(_ device: SerialDevice) {
