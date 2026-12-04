@@ -487,3 +487,18 @@ private func stlink(_ id: UInt64, serial: String? = "066EFF1234") -> STLinkProbe
     !DFUDevice(id: 52, label: "STM32 DFU", serialNumber: nil).canIdentify(
       among: [dfu1, DFUDevice(id: 52, label: "STM32 DFU", serialNumber: nil)]))
 }
+
+@Test func respectsProbeIdentity() throws {
+  let first = STLinkProbe(id: 1, label: "ST-LINK", serialNumber: "123456")
+  let other = STLinkProbe(id: 2, label: "ST-LINK", serialNumber: nil)
+  let duplicate = STLinkProbe(id: 3, label: "ST-LINK", serialNumber: "123456")
+  let arguments = try ChipConnection.swd(first).arguments(probes: [first, other])
+  #expect(arguments.contains("sn=123456"))
+  #expect(arguments.contains("mode=HOTPLUG"))
+  #expect(throws: TekmorError.self) {
+    try ChipConnection.swd(other).arguments(probes: [first, other])
+  }
+  #expect(throws: TekmorError.self) {
+    try ChipConnection.swd(first).arguments(probes: [first, duplicate])
+  }
+}

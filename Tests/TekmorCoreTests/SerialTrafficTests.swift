@@ -97,3 +97,16 @@ import Testing
   #expect(fromDevice == inbound)
   await #expect(throws: TekmorError.self) { try await connection.send(outbound) }
 }
+
+@Test func preservesUTF8AcrossSerialReads() {
+  var decoder = SerialDecoder()
+  let text = "Rain é 雨 ☔ 🌧\n"
+  let bytes = Array(text.utf8)
+  let output = bytes.indices.map { decoder.append(bytes[$0...$0]) }.joined()
+  #expect(output == text)
+
+  let invalidBytes: [UInt8] = [0xFF]
+  #expect(decoder.append(invalidBytes[...]) == "\u{FFFD}")
+  let recovered = bytes.indices.map { decoder.append(bytes[$0...$0]) }.joined()
+  #expect(recovered == text)
+}

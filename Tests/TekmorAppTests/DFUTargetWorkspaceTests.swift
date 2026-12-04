@@ -6,6 +6,27 @@ import Testing
 
 @MainActor
 struct DFUTargetWorkspaceTests {
+  @Test func autoSelectsASingleDFUTargetAndSupportsConfirmation() throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+
+    let dfu = DFUDevice(id: 90, label: "STM32 BOOTLOADER", serialNumber: "DFU90")
+    let workspace = fixture.workspace(discoverDFU: { [dfu] })
+
+    workspace.applyDiscoveredHardware(devices: [], probes: [], dfuDevices: [dfu])
+    #expect(workspace.configuration.flash == .dfu)
+    #expect(workspace.flashDFU == dfu)
+    #expect(workspace.dfuIssue == nil)
+    #expect(workspace.connectedDeviceCount == 1)
+
+    workspace.hardwareConfirmation = Workspace.HardwareConfirmation(
+      action: .erase, connection: nil)
+    workspace.selectConfirmationTarget(.dfu(dfu))
+    #expect(workspace.hardwareConfirmation?.connection == .dfu(dfu))
+    #expect(workspace.configuration.flash == .dfu)
+    #expect(workspace.selectedDFUID == dfu.id)
+  }
+
   @Test func restoresTheProjectDFUTargetBySerialNumber() throws {
     let fixture = try Fixture()
     defer { fixture.remove() }
