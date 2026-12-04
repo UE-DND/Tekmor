@@ -7,33 +7,28 @@ struct OptionBytesSheet: View {
   let session: Workspace.OptionBytesSession
   @Environment(\.l10n) private var l10n
 
-  private var activeSession: Workspace.OptionBytesSession {
-    workspace.optionBytesSession ?? session
-  }
-
   var body: some View {
-    let current = activeSession
     VStack(alignment: .leading, spacing: 14) {
-      header(for: current)
+      header
 
       HairlineDivider()
 
-      content(for: current)
+      content
         .frame(maxWidth: .infinity, minHeight: 220, maxHeight: 340, alignment: .topLeading)
 
       HairlineDivider()
 
-      footer(for: current)
+      footer
     }
     .padding(20)
     .frame(width: 520)
   }
 
-  private func header(for current: Workspace.OptionBytesSession) -> some View {
+  private var header: some View {
     VStack(alignment: .leading, spacing: 4) {
       Text(l10n.tr(.init("optionBytes.title", defaultValue: "Option Bytes")))
         .font(.headline)
-      Text(workspace.targetLabel(current.connection))
+      Text(workspace.targetLabel(session.connection))
         .font(.system(size: 12, design: .monospaced))
         .foregroundStyle(TekmorColor.textSecondary)
         .lineLimit(1)
@@ -42,8 +37,8 @@ struct OptionBytesSheet: View {
   }
 
   @ViewBuilder
-  private func content(for current: Workspace.OptionBytesSession) -> some View {
-    if current.loading {
+  private var content: some View {
+    if session.loading {
       VStack(spacing: 10) {
         ProgressView()
           .controlSize(.small)
@@ -54,7 +49,7 @@ struct OptionBytesSheet: View {
         .foregroundStyle(TekmorColor.textSecondary)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
-    } else if case .failure(let error) = current.result {
+    } else if case .failure(let error) = session.result {
       VStack(alignment: .leading, spacing: 10) {
         FlatCalloutStrip(
           icon: "exclamationmark.triangle.fill",
@@ -64,7 +59,7 @@ struct OptionBytesSheet: View {
         )
         Spacer()
       }
-    } else if case .success(let info) = current.result {
+    } else if case .success(let info) = session.result {
       VStack(alignment: .leading, spacing: 12) {
         rdpCallout(for: info)
 
@@ -197,9 +192,9 @@ struct OptionBytesSheet: View {
     .padding(.horizontal, 4)
   }
 
-  private func footer(for current: Workspace.OptionBytesSession) -> some View {
+  private var footer: some View {
     HStack(spacing: 8) {
-      if case .success(let info) = current.result {
+      if case .success(let info) = session.result {
         Button(l10n.tr(.init("optionBytes.copyRaw", defaultValue: "Copy Raw Output"))) {
           workspace.copyText(
             info.rawOutput,
@@ -210,7 +205,7 @@ struct OptionBytesSheet: View {
       Button(l10n.tr(.init("action.refresh", defaultValue: "Refresh"))) {
         workspace.reloadOptionBytes()
       }
-      .disabled(current.loading || workspace.programmerIssue != nil)
+      .disabled(session.loading || workspace.programmerIssue != nil)
       Button(l10n.tr(.init("action.done", defaultValue: "Done"))) {
         workspace.optionBytesSession = nil
       }

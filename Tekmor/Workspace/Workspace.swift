@@ -39,21 +39,32 @@ final class Workspace {
     case bin
   }
 
-  struct OptionBytesSession: Identifiable {
+  @MainActor @Observable
+  final class OptionBytesSession: Identifiable {
     let id = UUID()
     let connection: ChipConnection
-    var loading: Bool = true
+    var loading: Bool
     var result: Result<OptionBytesInfo, TekmorError>?
+
+    init(
+      connection: ChipConnection, loading: Bool = true,
+      result: Result<OptionBytesInfo, TekmorError>? = nil
+    ) {
+      self.connection = connection
+      self.loading = loading
+      self.result = result
+    }
   }
 
-  struct HardwareConfirmation: Identifiable {
+  @MainActor @Observable
+  final class HardwareConfirmation: Identifiable {
     enum Action {
       case flash(URL)
       case erase
     }
     let id: UUID
     let action: Action
-    let connection: ChipConnection?
+    var connection: ChipConnection?
     let initialAddress: UInt64?
 
     init(
@@ -1325,12 +1336,11 @@ final class Workspace {
           try await cube.readOptionBytes(
             connection, options: options, log: self.logger(token: self.operationID))
         }
-        try Task.checkCancellation()
-        guard self.optionBytesSession?.id == sessionID else { return }
+        guard !Task.isCancelled, self.optionBytesSession?.id == sessionID else { return }
         self.optionBytesSession?.result = .success(info)
       } catch is CancellationError {
       } catch {
-        guard self.optionBytesSession?.id == sessionID else { return }
+        guard !Task.isCancelled, self.optionBytesSession?.id == sessionID else { return }
         self.optionBytesSession?.result = .failure(TekmorError(error.localizedDescription))
       }
     }
@@ -1459,9 +1469,7 @@ final class Workspace {
       hardwareSelection.recordManualFlashMethod(.dfu)
       configuration.flash = .dfu
     }
-    hardwareConfirmation = HardwareConfirmation(
-      id: confirmation.id, action: confirmation.action, connection: connection,
-      initialAddress: confirmation.initialAddress)
+    confirmation.connection = connection
   }
 
   func targetLabel(_ connection: ChipConnection) -> String {

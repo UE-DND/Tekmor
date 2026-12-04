@@ -9,16 +9,9 @@ struct HardwareConfirmationSheet: View {
 
   let workspace: Workspace
   let confirmation: Workspace.HardwareConfirmation
-  @State private var address: String
+  @State private var address = ""
   @State private var readAttempt = 0
   @Environment(\.l10n) private var l10n
-
-  init(workspace: Workspace, confirmation: Workspace.HardwareConfirmation) {
-    self.workspace = workspace
-    self.confirmation = confirmation
-    _address = State(
-      initialValue: confirmation.initialAddress.map { String(format: "0x%08llX", $0) } ?? "")
-  }
 
   private var trimmedAddress: String {
     address.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -31,12 +24,8 @@ struct HardwareConfirmationSheet: View {
     return UInt64(digits, radix: 16)
   }
 
-  private var activeConfirmation: Workspace.HardwareConfirmation {
-    workspace.hardwareConfirmation ?? confirmation
-  }
-
   private var isErase: Bool {
-    if case .erase = activeConfirmation.action { return true }
+    if case .erase = confirmation.action { return true }
     return false
   }
 
@@ -47,7 +36,6 @@ struct HardwareConfirmationSheet: View {
   }
 
   var body: some View {
-    let current = activeConfirmation
     VStack(alignment: .leading, spacing: 12) {
       Text(
         l10n.tr(
@@ -57,12 +45,12 @@ struct HardwareConfirmationSheet: View {
       )
       .font(.headline)
 
-      if case .flash(let file) = current.action {
+      if case .flash(let file) = confirmation.action {
         Text(file.lastPathComponent)
           .truncationMode(.middle)
           .foregroundStyle(.secondary)
       }
-      if let target = current.connection {
+      if let target = confirmation.connection {
         LabeledContent(
           l10n.tr(.init("sheet.hardware.target", defaultValue: "Target")),
           value: workspace.targetLabel(target))
@@ -90,7 +78,7 @@ struct HardwareConfirmationSheet: View {
         HStack(spacing: 8) {
           if !selectableTargets.isEmpty {
             Menu(l10n.tr(.init("sheet.hardware.chooseTarget", defaultValue: "Choose Target…"))) {
-              ForEach(Array(selectableTargets.enumerated()), id: \.offset) { _, target in
+              ForEach(selectableTargets, id: \.self) { target in
                 Button(workspace.targetLabel(target)) {
                   workspace.selectConfirmationTarget(target)
                 }
@@ -116,7 +104,7 @@ struct HardwareConfirmationSheet: View {
               defaultValue:
                 "This erases all firmware and stored data in the target's internal Flash.")))
       }
-      if current.binary {
+      if confirmation.binary {
         VStack(alignment: .leading, spacing: 5) {
           HStack(spacing: 6) {
             TextField(
@@ -127,8 +115,10 @@ struct HardwareConfirmationSheet: View {
             )
             .font(.system(.body, design: .monospaced))
 
-            Button("0x08000000") {
+            Button {
               address = "0x08000000"
+            } label: {
+              Text(verbatim: "0x08000000")
             }
             .controlSize(.small)
             .help(
@@ -171,15 +161,24 @@ struct HardwareConfirmationSheet: View {
           .keyboardShortcut(.defaultAction)
           .disabled(
             workspace.identifiedHardwareChip == nil || workspace.programmerIssue != nil
-              || (current.binary && value == nil))
+              || (confirmation.binary && value == nil))
         }
       }
     }
     .padding(20)
     .frame(width: 420)
-    .task(id: ReadTaskID(connection: current.connection, attempt: readAttempt)) {
-      await workspace.identifyHardwareTarget(current)
+    .onChange(of: confirmation.id, initial: true) {
+      address = confirmation.initialAddress.map { Self.formatHexAddress($0) } ?? ""
     }
+    .task(id: ReadTaskID(connection: confirmation.connection, attempt: readAttempt)) {
+      await workspace.identifyHardwareTarget(confirmation)
+    }
+  }
+
+  private static func formatHexAddress(_ value: UInt64) -> String {
+    let hex = String(value, radix: 16, uppercase: true)
+    let padding = String(repeating: "0", count: max(0, 8 - hex.count))
+    return "0x" + padding + hex
   }
 }
 

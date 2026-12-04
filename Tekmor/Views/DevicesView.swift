@@ -154,57 +154,24 @@ struct DevicesView: View {
           let ready = workspace.canIdentify(probe)
           let selected = workspace.flashProbe?.id == probe.id
           let reading = workspace.chipReadings[probe.id]
-          let probeStatuses: [DeviceRowStatus] =
-            if selected {
-              [
-                DeviceRowStatus(
-                  text: l10n.tr(.init("devices.status.selectedProbe", defaultValue: "Selected")),
-                  color: ready ? TekmorColor.success : TekmorColor.warning)
-              ]
-            } else if !ready {
-              [
-                DeviceRowStatus(
-                  text: l10n.tr(
-                    .init("devices.status.ambiguousProbe", defaultValue: "Cannot Distinguish")),
-                  color: TekmorColor.warning)
-              ]
-            } else {
-              []
-            }
-          FlatDeviceRow(
+          programmerDeviceRow(
             icon: "bolt.fill",
-            iconColor: ready ? TekmorColor.success : TekmorColor.warning,
+            ready: ready,
+            selected: selected,
             title: probe.label,
             subtitle: reading?.chip?.probeSerialNumber ?? probe.serialNumber
-              ?? String(format: "Registry ID · 0x%llX", probe.id),
-            connectionID: probe.id,
+              ?? fallbackRegistrySubtitle(probe.id),
+            connection: .swd(probe),
             reading: reading,
-            workspace: workspace,
-            statuses: probeStatuses
-          ) {
-            HStack(spacing: 8) {
-              readButton(.swd(probe))
-              Button(l10n.tr(.init("action.optionBytesEllipsis", defaultValue: "Option Bytes…"))) {
-                workspace.openOptionBytes(for: .swd(probe))
-              }
-              .buttonStyle(.bordered)
-              .controlSize(.small)
-              .disabled(!workspace.canInspectOptionBytes(for: .swd(probe)))
-              if !selected || workspace.configuration.flash != .swd {
-                Button(
-                  l10n.tr(
-                    workspace.configuration.flash != .swd
-                      ? .init("devices.action.useForFlashing", defaultValue: "Use for Flashing")
-                      : .init("devices.action.selectProbe", defaultValue: "Select Probe"))
-                ) {
-                  workspace.useProbeForFlashing(probe)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(!workspace.canStartAction || !ready)
-              }
-            }
-          }
+            isSelectedMethod: workspace.configuration.flash == .swd,
+            useForFlashingTitle: l10n.tr(
+              .init(
+                workspace.configuration.flash != .swd
+                  ? "devices.action.useProbeForFlashing" : "devices.action.selectProbe",
+                defaultValue: workspace.configuration.flash != .swd
+                  ? "Use SWD for Flashing" : "Select Probe")),
+            selectAction: { workspace.useProbeForFlashing(probe) }
+          )
 
           if index < workspace.probes.count - 1 {
             HairlineDivider().padding(.leading, 38)
@@ -255,56 +222,23 @@ struct DevicesView: View {
           let ready = workspace.canIdentify(dfu)
           let selected = workspace.flashDFU?.id == dfu.id
           let reading = workspace.chipReadings[dfu.id]
-          let dfuStatuses: [DeviceRowStatus] =
-            if selected {
-              [
-                DeviceRowStatus(
-                  text: l10n.tr(.init("devices.status.selectedProbe", defaultValue: "Selected")),
-                  color: ready ? TekmorColor.success : TekmorColor.warning)
-              ]
-            } else if !ready {
-              [
-                DeviceRowStatus(
-                  text: l10n.tr(
-                    .init("devices.status.ambiguousProbe", defaultValue: "Cannot Distinguish")),
-                  color: TekmorColor.warning)
-              ]
-            } else {
-              []
-            }
-          FlatDeviceRow(
+          programmerDeviceRow(
             icon: "cpu",
-            iconColor: ready ? TekmorColor.success : TekmorColor.warning,
+            ready: ready,
+            selected: selected,
             title: dfu.label,
-            subtitle: dfu.serialNumber ?? String(format: "Registry ID · 0x%llX", dfu.id),
-            connectionID: dfu.id,
+            subtitle: dfu.serialNumber ?? fallbackRegistrySubtitle(dfu.id),
+            connection: .dfu(dfu),
             reading: reading,
-            workspace: workspace,
-            statuses: dfuStatuses
-          ) {
-            HStack(spacing: 8) {
-              readButton(.dfu(dfu))
-              Button(l10n.tr(.init("action.optionBytesEllipsis", defaultValue: "Option Bytes…"))) {
-                workspace.openOptionBytes(for: .dfu(dfu))
-              }
-              .buttonStyle(.bordered)
-              .controlSize(.small)
-              .disabled(!workspace.canInspectOptionBytes(for: .dfu(dfu)))
-              if !selected || workspace.configuration.flash != .dfu {
-                Button(
-                  l10n.tr(
-                    workspace.configuration.flash != .dfu
-                      ? .init("devices.action.useForFlashing", defaultValue: "Use for Flashing")
-                      : .init("devices.action.selectDFU", defaultValue: "Select Device"))
-                ) {
-                  workspace.useDFUForFlashing(dfu)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(!workspace.canStartAction || !ready)
-              }
-            }
-          }
+            isSelectedMethod: workspace.configuration.flash == .dfu,
+            useForFlashingTitle: l10n.tr(
+              .init(
+                workspace.configuration.flash != .dfu
+                  ? "devices.action.useDFUForFlashing" : "devices.action.selectDFU",
+                defaultValue: workspace.configuration.flash != .dfu
+                  ? "Use DFU for Flashing" : "Select Device")),
+            selectAction: { workspace.useDFUForFlashing(dfu) }
+          )
 
           if index < workspace.dfuDevices.count - 1 {
             HairlineDivider().padding(.leading, 38)
@@ -312,6 +246,72 @@ struct DevicesView: View {
         }
       }
     }
+  }
+
+  private func programmerDeviceRow(
+    icon: String,
+    ready: Bool,
+    selected: Bool,
+    title: String,
+    subtitle: String,
+    connection: ChipConnection,
+    reading: ChipReadStatus?,
+    isSelectedMethod: Bool,
+    useForFlashingTitle: String,
+    selectAction: @escaping () -> Void
+  ) -> some View {
+    FlatDeviceRow(
+      icon: icon,
+      iconColor: ready ? TekmorColor.success : TekmorColor.warning,
+      title: title,
+      subtitle: subtitle,
+      connectionID: connection.id,
+      reading: reading,
+      workspace: workspace,
+      statuses: programmerStatuses(ready: ready, selected: selected)
+    ) {
+      HStack(spacing: 8) {
+        readButton(connection)
+        Button(l10n.tr(.init("action.optionBytesEllipsis", defaultValue: "Option Bytes…"))) {
+          workspace.openOptionBytes(for: connection)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .disabled(!workspace.canInspectOptionBytes(for: connection))
+        if !selected || !isSelectedMethod {
+          Button(useForFlashingTitle, action: selectAction)
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(!workspace.canStartAction || !ready)
+        }
+      }
+    }
+  }
+
+  private func programmerStatuses(ready: Bool, selected: Bool) -> [DeviceRowStatus] {
+    if selected {
+      return [
+        DeviceRowStatus(
+          id: .selectedTarget,
+          text: l10n.tr(.init("devices.status.selectedProbe", defaultValue: "Selected")),
+          color: ready ? TekmorColor.success : TekmorColor.warning)
+      ]
+    }
+    if !ready {
+      return [
+        DeviceRowStatus(
+          id: .ambiguousTarget,
+          text: l10n.tr(
+            .init("devices.status.ambiguousProbe", defaultValue: "Cannot Distinguish")),
+          color: TekmorColor.warning)
+      ]
+    }
+    return []
+  }
+
+  private func fallbackRegistrySubtitle(_ id: UInt64) -> String {
+    let hexID = "0x" + String(id, radix: 16, uppercase: true)
+    return l10n.tr(.init("devices.registryID", defaultValue: "Registry ID · \(hexID)"))
   }
 
   private func readButton(_ connection: ChipConnection) -> some View {
@@ -346,7 +346,7 @@ struct DevicesView: View {
         .font(.system(size: 12, weight: .semibold))
         .foregroundStyle(TekmorColor.textSecondary)
       if count > 0 {
-        Text("\(count)")
+        Text(verbatim: "\(count)")
           .font(.system(size: 11, weight: .medium, design: .monospaced))
           .foregroundStyle(TekmorColor.textTertiary)
       }
@@ -362,17 +362,20 @@ struct DevicesView: View {
     if isMonitoring {
       result.append(
         DeviceRowStatus(
+          id: .monitoring,
           text: l10n.tr(.init("devices.status.monitoring", defaultValue: "Listening")),
           color: TekmorColor.success))
     } else if isMonitorPort {
       result.append(
         DeviceRowStatus(
+          id: .monitorPort,
           text: l10n.tr(.init("devices.status.monitorPort", defaultValue: "Listening Port")),
           color: TekmorColor.brand))
     }
     if isFlashPort {
       result.append(
         DeviceRowStatus(
+          id: .flashPort,
           text: l10n.tr(.init("devices.status.flashPort", defaultValue: "UART Flash")),
           color: TekmorColor.primaryTonal))
     }
@@ -395,7 +398,15 @@ struct DevicesView: View {
 }
 
 private struct DeviceRowStatus: Identifiable {
-  let id = UUID()
+  enum ID: Hashable {
+    case monitoring
+    case monitorPort
+    case flashPort
+    case selectedTarget
+    case ambiguousTarget
+  }
+
+  let id: ID
   let text: String
   let color: Color
 }

@@ -53,7 +53,6 @@
         }
       }
     },
-    "0x08000000" : {},
     "accessibility.closeSearch" : {
       "localizations" : {
         "en" : {
@@ -1918,6 +1917,22 @@
         }
       }
     },
+    "devices.action.useDFUForFlashing" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use DFU for Flashing"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用此 DFU 烧录"
+          }
+        }
+      }
+    },
     "devices.action.useForFlashing" : {
       "localizations" : {
         "en" : {
@@ -1946,6 +1961,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "设为监听串口"
+          }
+        }
+      }
+    },
+    "devices.action.useProbeForFlashing" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use SWD for Flashing"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用此探针烧录"
           }
         }
       }
@@ -2011,6 +2042,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在读取芯片信息…"
+          }
+        }
+      }
+    },
+    "devices.registryID" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Registry ID · %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "注册表 ID · %@"
           }
         }
       }
