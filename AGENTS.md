@@ -14,6 +14,13 @@ Tekmor builds and flashes STM32 firmware and monitors serial ports on Apple Sili
 - Document public APIs with `///`. Prefer optional binding and conditional casts. Document any non-obvious safety invariant for a necessary force unwrap or forced cast. Follow the [Swift API Design Guidelines](https://www.swift.org/documentation/api-design-guidelines/).
 - Route UI copy through `AppL10n` and `Tekmor/Resources/Localizable.xcstrings`. Use `TekmorLocalization` and the core module's `Localizable.strings` for user-facing core messages. Match format placeholders across `en` and `zh-Hans`.
 
+## Code discipline and testing
+
+- **Minimal design**: Reuse `TekmorCore` and `TekmorWorkbench`; avoid speculative abstractions, `protocol`/factory indirection for single-implementation internal types, pass-through wrappers around `CommandRunner`/`STM32Workflow` and unnecessary `actor`/async layers. Delete dead code when refactoring.
+- **Boundary-only defense**: Trust Swift 6 types and `ProjectConfiguration.validate()`—omit `#available` checks below macOS 15 and repeated internal config/path re-checks.
+- **Fail fast**: Do not use `try?` or broad `catch` to silence subprocess, file I/O, serial or config errors into fabricated defaults; always propagate unexpected errors and `CancellationError`.
+- **High-value tests**: Test `STM32Workflow` transitions, `CommandRunner` timeout/cancellation, diagnostics, cache boundaries and real regressions. Skip mirror tests, weak assertions (`!= nil`), trivial value/wrapper tests and call-count mocks. Never widen access control or add production test hooks; name tests for expected behavior, not old bugs.
+
 ## Validation
 
 Run checks from the repository root. For Swift changes, format and run strict lint, including the icon generator under `Design/AppIcon/`.
