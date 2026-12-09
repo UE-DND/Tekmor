@@ -147,7 +147,7 @@ struct MainSplitView: View {
               ?? l10n.tr(
                 .init(
                   "help.buildAndFlash",
-                  defaultValue: "Build, flash, verify firmware, and reset the target (⌘R)")))
+                  defaultValue: "Build, flash, and reset target (⌘R)")))
 
           Button {
             workspace.start(.build)
@@ -174,7 +174,7 @@ struct MainSplitView: View {
           }
           .disabled(!workspace.canConfigureProject)
           Button(
-            l10n.tr(.init("action.cleanProjectCache", defaultValue: "Clear Project Build Cache"))
+            l10n.tr(.init("action.cleanProjectCache", defaultValue: "Clear Build Cache"))
           ) {
             workspace.start(.cleanProjectCache)
           }
@@ -246,7 +246,7 @@ struct MainSplitView: View {
         Label(
           l10n.tr(.init("action.refresh", defaultValue: "Refresh")), systemImage: "arrow.clockwise")
       }
-      .help(l10n.tr(.init("help.scanDevices", defaultValue: "Scan for hardware devices now")))
+      .help(l10n.tr(.init("help.scanDevices", defaultValue: "Refresh connected devices")))
       Menu {
         TargetOperationButtons(workspace: workspace)
       } label: {
@@ -295,17 +295,17 @@ struct MainSplitView: View {
             l10n.tr(
               .init(
                 "help.installMissingTools",
-                defaultValue: "Install all missing STM32CubeCLI and required tool bundles")))
+                defaultValue: "Install STM32CubeCLI and missing components")))
         }
         Button {
           Task { await workspace.refreshTools() }
         } label: {
           Label(
-            l10n.tr(.init("action.refreshTools", defaultValue: "Refresh Tools")),
+            l10n.tr(.init("action.refreshTools", defaultValue: "Refresh Toolchains")),
             systemImage: "arrow.clockwise")
         }
         .disabled(!workspace.canStartAction || workspace.loadingCube)
-        .help(l10n.tr(.init("help.refreshTools", defaultValue: "Check installed STM32 tools now")))
+        .help(l10n.tr(.init("help.refreshTools", defaultValue: "Check installed toolchains")))
       }
     }
   }

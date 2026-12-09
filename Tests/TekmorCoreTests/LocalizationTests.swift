@@ -15,7 +15,7 @@ import Testing
     Issue.record("Expected requireSuccess to throw")
   } catch let error as TekmorError {
     let description = try #require(error.errorDescription)
-    #expect(description.contains("配置 CMake失败（退出码 2）"))
+    #expect(description.contains("配置 CMake 失败（退出码 2）"))
     #expect(description.contains("boom"))
   }
 

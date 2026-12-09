@@ -87,7 +87,7 @@ public struct CubeCLI: Sendable {
     try result.requireSuccess(
       TekmorLocalization.core(
         .init(
-          "core.cube.opResolveCommand", defaultValue: "Resolving CubeCLI command \"\(command)\"",
+          "core.cube.opResolveCommand", defaultValue: "Resolving CubeCLI command “\(command)”",
           bundle: .atURL(Bundle.module.bundleURL))))
     let data = Data(result.output.utf8)
     guard (try? JSONSerialization.jsonObject(with: data)) != nil else {
@@ -95,7 +95,7 @@ public struct CubeCLI: Sendable {
         TekmorLocalization.core(
           .init(
             "core.cube.invalidCommandInfo",
-            defaultValue: "CubeCLI did not return valid command info for \"\(command)\".",
+            defaultValue: "CubeCLI did not return valid command info for “\(command)”.",
             bundle: .atURL(Bundle.module.bundleURL))))
     }
     return data
@@ -161,7 +161,7 @@ public struct ChipInformation: Equatable, Sendable {
           .init(
             "core.cube.unsupportedDeviceType",
             defaultValue:
-              "Target device (\(type)) is not an STM32 MCU supported by this flashing flow.",
+              "Unsupported target device (\(type)). Only STM32 MCUs are supported.",
             bundle: .atURL(Bundle.module.bundleURL))))
     }
     return Self(

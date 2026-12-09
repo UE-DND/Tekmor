@@ -86,7 +86,7 @@ struct WorkspaceCommands: Commands {
       Button(l10n.tr(.init("action.build", defaultValue: "Build"))) { workspace?.start(.build) }
         .keyboardShortcut("b")
         .disabled(workspace?.canBuildProject != true)
-      Button(l10n.tr(.init("action.flashLastBuild", defaultValue: "Flash Last Artifact"))) {
+      Button(l10n.tr(.init("action.flashLastBuild", defaultValue: "Flash Last Build"))) {
         workspace?.flashLastArtifact()
       }
       .keyboardShortcut("r", modifiers: [.command, .shift])
@@ -95,12 +95,11 @@ struct WorkspaceCommands: Commands {
         workspace?.start(.reconfigure)
       }
       .disabled(workspace?.canConfigureProject != true)
-      Button(l10n.tr(.init("action.cleanProjectCache", defaultValue: "Clear Project Build Cache")))
-      {
+      Button(l10n.tr(.init("action.cleanProjectCache", defaultValue: "Clear Build Cache"))) {
         workspace?.start(.cleanProjectCache)
       }
       .disabled(workspace?.canStartAction != true || workspace?.project == nil)
-      Button(l10n.tr(.init("help.cancelTask", defaultValue: "Cancel current task"))) {
+      Button(l10n.tr(.init("action.cancelTask", defaultValue: "Cancel Task"))) {
         workspace?.cancel()
       }
       .keyboardShortcut(".")
@@ -127,7 +126,7 @@ struct WorkspaceCommands: Commands {
         workspace?.openOptionBytes()
       }
       .disabled(workspace?.canInspectOptionBytes != true)
-      Button(l10n.tr(.init("action.backupFlashEllipsis", defaultValue: "Backup Flash…"))) {
+      Button(l10n.tr(.init("action.backupFlashEllipsis", defaultValue: "Back Up Flash…"))) {
         workspace?.requestDumpFlash()
       }
       .disabled(workspace?.canDumpFlash != true)

@@ -102,7 +102,8 @@ struct HardwareConfirmationSheet: View {
             .init(
               "sheet.erase.description",
               defaultValue:
-                "This erases all firmware and stored data in the target's internal Flash.")))
+                "This erases all firmware and data in the target’s internal Flash. This cannot be undone."
+            )))
       }
       if confirmation.binary {
         VStack(alignment: .leading, spacing: 5) {
@@ -197,7 +198,7 @@ struct TargetOperationButtons: View {
     )
     .disabled(!workspace.canInspectOptionBytes)
     Button(
-      l10n.tr(.init("action.backupFlashEllipsis", defaultValue: "Backup Flash…")),
+      l10n.tr(.init("action.backupFlashEllipsis", defaultValue: "Back Up Flash…")),
       action: workspace.requestDumpFlash
     )
     .disabled(!workspace.canDumpFlash)

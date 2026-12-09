@@ -89,7 +89,7 @@ public struct CMakeBuild: Sendable {
         TekmorLocalization.core(
           .init(
             "core.cmake.invalidCacheDirectory",
-            defaultValue: "Tekmor's build cache directory is invalid.",
+            defaultValue: "Tekmor’s build cache directory is invalid.",
             bundle: .atURL(Bundle.module.bundleURL))))
     }
     if preferCached, !fresh, Self.cachedProjectPath(in: directory) == project.path,
@@ -137,7 +137,7 @@ public struct CMakeBuild: Sendable {
           TekmorLocalization.core(
             .init(
               "core.cmake.toolchainNotFound",
-              defaultValue: "CMake toolchain file \"\(toolchain)\" not found.",
+              defaultValue: "CMake toolchain file “\(toolchain)” not found.",
               bundle: .atURL(Bundle.module.bundleURL))))
       }
       args += [
@@ -281,7 +281,7 @@ public struct CMakeBuild: Sendable {
               .init(
                 "core.cmake.artifactOutsideBuildDir",
                 defaultValue:
-                  "The artifact for firmware target \"\(target.name)\" is outside Tekmor's build directory.",
+                  "The output file for target “\(target.name)” is outside Tekmor’s build directory.",
                 bundle: .atURL(Bundle.module.bundleURL))))
         }
         artifacts[target.name] = path
@@ -364,7 +364,7 @@ public struct CMakeBuild: Sendable {
         TekmorLocalization.core(
           .init(
             "core.cmake.artifactNotFound",
-            defaultValue: "ELF artifact for firmware target \"\(target)\" not found.",
+            defaultValue: "ELF file for target “\(target)” not found.",
             bundle: .atURL(Bundle.module.bundleURL))))
     }
     return artifact
@@ -449,7 +449,7 @@ public struct CMakeBuild: Sendable {
           .init(
             "core.cmake.compilerOutsideCube",
             defaultValue:
-              "The project compiler is outside the selected Cube bundles. Check its preset and toolchain file.",
+              "The project compiler is outside Tekmor’s managed toolchains. Check the preset and toolchain file.",
             bundle: .atURL(Bundle.module.bundleURL))))
     }
     return bundle

@@ -1,6 +1,6 @@
 /* CommandRunner */
-"core.command.failedNoDetail" = "%@失败（退出码 %d）。";
-"core.command.failedWithDetail" = "%@失败（退出码 %d）\n%@";
+"core.command.failedNoDetail" = "%@ 失败（退出码 %d）。";
+"core.command.failedWithDetail" = "%@ 失败（退出码 %d）\n%@";
 "core.command.timeout" = "操作超时。请检查工具和设备连接后重试。";
 
 /* Project & Template */
@@ -12,18 +12,18 @@
 
 /* CMakeBuild */
 "core.cmake.opListPresets" = "读取 CMake 配置预设";
-"core.cmake.missingPresetAndToolchain" = "此工程没有配置预设。请选择工程内的 CMake 工具链文件。";
+"core.cmake.missingPresetAndToolchain" = "此项目没有配置预设。请选择项目内的 CMake 工具链文件。";
 "core.cmake.unavailablePreset" = "CMake 预设“%@”不可用。请重新选择配置预设。";
-"core.cmake.toolchainNotFound" = "找不到 CMake 工具链文件 %@。";
+"core.cmake.toolchainNotFound" = "找不到 CMake 工具链文件“%@”。";
 "core.cmake.opConfigure" = "配置 CMake";
 "core.cmake.missingFileAPI" = "CMake 没有生成 File API 目标清单。";
 "core.cmake.unsupportedGenerator" = "此预设使用 %@，请选择 Unix Makefiles 或 Ninja 预设。";
 "core.cmake.missingCodeModel" = "无法读取 CMake codemodel v2。";
-"core.cmake.artifactOutsideBuildDir" = "固件目标 %@ 的产物落在 Tekmor 构建目录之外。";
+"core.cmake.artifactOutsideBuildDir" = "固件目标“%@”的输出文件不在 Tekmor 构建目录内。";
 "core.cmake.noExecutableTargets" = "该 CMake 配置没有可执行固件目标。";
 "core.cmake.selectTarget" = "请选择当前 CMake 配置中的固件目标。";
 "core.cmake.opBuild" = "构建 %@";
-"core.cmake.artifactNotFound" = "找不到固件目标 %@ 的 ELF 产物。";
+"core.cmake.artifactNotFound" = "找不到固件目标“%@”的 ELF 文件。";
 "core.cmake.fileAPIOutsideDir" = "CMake File API 响应引用了目录外的文件。";
 
 /* Hardware */
@@ -35,7 +35,7 @@
 "core.firmware.incompleteProgramHeaders" = "ELF 程序头不完整。";
 
 /* FirmwareImage (Generic) */
-"core.image.invalidFile" = "请选择不超过 64 MiB 的非空普通固件文件。";
+"core.image.invalidFile" = "请选择不超过 64 MiB 的有效固件文件。";
 "core.image.missingBinaryAddress" = "请为 BIN 文件填写有效的 32 位烧录起始地址。";
 "core.image.unsupportedFormat" = "请选择 ELF、Intel HEX 或 BIN 固件。";
 "core.image.invalidSegments" = "固件包含空加载段、重叠地址或 32 位地址溢出。";
@@ -59,11 +59,11 @@
 /* CubeCLI & CubeProgrammer */
 "core.cube.opCheck" = "检查 CubeCLI";
 "core.cube.missingVersion" = "CubeCLI 未返回版本。";
-"core.cube.opResolveCommand" = "查找 CubeCLI 的 %@ 命令";
-"core.cube.invalidCommandInfo" = "CubeCLI 未返回有效的 %@ 命令信息。";
+"core.cube.opResolveCommand" = "查找 CubeCLI 的“%@”命令";
+"core.cube.invalidCommandInfo" = "CubeCLI 未返回有效的“%@”命令信息。";
 "core.cube.programmerInvalidChipID" = "CubeProgrammer 未返回有效的芯片 ID。";
-"core.cube.unsupportedDeviceType" = "当前目标不是通过此烧录流程支持的 STM32 MCU（%@）。";
-"core.cube.ambiguousProbe" = "无法区分所选 ST-LINK。请只保留目标探针。";
+"core.cube.unsupportedDeviceType" = "不支持的目标设备（%@），仅支持 STM32 MCU。";
+"core.cube.ambiguousProbe" = "无法区分所选 ST-LINK。请只连接目标探针。";
 "core.cube.connectFailed" = "连接目标失败：%@";
 "core.cube.opReadChip" = "读取芯片信息";
 "core.cube.targetChanged" = "目标芯片信息已变化，请重新读取并确认目标。";
@@ -72,38 +72,38 @@
 "core.cube.connectionLostBefore" = "目标端口或 ST-LINK 已断开或更换。";
 "core.cube.connectionLostDuring" = "与目标的连接在操作期间中断。";
 
-"core.workflow.openProjectFirst" = "请先打开已有的 CMake 工程。";
-"core.workflow.requireCube" = "请先在工具页安装 STM32CubeCLI。";
+"core.workflow.openProjectFirst" = "请先打开一个 CMake 项目。";
+"core.workflow.requireCube" = "请先在工具链中安装 STM32CubeCLI。";
 
 /* CubeCLI */
 "core.cmake.compilerMissing" = "CMake 没有选定 C 编译器。";
-"core.cmake.compilerOutsideCube" = "工程编译器位于选定的 Cube Bundle 之外，请检查预设与工具链文件。";
-"core.cube.compilerUnavailable" = "Cube 管理的 GCC 编译器不可用，请重新准备构建工具。";
+"core.cmake.compilerOutsideCube" = "项目编译器不在 Tekmor 托管的工具链中，请检查预设和工具链文件。";
+"core.cube.compilerUnavailable" = "ARM GCC 工具链不可用，请在工具链中重新安装构建组件。";
 "core.cube.downloadFailed" = "STM32CubeCLI 下载失败，请检查网络连接后重试。";
 "core.cube.installInProgress" = "CubeCLI 正在安装。";
-"core.cube.invalidBundleInfo" = "CubeCLI 返回了无效的已安装 Bundle 信息。";
-"core.cube.invalidInstallation" = "CubeCLI 安装包中的可执行文件结构无效。";
-"core.cube.missingBuildBundles" = "请在工具页准备缺失的构建 Bundle。%@";
-"core.cube.missingCompilerBundles" = "此工程需要 CMake 和 Cube 管理的编译器 Bundle，请在工具页准备。";
-"core.cube.missingProgrammerBundle" = "请在工具页准备 programmer Bundle。";
+"core.cube.invalidBundleInfo" = "CubeCLI 返回的已安装组件信息无效。";
+"core.cube.invalidInstallation" = "CubeCLI 安装不完整或文件结构无效。";
+"core.cube.missingBuildBundles" = "请在工具链中安装缺失的构建组件。%@";
+"core.cube.missingCompilerBundles" = "此项目需要 CMake 和 ARM GCC 工具链，请在工具链中安装。";
+"core.cube.missingProgrammerBundle" = "请在工具链中安装 STM32CubeProgrammer。";
 "core.cube.opCheckInstallation" = "正在验证 STM32CubeCLI";
-"core.cube.opInstallBundle" = "正在安装 Bundle %@";
-"core.cube.opListBundles" = "正在列出已安装的 Bundle";
-"core.cube.opPrepareAll" = "正在准备所需 Bundle";
-"core.cube.opPrepareBuild" = "正在准备构建 Bundle";
-"core.cube.opPrepareProgrammer" = "正在准备烧录 Bundle";
+"core.cube.opInstallBundle" = "正在安装组件 %@";
+"core.cube.opListBundles" = "正在列出已安装组件";
+"core.cube.opPrepareAll" = "正在准备所需组件";
+"core.cube.opPrepareBuild" = "正在准备构建组件";
+"core.cube.opPrepareProgrammer" = "正在准备烧录组件";
 "core.cube.opUnpack" = "正在解包 STM32CubeCLI";
 "core.cube.sha256Mismatch" = "STM32CubeCLI 的 SHA-256 校验失败。";
-"core.cube.unexpectedVersion" = "CubeCLI 安装包返回了与预期不符的版本。";
-"core.cube.unsupportedBundle" = "不支持的 CubeCLI Bundle：%@。";
+"core.cube.unexpectedVersion" = "CubeCLI 版本与预期不符。";
+"core.cube.unsupportedBundle" = "不支持的 CubeCLI 组件“%@”。";
 "core.cube.downloadBootstrapLog" = "正在下载 STM32CubeCLI %@";
 "core.cube.installedBootstrapLog" = "已安装 STM32CubeCLI %@";
-"core.cube.commandUnavailable" = "CubeCLI 命令 %@ 不可用，请在工具页准备所需 Bundle。";
+"core.cube.commandUnavailable" = "CubeCLI 命令 %@ 不可用，请在工具链中安装对应组件。";
 "core.cmake.missingToolchains" = "CMake 没有返回所选编译器的信息。";
 "core.cube.invalidDirectory" = "工具安装目录的路径不能包含冒号。";
 "core.cube.makeUnavailable" = "系统 Make 不可用，Unix Makefiles 构建需要 Make。";
 
-"core.hardware.serialSendFailed" = "无法完成向 %@ 的串口发送，部分字节可能已发出。";
+"core.hardware.serialSendFailed" = "向 %@ 发送数据未完成，部分字节可能已发出。";
 "core.serial.invalidPayloadSize" = "请输入包含行尾符在内的 1 至 65536 字节指令。";
 "core.serial.invalidHEX" = "请输入完整的 HEX 字节对，例如 01 02 FF。";
 "core.cube.requiresSWD" = "复位目标需要 ST-LINK / SWD 连接。";
@@ -111,7 +111,7 @@
 "core.cube.eraseUnconfirmed" = "未能确认整片 Flash 已擦除。请查看日志。";
 "core.cube.startUnconfirmed" = "未能确认 UART 应用已启动。请手动复位目标板。";
 "core.cube.dfuStartUnconfirmed" = "未能确认 USB DFU 应用已启动。请手动复位目标板。";
-"core.cube.ambiguousDFU" = "无法区分所选 USB DFU 设备。请只保留目标开发板连接。";
+"core.cube.ambiguousDFU" = "无法区分所选 USB DFU 设备。请只连接目标开发板。";
 "core.cube.dumpFailed" = "读取内部 Flash 失败。请检查芯片读保护状态或查看日志。";
 "core.cube.incompleteFlashDump" = "备份未覆盖目标芯片的完整内部 Flash。";
 "core.cube.opReadOptionBytes" = "读取 Option Bytes";

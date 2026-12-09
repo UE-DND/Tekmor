@@ -138,7 +138,7 @@ public struct STM32Workflow {
       throw TekmorError(
         TekmorLocalization.core(
           .init(
-            "core.workflow.openProjectFirst", defaultValue: "Open an existing CMake project first.",
+            "core.workflow.openProjectFirst", defaultValue: "Open a CMake project first.",
             bundle: .atURL(Bundle.module.bundleURL))))
     }
     var configuration = context.configuration
@@ -197,7 +197,7 @@ public struct STM32Workflow {
       throw TekmorError(
         TekmorLocalization.core(
           .init(
-            "core.workflow.requireCube", defaultValue: "Install STM32CubeCLI in Tools first.",
+            "core.workflow.requireCube", defaultValue: "Install STM32CubeCLI in Toolchains first.",
             bundle: .atURL(Bundle.module.bundleURL))))
     }
     return cli

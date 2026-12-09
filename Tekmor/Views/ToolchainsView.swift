@@ -105,7 +105,7 @@ struct ToolchainsView: View {
           bundlesExpanded.toggle()
         } label: {
           HStack(spacing: 5) {
-            Text(l10n.tr(.init("tools.section.bundles", defaultValue: "Managed Bundles")))
+            Text(l10n.tr(.init("tools.section.bundles", defaultValue: "Managed Components")))
               .font(.system(size: 12, weight: .semibold))
               .foregroundStyle(TekmorColor.textSecondary)
             if workspace.hasCheckedCube {

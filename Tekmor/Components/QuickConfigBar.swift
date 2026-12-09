@@ -175,7 +175,7 @@ struct TargetInlineMenu: View {
         Text(
           l10n.tr(
             workspace.discoveringTargets
-              ? .init("quickbar.target.discovering", defaultValue: "Discovering targets…")
+              ? .init("quickbar.target.discovering", defaultValue: "Loading targets…")
               : .init("quickbar.target.notLoaded", defaultValue: "Targets not loaded")))
       } else {
         Picker(
@@ -197,7 +197,7 @@ struct TargetInlineMenu: View {
         workspace.start(.inspect)
       } label: {
         Label(
-          l10n.tr(.init("quickbar.target.reload", defaultValue: "Reload Executable Targets")),
+          l10n.tr(.init("quickbar.target.reload", defaultValue: "Reload Targets")),
           systemImage: "arrow.clockwise")
       }
       .disabled(!workspace.canConfigureProject)
@@ -207,7 +207,7 @@ struct TargetInlineMenu: View {
           workspace.selectSidebarItem(.tools)
         } label: {
           Label(
-            l10n.tr(.init("action.openTools", defaultValue: "Open Tools")),
+            l10n.tr(.init("action.openTools", defaultValue: "Open Toolchains")),
             systemImage: "shippingbox")
         }
       }

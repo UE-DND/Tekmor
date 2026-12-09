@@ -14,16 +14,16 @@
 "core.cmake.opListPresets" = "Listing CMake configure presets";
 "core.cmake.missingPresetAndToolchain" = "This project has no configure presets. Select a CMake toolchain file inside the project.";
 "core.cmake.unavailablePreset" = "CMake preset “%@” is unavailable. Select a preset again.";
-"core.cmake.toolchainNotFound" = "CMake toolchain file \"%@\" not found.";
+"core.cmake.toolchainNotFound" = "CMake toolchain file “%@” not found.";
 "core.cmake.opConfigure" = "Configuring CMake";
 "core.cmake.missingFileAPI" = "CMake did not generate a File API target index.";
 "core.cmake.unsupportedGenerator" = "This preset uses %@. Select a Unix Makefiles or Ninja preset.";
 "core.cmake.missingCodeModel" = "Failed to read CMake codemodel v2.";
-"core.cmake.artifactOutsideBuildDir" = "The artifact for firmware target \"%@\" is outside Tekmor's build directory.";
+"core.cmake.artifactOutsideBuildDir" = "The output file for target “%@” is outside Tekmor’s build directory.";
 "core.cmake.noExecutableTargets" = "This CMake configuration contains no executable firmware targets.";
 "core.cmake.selectTarget" = "Select a firmware target from the current CMake configuration.";
 "core.cmake.opBuild" = "Building %@";
-"core.cmake.artifactNotFound" = "ELF artifact for firmware target \"%@\" not found.";
+"core.cmake.artifactNotFound" = "ELF file for target “%@” not found.";
 "core.cmake.fileAPIOutsideDir" = "The CMake File API reply references a file outside the build directory.";
 
 /* Hardware */
@@ -35,7 +35,7 @@
 "core.firmware.incompleteProgramHeaders" = "Incomplete ELF program headers.";
 
 /* FirmwareImage (Generic) */
-"core.image.invalidFile" = "Select a non-empty regular firmware file up to 64 MiB.";
+"core.image.invalidFile" = "Select a non-empty firmware file up to 64 MiB.";
 "core.image.missingBinaryAddress" = "Enter a valid 32-bit start address for the BIN file.";
 "core.image.unsupportedFormat" = "Select an ELF, Intel HEX, or BIN firmware file.";
 "core.image.invalidSegments" = "Firmware contains empty segments, overlapping addresses, or a 32-bit address overflow.";
@@ -59,10 +59,10 @@
 /* CubeCLI & CubeProgrammer */
 "core.cube.opCheck" = "Checking CubeCLI";
 "core.cube.missingVersion" = "CubeCLI did not return a version.";
-"core.cube.opResolveCommand" = "Resolving CubeCLI command \"%@\"";
-"core.cube.invalidCommandInfo" = "CubeCLI did not return valid command info for \"%@\".";
+"core.cube.opResolveCommand" = "Resolving CubeCLI command “%@”";
+"core.cube.invalidCommandInfo" = "CubeCLI did not return valid command info for “%@”.";
 "core.cube.programmerInvalidChipID" = "CubeProgrammer did not return a valid chip ID.";
-"core.cube.unsupportedDeviceType" = "Target device (%@) is not an STM32 MCU supported by this flashing flow.";
+"core.cube.unsupportedDeviceType" = "Unsupported target device (%@). Only STM32 MCUs are supported.";
 "core.cube.ambiguousProbe" = "Cannot distinguish the selected ST-LINK. Keep only the target probe connected.";
 "core.cube.connectFailed" = "Failed to connect to target: %@";
 "core.cube.opReadChip" = "Reading chip information";
@@ -72,33 +72,33 @@
 "core.cube.connectionLostBefore" = "Target port or ST-LINK was disconnected or changed.";
 "core.cube.connectionLostDuring" = "Connection to the target was lost during the operation.";
 
-"core.workflow.openProjectFirst" = "Open an existing CMake project first.";
-"core.workflow.requireCube" = "Install STM32CubeCLI in Tools first.";
+"core.workflow.openProjectFirst" = "Open a CMake project first.";
+"core.workflow.requireCube" = "Install STM32CubeCLI in Toolchains first.";
 
 /* CubeCLI */
 "core.cmake.compilerMissing" = "CMake did not select a C compiler.";
-"core.cmake.compilerOutsideCube" = "The project compiler is outside the selected Cube bundles. Check its preset and toolchain file.";
-"core.cube.compilerUnavailable" = "The Cube-managed GCC compiler is unavailable. Prepare build tools again.";
+"core.cmake.compilerOutsideCube" = "The project compiler is outside Tekmor’s managed toolchains. Check the preset and toolchain file.";
+"core.cube.compilerUnavailable" = "ARM GCC toolchain is unavailable. Reinstall build components in Toolchains.";
 "core.cube.downloadFailed" = "Failed to download STM32CubeCLI. Check the network connection and try again.";
 "core.cube.installInProgress" = "CubeCLI installation is already running.";
-"core.cube.invalidBundleInfo" = "CubeCLI returned invalid installed bundle information.";
-"core.cube.invalidInstallation" = "The CubeCLI package has an invalid executable layout.";
-"core.cube.missingBuildBundles" = "Prepare the missing build bundles in Tools. %@";
-"core.cube.missingCompilerBundles" = "This build requires CMake and a Cube-managed compiler bundle. Prepare them in Tools.";
-"core.cube.missingProgrammerBundle" = "Prepare the programmer bundle in Tools.";
+"core.cube.invalidBundleInfo" = "CubeCLI returned invalid component information.";
+"core.cube.invalidInstallation" = "The CubeCLI installation is incomplete or invalid.";
+"core.cube.missingBuildBundles" = "Install the missing build components in Toolchains. %@";
+"core.cube.missingCompilerBundles" = "This project requires CMake and the ARM GCC toolchain. Install them in Toolchains.";
+"core.cube.missingProgrammerBundle" = "Install STM32CubeProgrammer in Toolchains.";
 "core.cube.opCheckInstallation" = "Verifying STM32CubeCLI";
-"core.cube.opInstallBundle" = "Installing bundle %@";
-"core.cube.opListBundles" = "Listing installed bundles";
-"core.cube.opPrepareAll" = "Preparing required bundles";
-"core.cube.opPrepareBuild" = "Preparing build bundles";
-"core.cube.opPrepareProgrammer" = "Preparing the programmer bundle";
+"core.cube.opInstallBundle" = "Installing component %@";
+"core.cube.opListBundles" = "Listing installed components";
+"core.cube.opPrepareAll" = "Preparing required components";
+"core.cube.opPrepareBuild" = "Preparing build components";
+"core.cube.opPrepareProgrammer" = "Preparing the programmer component";
 "core.cube.opUnpack" = "Unpacking STM32CubeCLI";
 "core.cube.sha256Mismatch" = "STM32CubeCLI SHA-256 verification failed.";
-"core.cube.unexpectedVersion" = "The CubeCLI package returned an unexpected version.";
-"core.cube.unsupportedBundle" = "Unsupported CubeCLI bundle \"%@\".";
+"core.cube.unexpectedVersion" = "CubeCLI returned an unexpected version.";
+"core.cube.unsupportedBundle" = "Unsupported CubeCLI component “%@”.";
 "core.cube.downloadBootstrapLog" = "Downloading STM32CubeCLI %@";
 "core.cube.installedBootstrapLog" = "Installed STM32CubeCLI %@";
-"core.cube.commandUnavailable" = "CubeCLI command %@ is unavailable. Prepare its bundle in Tools.";
+"core.cube.commandUnavailable" = "CubeCLI command %@ is unavailable. Install its component in Toolchains.";
 "core.cmake.missingToolchains" = "CMake did not return the selected compiler information.";
 "core.cube.invalidDirectory" = "The tool installation directory path cannot contain a colon.";
 "core.cube.makeUnavailable" = "System Make is unavailable. Unix Makefiles builds require Make.";
@@ -117,4 +117,4 @@
 "core.cube.opReadOptionBytes" = "Reading Option Bytes";
 "core.cube.optionBytesFailed" = "Failed to read Option Bytes: %@";
 "core.flash.invalidOptions" = "Select a supported SWD frequency and UART bootloader baud rate.";
-"core.cmake.invalidCacheDirectory" = "Tekmor's build cache directory is invalid.";
+"core.cmake.invalidCacheDirectory" = "Tekmor’s build cache directory is invalid.";

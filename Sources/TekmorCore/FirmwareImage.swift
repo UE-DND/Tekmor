@@ -85,7 +85,7 @@ public struct FirmwareImage: Sendable {
         TekmorLocalization.core(
           .init(
             "core.image.invalidFile",
-            defaultValue: "Select a non-empty regular firmware file up to 64 MiB.",
+            defaultValue: "Select a non-empty firmware file up to 64 MiB.",
             bundle: .atURL(Bundle.module.bundleURL))))
     }
     try self.init(

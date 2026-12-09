@@ -127,7 +127,7 @@ struct ProjectDetailView: View {
         Text(
           workspace.projectFolders.isEmpty
             ? l10n.tr(
-              .init("project.empty.add", defaultValue: "Add a CMake project folder to get started.")
+              .init("project.empty.add", defaultValue: "Add a CMake project to get started.")
             )
             : l10n.tr(
               .init("project.empty.select", defaultValue: "Select a project from the sidebar."))
@@ -156,8 +156,7 @@ struct ProjectDetailView: View {
         Text("·")
           .foregroundStyle(TekmorColor.textTertiary)
 
-        Button(l10n.tr(.init("project.empty.serialOnly", defaultValue: "Open Serial Monitor Only")))
-        {
+        Button(l10n.tr(.init("project.empty.serialOnly", defaultValue: "Open Serial Monitor"))) {
           workspace.showSerialMonitor()
         }
         .buttonStyle(TekmorFlatActionButtonStyle(tint: TekmorColor.primaryTonal, compact: true))
@@ -176,7 +175,7 @@ struct ProjectDetailView: View {
           workspace.selectSidebarItem(.tools)
         } label: {
           Label(
-            l10n.tr(.init("action.openTools", defaultValue: "Open Tools")),
+            l10n.tr(.init("action.openTools", defaultValue: "Open Toolchains")),
             systemImage: "shippingbox")
         }
         .buttonStyle(TekmorFlatActionButtonStyle(tint: TekmorColor.brand, compact: true))
@@ -257,9 +256,7 @@ struct ProjectDetailView: View {
         .help(
           workspace.programmerIssue ?? workspace.flashHardwareIssue
             ?? l10n.tr(
-              .init(
-                "help.flashArtifact",
-                defaultValue: "Flash this artifact (\(artifact.lastPathComponent))")))
+              .init("help.flashArtifact", defaultValue: "Flash \(artifact.lastPathComponent)")))
       }
     }
   }
@@ -391,10 +388,10 @@ private struct ProjectOutputHeaderAccessory: View {
           activeFill: TekmorColor.warningSubtle,
           compact: true)
       )
-      .help(l10n.tr(.init("help.onlyIssues", defaultValue: "Show only warning and error lines")))
+      .help(l10n.tr(.init("help.onlyIssues", defaultValue: "Show only warnings and errors")))
       .accessibilityRepresentation {
         Toggle(
-          l10n.tr(.init("help.onlyIssues", defaultValue: "Show only warning and error lines")),
+          l10n.tr(.init("help.onlyIssues", defaultValue: "Show only warnings and errors")),
           isOn: filterBinding)
       }
       .focused($focusedControl, equals: .filter)
@@ -559,7 +556,7 @@ private struct ProjectOutputHeaderAccessory: View {
           isOn: $workspace.showSerialLocalEcho)
       } else {
         Toggle(
-          l10n.tr(.init("help.onlyIssues", defaultValue: "Show only warning and error lines")),
+          l10n.tr(.init("help.onlyIssues", defaultValue: "Show only warnings and errors")),
           isOn: filterBinding)
       }
       Button(
@@ -763,12 +760,12 @@ private struct ProjectOutputPane: View {
       onlyIssues: workspace.output.logOnlyIssues,
       emptyIcon: "terminal",
       emptyTitle: l10n.tr(
-        .init("console.buildLog.emptyTitle", defaultValue: "Waiting for Build or Flash Output")),
+        .init("console.buildLog.emptyTitle", defaultValue: "No Build Output")),
       emptySubtitle: l10n.tr(
         workspace.project == nil
           ? .init(
             "console.buildLog.emptySubtitleStandalone",
-            defaultValue: "Output from flashing local firmware will appear here.")
+            defaultValue: "Flashing output will appear here.")
           : .init(
             "console.buildLog.emptySubtitleProject",
             defaultValue: "Press ⌘B to build, or ⌘R to build and flash.")),
@@ -838,12 +835,12 @@ private struct ProjectOutputPane: View {
           ? (workspace.serialSelectionIssue
             ?? l10n.tr(
               .init(
-                "console.serial.emptySubtitleSelect", defaultValue: "Select a serial device first.")
+                "console.serial.emptySubtitleSelect", defaultValue: "Select a serial port first.")
             ))
           : l10n.tr(
             .init(
               "console.serial.emptySubtitleConnect",
-              defaultValue: "Click “Listen” above to start receiving output."))),
+              defaultValue: "Click “Listen” to start receiving output."))),
       emptyActionTitle: emptyAction?.title,
       emptyAction: emptyAction?.action,
       onCopyAll: {
@@ -933,22 +930,22 @@ private struct ProjectTerminalHeaderAccessory: View {
               }
               .buttonStyle(TekmorIconButtonStyle(active: session.showsSearch))
               .accessibilityLabel(
-                l10n.tr(.init("console.searchTerminal", defaultValue: "Search terminal output"))
+                l10n.tr(.init("console.searchTerminal", defaultValue: "Find in Terminal"))
               )
               .help(
-                l10n.tr(.init("console.searchTerminal", defaultValue: "Search terminal output")))
+                l10n.tr(.init("console.searchTerminal", defaultValue: "Find in Terminal")))
             }
             if let terminal = session?.terminalView {
               Button {
                 outputSnapshot = terminal.outputSnapshot()
               } label: {
                 Label(
-                  l10n.tr(.init("terminal.readOutput", defaultValue: "Read Terminal Output…")),
+                  l10n.tr(.init("terminal.readOutput", defaultValue: "View Terminal Output…")),
                   systemImage: "doc.plaintext")
               }
               .labelStyle(.iconOnly)
               .buttonStyle(TekmorIconButtonStyle())
-              .help(l10n.tr(.init("terminal.readOutput", defaultValue: "Read Terminal Output…")))
+              .help(l10n.tr(.init("terminal.readOutput", defaultValue: "View Terminal Output…")))
             }
             if state != .idle {
               Button(action: workspace.startTerminalSession) {
@@ -966,14 +963,14 @@ private struct ProjectTerminalHeaderAccessory: View {
           Menu {
             if let session, session.terminalView != nil {
               Button(
-                l10n.tr(.init("console.searchTerminal", defaultValue: "Search terminal output"))
+                l10n.tr(.init("console.searchTerminal", defaultValue: "Find in Terminal"))
               ) {
                 toggleSearch(session)
               }
             }
             if let terminal = session?.terminalView {
               Button(
-                l10n.tr(.init("terminal.readOutput", defaultValue: "Read Terminal Output…"))
+                l10n.tr(.init("terminal.readOutput", defaultValue: "View Terminal Output…"))
               ) {
                 outputSnapshot = terminal.outputSnapshot()
               }

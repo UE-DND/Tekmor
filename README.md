@@ -4,7 +4,7 @@
 
 # Tekmor
 
-由 CubeCLI 驱动的 STM32 工具箱，macOS 原生
+由 CubeCLI 驱动的 STM32 工作台，macOS 原生
 
 ![mockup](.github/assets/mockup.png)
 

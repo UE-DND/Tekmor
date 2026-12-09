@@ -65,7 +65,7 @@ struct AppUpdateSettingsSection: View {
             .disabled(!updater.canRestart)
           } else if updater.canRetryQuit {
             Button(
-              l10n.tr(.init("settings.updates.retryQuit", defaultValue: "Try Restarting Again"))
+              l10n.tr(.init("settings.updates.retryQuit", defaultValue: "Retry Restart"))
             ) {
               updater.restart()
             }
@@ -81,7 +81,8 @@ struct AppUpdateSettingsSection: View {
     case .unavailable:
       status(
         .init(
-          "settings.updates.unavailable", defaultValue: "Updates are available in release builds."))
+          "settings.updates.unavailable",
+          defaultValue: "Updates are only available in release builds."))
     case .idle, .failed, .checking:
       if updater.sessionInProgress || updater.status == .checking {
         ProgressView(
@@ -140,7 +141,7 @@ struct AppUpdateSettingsSection: View {
     case .configuration:
       .init(
         "settings.updates.error.configuration",
-        defaultValue: "This build could not start the updater.")
+        defaultValue: "This build cannot start the updater.")
     case .check:
       .init("settings.updates.error.check", defaultValue: "Could not check for updates. Try again.")
     case .incompatible:
@@ -155,7 +156,7 @@ struct AppUpdateSettingsSection: View {
       .init(
         "settings.updates.error.location",
         defaultValue:
-          "Tekmor cannot update in this location. Move it to an Applications folder you can write to, then reopen it."
+          "Tekmor cannot update in this location. Move it to a writable Applications folder, then reopen it."
       )
     case .installation:
       .init(

@@ -214,11 +214,11 @@ final class Workspace {
       case .preparing: l10n.tr(.init("status.preparing", defaultValue: "Preparing"))
       case .cancelled: l10n.tr(.init("status.cancelled", defaultValue: "Cancelled"))
       case .failed: l10n.tr(.init("status.failed", defaultValue: "Task failed"))
-      case .toolsReady: l10n.tr(.init("status.toolsReady", defaultValue: "Tools ready"))
+      case .toolsReady: l10n.tr(.init("status.toolsReady", defaultValue: "Toolchains ready"))
       case .verifyingTools:
-        l10n.tr(.init("status.verifyingTools", defaultValue: "Checking Cube tools"))
+        l10n.tr(.init("status.verifyingTools", defaultValue: "Checking toolchains"))
       case .unavailableTools(let count):
-        l10n.tr(.init("status.unavailableTools", defaultValue: "Tools to install (\(count))"))
+        l10n.tr(.init("status.unavailableTools", defaultValue: "\(count) missing components"))
       case .installingTool(let name):
         l10n.tr(.init("status.installingTool", defaultValue: "Installing \(name)"))
       case .toolInstalled(let name):
@@ -245,20 +245,20 @@ final class Workspace {
       case .verifiedResetting:
         l10n.tr(.init("status.verifiedResetting", defaultValue: "Verified, resetting target"))
       case .flashingUART:
-        l10n.tr(.init("status.flashingUART", defaultValue: "Flashing & verifying via UART"))
+        l10n.tr(.init("status.flashingUART", defaultValue: "Flashing via UART"))
       case .flashingSWD:
-        l10n.tr(.init("status.flashingSWD", defaultValue: "Flashing & verifying via SWD"))
+        l10n.tr(.init("status.flashingSWD", defaultValue: "Flashing via SWD"))
       case .verifiedNeedsReset:
         l10n.tr(
           .init(
-            "status.verifiedNeedsReset", defaultValue: "Flashed & verified · manual reset required")
+            "status.verifiedNeedsReset", defaultValue: "Flashed · Manual reset required")
         )
       case .verifiedAndReset:
-        l10n.tr(.init("status.verifiedAndReset", defaultValue: "Flashed, verified & reset"))
+        l10n.tr(.init("status.verifiedAndReset", defaultValue: "Flashed and reset"))
       case .startingApplication:
         l10n.tr(.init("status.startingApplication", defaultValue: "Starting the UART application"))
       case .verifiedAndStarted:
-        l10n.tr(.init("status.verifiedAndStarted", defaultValue: "Flashed, verified & started"))
+        l10n.tr(.init("status.verifiedAndStarted", defaultValue: "Flashed and started"))
       case .resettingTarget:
         l10n.tr(.init("status.resettingTarget", defaultValue: "Resetting target"))
       case .targetReset:
@@ -616,7 +616,7 @@ final class Workspace {
       defaults.string(forKey: "toolDirectory")
       .map { URL(filePath: $0, directoryHint: .isDirectory) } ?? CubeInstallation.defaultDirectory
 
-    buildToolsIssue = l10n.tr(.init("tools.checking", defaultValue: "Checking tools…"))
+    buildToolsIssue = l10n.tr(.init("tools.checking", defaultValue: "Checking toolchains…"))
     programmerIssue = buildToolsIssue
     configuration.flash = initialFlash
     configuration.serial.baud = initialBaud
@@ -927,7 +927,7 @@ final class Workspace {
             .init(
               "error.noCMakeLists",
               defaultValue:
-                "No CMakeLists.txt found in the selected directory. Choose the project root.")))
+                "No CMakeLists.txt found in the selected folder. Choose the project root.")))
       }
       if let oldPath, oldPath != url.path,
         let index = projectFolders.firstIndex(where: { $0.path == oldPath })
@@ -1060,7 +1060,7 @@ final class Workspace {
     guard canStartAction, projectFolders.contains(where: { $0.path == oldPath }) else { return }
     chooseDirectory(
       title: l10n.tr(
-        .init("panel.relocateProject", defaultValue: "Locate moved project folder"))
+        .init("panel.relocateProject", defaultValue: "Locate project folder"))
     ) { url in
       self.relocateProject(oldPath, to: url)
     }
@@ -1135,7 +1135,7 @@ final class Workspace {
         l10n.tr(
           .init(
             "error.projectFolderMissing",
-            defaultValue: "Project folder not found on disk. Locate or remove it from the sidebar.")
+            defaultValue: "Project folder not found. Locate or remove it from the sidebar.")
         ))
       return
     }
@@ -1293,7 +1293,7 @@ final class Workspace {
     dialog.message = l10n.tr(
       .init(
         "panel.dumpFlash",
-        defaultValue: "Choose a .bin or .hex destination for the target Flash backup"))
+        defaultValue: "Choose where to save the Flash backup (.bin or .hex)"))
     chooseFile(using: dialog) { destination in
       self.start(.dumpFlash(destination), targetConnection: connection)
     }
@@ -2011,7 +2011,8 @@ final class Workspace {
       do {
         guard let cli = self.cubeCLI else {
           throw TekmorError(
-            self.l10n.tr(.init("cube.installInTools", defaultValue: "Install CubeCLI in Tools.")))
+            self.l10n.tr(
+              .init("cube.installInTools", defaultValue: "Install STM32CubeCLI in Toolchains.")))
         }
         let info = try await CubeProgrammer(cli: cli).read(
           connection, options: options, log: self.logger(token: self.operationID))
@@ -2298,7 +2299,7 @@ final class Workspace {
     cubeRefreshID = token
     loadingCube = true
     programmerAvailable = false
-    buildToolsIssue = l10n.tr(.init("tools.checking", defaultValue: "Checking tools…"))
+    buildToolsIssue = l10n.tr(.init("tools.checking", defaultValue: "Checking toolchains…"))
     programmerIssue = buildToolsIssue
     defer {
       if cubeRefreshID == token {
@@ -2335,7 +2336,7 @@ final class Workspace {
       buildBundleRows = CubeCLI.defaultBuildBundles
       programmerBundleRows = CubeCLI.defaultProgrammerBundles
       buildToolsIssue = l10n.tr(
-        .init("cube.installInTools", defaultValue: "Install CubeCLI in Tools."))
+        .init("cube.installInTools", defaultValue: "Install STM32CubeCLI in Toolchains."))
       programmerIssue = buildToolsIssue
     }
     scheduleChipRead()
@@ -2859,7 +2860,7 @@ final class Workspace {
   private func requireCube() throws -> CubeCLI {
     guard let cli = cubeCLI else {
       throw TekmorError(
-        l10n.tr(.init("cube.installInTools", defaultValue: "Install CubeCLI in Tools.")))
+        l10n.tr(.init("cube.installInTools", defaultValue: "Install STM32CubeCLI in Toolchains.")))
     }
     return cli
   }

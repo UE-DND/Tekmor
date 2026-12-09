@@ -124,7 +124,7 @@ extension CubeCLI {
         .init(
           "core.cube.missingBuildBundles",
           defaultValue:
-            "Prepare the missing build bundles in Tools: \(missingBuild.joined(separator: ", ")).",
+            "Install the missing build components in Toolchains: \(missingBuild.joined(separator: ", ")).",
           bundle: .atURL(Bundle.module.bundleURL)))
     } else if !build.contains(where: { $0.name == "cmake" && $0.installed })
       || !build.contains(where: { $0.name == "gnu-tools-for-stm32" && $0.installed })
@@ -133,7 +133,7 @@ extension CubeCLI {
         .init(
           "core.cube.missingCompilerBundles",
           defaultValue:
-            "This build requires CMake and a Cube-managed compiler bundle. Prepare them in Tools.",
+            "This project requires CMake and the ARM GCC toolchain. Install them in Toolchains.",
           bundle: .atURL(Bundle.module.bundleURL)))
     } else {
       buildIssue = try await validateInstalledBuildBundles(build)
@@ -144,7 +144,7 @@ extension CubeCLI {
       ? TekmorLocalization.core(
         .init(
           "core.cube.missingProgrammerBundle",
-          defaultValue: "Prepare the programmer bundle in Tools.",
+          defaultValue: "Install STM32CubeProgrammer in Toolchains.",
           bundle: .atURL(Bundle.module.bundleURL)))
       : try await commandIssue(Self.programmerBundleName)
 
@@ -162,14 +162,14 @@ extension CubeCLI {
         TekmorLocalization.core(
           .init(
             "core.cube.unsupportedBundle",
-            defaultValue: "Unsupported CubeCLI bundle \"\(name)\".",
+            defaultValue: "Unsupported CubeCLI component “\(name)”.",
             bundle: .atURL(Bundle.module.bundleURL))))
     }
     let result = try await run(["bundle", "install", name, "--yes"], log: log)
     try result.requireSuccess(
       TekmorLocalization.core(
         .init(
-          "core.cube.opInstallBundle", defaultValue: "Installing bundle \(name)",
+          "core.cube.opInstallBundle", defaultValue: "Installing component \(name)",
           bundle: .atURL(Bundle.module.bundleURL))))
     if name == Self.programmerBundleName {
       _ = try await resolve(Self.programmerBundleName)
@@ -181,7 +181,7 @@ extension CubeCLI {
         TekmorLocalization.core(
           .init(
             "core.cube.missingBuildBundles",
-            defaultValue: "Prepare the missing build bundles in Tools: \(name).",
+            defaultValue: "Install the missing build components in Toolchains: \(name).",
             bundle: .atURL(Bundle.module.bundleURL))))
     }
     if let issue = try await validateInstalledBuildBundle(bundle) {
@@ -197,7 +197,7 @@ extension CubeCLI {
     try result.requireSuccess(
       TekmorLocalization.core(
         .init(
-          "core.cube.opPrepareBuild", defaultValue: "Preparing build bundles",
+          "core.cube.opPrepareBuild", defaultValue: "Preparing build components",
           bundle: .atURL(Bundle.module.bundleURL))))
     let status = try await toolStatus()
     if let issue = status.buildIssue { throw TekmorError(issue) }
@@ -210,7 +210,7 @@ extension CubeCLI {
     try result.requireSuccess(
       TekmorLocalization.core(
         .init(
-          "core.cube.opPrepareProgrammer", defaultValue: "Preparing the programmer bundle",
+          "core.cube.opPrepareProgrammer", defaultValue: "Preparing the programmer component",
           bundle: .atURL(Bundle.module.bundleURL))))
     _ = try await resolve(Self.programmerBundleName)
   }
@@ -224,7 +224,7 @@ extension CubeCLI {
     try result.requireSuccess(
       TekmorLocalization.core(
         .init(
-          "core.cube.opPrepareAll", defaultValue: "Preparing required bundles",
+          "core.cube.opPrepareAll", defaultValue: "Preparing required components",
           bundle: .atURL(Bundle.module.bundleURL))))
     let status = try await toolStatus()
     if let issue = status.buildIssue ?? status.programmerIssue { throw TekmorError(issue) }
@@ -315,7 +315,7 @@ extension CubeCLI {
           .init(
             "core.cube.compilerUnavailable",
             defaultValue:
-              "The Cube-managed GCC compiler is unavailable. Prepare build tools again.",
+              "ARM GCC toolchain is unavailable. Reinstall build components in Toolchains.",
             bundle: .atURL(Bundle.module.bundleURL)))
       }
       return nil
@@ -331,7 +331,7 @@ extension CubeCLI {
     try result.requireSuccess(
       TekmorLocalization.core(
         .init(
-          "core.cube.opListBundles", defaultValue: "Listing installed bundles",
+          "core.cube.opListBundles", defaultValue: "Listing installed components",
           bundle: .atURL(Bundle.module.bundleURL))))
     let entries = try JSONDecoder().decode([InstalledBundle].self, from: Data(result.output.utf8))
     return try entries.filter { Self.supportsPlatform($0.details.platform) }.map { entry in
@@ -341,7 +341,7 @@ extension CubeCLI {
           TekmorLocalization.core(
             .init(
               "core.cube.invalidBundleInfo",
-              defaultValue: "CubeCLI returned invalid installed bundle information.",
+              defaultValue: "CubeCLI returned invalid component information.",
               bundle: .atURL(Bundle.module.bundleURL))))
       }
       return CubeBundle(
@@ -363,7 +363,8 @@ extension CubeCLI {
         return TekmorLocalization.core(
           .init(
             "core.cube.commandUnavailable",
-            defaultValue: "CubeCLI command \(command) is unavailable. Prepare its bundle in Tools.",
+            defaultValue:
+              "CubeCLI command \(command) is unavailable. Install its component in Toolchains.",
             bundle: .atURL(Bundle.module.bundleURL)))
       }
       return nil

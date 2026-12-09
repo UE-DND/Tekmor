@@ -18,7 +18,7 @@ struct ProjectInspectorView: View {
         } else {
           VStack(alignment: .leading, spacing: 6) {
             sectionTitle(
-              l10n.tr(.init("inspector.recentArtifact", defaultValue: "Latest Firmware Artifact")))
+              l10n.tr(.init("inspector.recentArtifact", defaultValue: "Latest Firmware")))
             Text(
               l10n.tr(
                 .init(
@@ -93,13 +93,13 @@ struct ProjectInspectorView: View {
     VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: 4) {
         sectionTitle(
-          l10n.tr(.init("inspector.recentArtifact", defaultValue: "Latest Firmware Artifact")))
+          l10n.tr(.init("inspector.recentArtifact", defaultValue: "Latest Firmware")))
         Spacer()
         Menu {
           Button(l10n.tr(.init("action.exportHEX", defaultValue: "Export as Intel HEX (.hex)…"))) {
             workspace.exportArtifact(as: .hex)
           }
-          Button(l10n.tr(.init("action.exportBIN", defaultValue: "Export as Raw Binary (.bin)…"))) {
+          Button(l10n.tr(.init("action.exportBIN", defaultValue: "Export as Binary (.bin)…"))) {
             workspace.exportArtifact(as: .bin)
           }
         } label: {
@@ -135,7 +135,7 @@ struct ProjectInspectorView: View {
         LabeledContent(
           l10n.tr(
             workspace.firmwareRAMBytes != nil && workspace.firmwareFlashBytes != nil
-              ? .init("inspector.flashLoad", defaultValue: "Flash Load")
+              ? .init("inspector.flashLoad", defaultValue: "Flash Usage")
               : .init("inspector.firmwareData", defaultValue: "Firmware Data"))
         ) {
           HStack(spacing: 5) {

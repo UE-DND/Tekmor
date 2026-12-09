@@ -249,7 +249,7 @@ struct StatusBarView: View {
     if let issue = workspace.buildToolsIssue {
       return ReadinessGuidance(
         text: l10n.tr(
-          .init("statusBar.guidance.installBuildTools", defaultValue: "Build tools required")),
+          .init("statusBar.guidance.installBuildTools", defaultValue: "Install Build Tools")),
         help: issue,
         action: { workspace.selectSidebarItem(.tools) }
       )
@@ -260,11 +260,11 @@ struct StatusBarView: View {
     {
       return ReadinessGuidance(
         text: l10n.tr(
-          .init("statusBar.guidance.selectToolchain", defaultValue: "Select CMake toolchain file")),
+          .init("statusBar.guidance.selectToolchain", defaultValue: "Select Toolchain File")),
         help: l10n.tr(
           .init(
             "help.guidance.selectToolchain",
-            defaultValue: "Open Inspector to choose a CMake toolchain file")),
+            defaultValue: "Open Inspector to select a CMake toolchain file")),
         action: { workspace.showInspector = true }
       )
     }
@@ -272,7 +272,7 @@ struct StatusBarView: View {
     if workspace.targets.isEmpty {
       return ReadinessGuidance(
         text: l10n.tr(
-          .init("statusBar.guidance.loadTargets", defaultValue: "Load firmware targets")),
+          .init("statusBar.guidance.loadTargets", defaultValue: "Load Targets")),
         help: l10n.tr(
           .init(
             "help.guidance.loadTargets",
@@ -292,7 +292,7 @@ struct StatusBarView: View {
     if let issue = workspace.programmerIssue {
       return ReadinessGuidance(
         text: l10n.tr(
-          .init("statusBar.guidance.installProgrammer", defaultValue: "Programmer tool required")),
+          .init("statusBar.guidance.installProgrammer", defaultValue: "Install Programmer")),
         help: issue,
         action: { workspace.selectSidebarItem(.tools) }
       )
@@ -302,13 +302,13 @@ struct StatusBarView: View {
       let text: String
       if workspace.configuration.flash == .uart && workspace.selectedFlashSerial == nil {
         text = l10n.tr(
-          .init("statusBar.guidance.selectFlashPort", defaultValue: "Select UART flash port"))
+          .init("statusBar.guidance.selectFlashPort", defaultValue: "Select UART Flash Port"))
       } else if workspace.configuration.flash == .swd && workspace.probes.isEmpty {
         text = l10n.tr(
-          .init("statusBar.guidance.connectProbe", defaultValue: "Connect ST-LINK probe"))
+          .init("statusBar.guidance.connectProbe", defaultValue: "Connect ST-LINK"))
       } else if workspace.configuration.flash == .dfu && workspace.dfuDevices.isEmpty {
         text = l10n.tr(
-          .init("statusBar.guidance.connectDFU", defaultValue: "Connect USB DFU device"))
+          .init("statusBar.guidance.connectDFU", defaultValue: "Connect USB DFU"))
       } else {
         text = issue
       }
@@ -459,10 +459,10 @@ struct StatusBarView: View {
         reconnecting
           ? .init(
             "statusBar.serialReconnectingHelp",
-            defaultValue: "Waiting to reconnect serial port — click to open Serial Monitor")
+            defaultValue: "Waiting to reconnect. Click to open Serial Monitor.")
           : .init(
             "statusBar.serialBackgroundHelp",
-            defaultValue: "Listening in background — click to open Serial Monitor")))
+            defaultValue: "Listening in background. Click to open Serial Monitor.")))
   }
 
   private var outputMetrics: some View {

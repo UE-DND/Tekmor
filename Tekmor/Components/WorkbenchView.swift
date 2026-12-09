@@ -258,13 +258,13 @@ private struct WorkbenchGroupView<HeaderAccessory: View, Content: View>: View {
     }
     if let resizeTarget {
       Menu(l10n.tr(.init("workbench.resizeSplit", defaultValue: "Resize Split"))) {
-        Button(l10n.tr(.init("workbench.enlargePane", defaultValue: "Make This Pane Larger"))) {
+        Button(l10n.tr(.init("workbench.enlargePane", defaultValue: "Enlarge Pane"))) {
           resize(resizeTarget, by: 0.1)
         }
-        Button(l10n.tr(.init("workbench.shrinkPane", defaultValue: "Make This Pane Smaller"))) {
+        Button(l10n.tr(.init("workbench.shrinkPane", defaultValue: "Shrink Pane"))) {
           resize(resizeTarget, by: -0.1)
         }
-        Button(l10n.tr(.init("workbench.equalPanes", defaultValue: "Make Panes Equal"))) {
+        Button(l10n.tr(.init("workbench.equalPanes", defaultValue: "Equalize Panes"))) {
           workspace.resizeConsoleSplit(resizeTarget.split.id, fraction: 0.5)
         }
       }

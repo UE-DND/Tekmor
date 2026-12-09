@@ -1,7 +1,7 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "·" : {
+    "%@ / %@" : {
       "shouldTranslate" : false
     },
     "%@ · %@" : {
@@ -13,9 +13,6 @@
           }
         }
       }
-    },
-    "%@ / %@" : {
-      "shouldTranslate" : false
     },
     "%lld bps" : {
       "shouldTranslate" : false
@@ -46,23 +43,6 @@
         }
       }
     },
-    "accessibility.completed" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Completed"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已完成"
-          }
-        }
-      }
-    },
     "accessibility.connected" : {
       "localizations" : {
         "en" : {
@@ -75,23 +55,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "监听中"
-          }
-        }
-      }
-    },
-    "accessibility.failed" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Failed"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "失败"
           }
         }
       }
@@ -124,23 +87,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "进行中"
-          }
-        }
-      }
-    },
-    "accessibility.pending" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pending"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "待运行"
           }
         }
       }
@@ -214,7 +160,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Backup Flash…"
+            "value" : "Back Up Flash…"
           }
         },
         "zh-Hans" : {
@@ -273,6 +219,22 @@
         }
       }
     },
+    "action.cancelTask" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel Task"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消任务"
+          }
+        }
+      }
+    },
     "action.changeDirectory" : {
       "localizations" : {
         "en" : {
@@ -284,7 +246,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "更改目录…"
+            "value" : "更改…"
           }
         }
       }
@@ -294,13 +256,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Clear Project Build Cache"
+            "value" : "Clear Build Cache"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "清理项目构建缓存"
+            "value" : "清理构建缓存"
           }
         }
       }
@@ -316,7 +278,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "清空当前输出"
+            "value" : "清空输出"
           }
         }
       }
@@ -348,7 +310,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "关闭当前工程"
+            "value" : "关闭项目"
           }
         }
       }
@@ -365,23 +327,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "监听"
-          }
-        }
-      }
-    },
-    "action.continue" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Continue"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "继续"
           }
         }
       }
@@ -487,13 +432,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Export as Raw Binary (.bin)…"
+            "value" : "Export as Binary (.bin)…"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "导出为纯二进制 (.bin)…"
+            "value" : "导出为 BIN (.bin)…"
           }
         }
       }
@@ -583,13 +528,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Flash Last Artifact"
+            "value" : "Flash Last Build"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "烧录上次构建产物"
+            "value" : "烧录上次构建"
           }
         }
       }
@@ -637,7 +582,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "重新定位文件夹…"
+            "value" : "定位文件夹…"
           }
         }
       }
@@ -696,13 +641,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Open Tools"
+            "value" : "Open Toolchains"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "打开工具"
+            "value" : "打开工具链"
           }
         }
       }
@@ -782,7 +727,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "刷新硬件设备"
+            "value" : "刷新设备"
           }
         }
       }
@@ -793,13 +738,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Refresh Tools"
+            "value" : "Refresh Toolchains"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "刷新工具"
+            "value" : "刷新工具链"
           }
         }
       }
@@ -815,7 +760,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "从侧栏移除"
+            "value" : "从边栏移除"
           }
         }
       }
@@ -911,7 +856,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在访达中显示工程"
+            "value" : "在访达中显示项目"
           }
         }
       }
@@ -927,7 +872,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "搜索当前输出"
+            "value" : "在输出中查找"
           }
         }
       }
@@ -959,7 +904,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "分屏显示日志与串口"
+            "value" : "分屏显示日志和串口"
           }
         }
       }
@@ -1130,13 +1075,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Prepare the programming tools in Tools."
+            "value" : "Install STM32CubeProgrammer in Toolchains."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请在工具页准备烧录工具。"
+            "value" : "请在工具链中安装 STM32CubeProgrammer。"
           }
         }
       }
@@ -1162,13 +1107,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Output from flashing local firmware will appear here."
+            "value" : "Flashing output will appear here."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "烧录本地固件时的输出将显示在此处。"
+            "value" : "烧录固件的输出会显示在这里。"
           }
         }
       }
@@ -1178,13 +1123,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Waiting for Build or Flash Output"
+            "value" : "No Build Output"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "等待构建或烧录输出"
+            "value" : "暂无构建输出"
           }
         }
       }
@@ -1429,57 +1374,6 @@
         }
       }
     },
-    "console.noMatches" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No Matching Lines"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "没有匹配的日志行"
-          }
-        }
-      }
-    },
-    "console.noMatchesHint" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Try a different search query."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "尝试调整搜索关键字。"
-          }
-        }
-      }
-    },
-    "console.noMatchesHintWithIssues" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Try a different search query or turn off \"Issues\"."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "尝试调整搜索关键字或关闭「仅看问题」。"
-          }
-        }
-      }
-    },
     "console.noMatchingLines" : {
       "localizations" : {
         "en" : {
@@ -1507,7 +1401,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "仅看问题 (%lld)"
+            "value" : "仅看问题（%lld）"
           }
         }
       }
@@ -1629,13 +1523,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Search terminal output"
+            "value" : "Find in Terminal"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "搜索终端输出"
+            "value" : "在终端中查找"
           }
         }
       }
@@ -1661,13 +1555,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Click “Listen” above to start receiving output."
+            "value" : "Click “Listen” to start receiving output."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "点击上方「监听」开始接收输出。"
+            "value" : "点击“监听”开始接收输出。"
           }
         }
       }
@@ -1693,13 +1587,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Select a serial device first."
+            "value" : "Select a serial port first."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "先选择一个串口设备。"
+            "value" : "请先选择串口。"
           }
         }
       }
@@ -1770,13 +1664,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Install CubeCLI in Tools."
+            "value" : "Install STM32CubeCLI in Toolchains."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请在工具页安装 CubeCLI。"
+            "value" : "请在工具链中安装 STM32CubeCLI。"
           }
         }
       }
@@ -1818,13 +1712,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Open Tools"
+            "value" : "Open Toolchains"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "打开工具"
+            "value" : "打开工具链"
           }
         }
       }
@@ -1889,7 +1783,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "选用探针"
+            "value" : "选择探针"
           }
         }
       }
@@ -1963,13 +1857,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No STM32 USB DFU devices detected (BOOT0 high / USB bootloader mode, VID 0x0483 PID 0xDF11)."
+            "value" : "No STM32 USB DFU devices detected (BOOT0 high, USB bootloader mode)."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "未检测到 STM32 USB DFU 设备（需将 BOOT0 拉高进入 USB Bootloader 模式，VID 0x0483 PID 0xDF11）。"
+            "value" : "未检测到 STM32 USB DFU 设备（需将 BOOT0 拉高以进入 USB Bootloader 模式）。"
           }
         }
       }
@@ -1980,13 +1874,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No USB serial devices detected. Connect a USB-to-serial adapter with voltage levels suitable for your board."
+            "value" : "No USB serial ports detected."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "未检测到 USB 串口设备。请连接电平适合目标板的 USB 转串口模块。"
+            "value" : "未检测到 USB 串口。"
           }
         }
       }
@@ -1996,13 +1890,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No ST-LINK debug probes detected (required for SWD flashing only)."
+            "value" : "No ST-LINK probes detected (only required for SWD flashing)."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "未检测到 ST-LINK 调试探针（仅 SWD 烧录需要）。"
+            "value" : "未检测到 ST-LINK 探针（仅 SWD 烧录需要）。"
           }
         }
       }
@@ -2263,7 +2157,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "未读到 Flash 容量"
+            "value" : "未知 Flash 容量"
           }
         }
       }
@@ -2273,13 +2167,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Multiple STM32 USB DFU devices detected. Keep only the target board connected before DFU flashing."
+            "value" : "Multiple USB DFU devices detected. Keep only the target board connected before flashing."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "检测到多个 STM32 USB DFU 设备。DFU 烧录前请只保留目标开发板连接。"
+            "value" : "检测到多个 USB DFU 设备。烧录前请只连接目标开发板。"
           }
         }
       }
@@ -2289,13 +2183,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Multiple ST-LINK probes detected. Keep only the target probe connected before SWD flashing."
+            "value" : "Multiple ST-LINK probes detected. Keep only the target probe connected before flashing."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "检测到多个 ST-LINK 探针。SWD 烧录前请仅保留一台目标探针连接。"
+            "value" : "检测到多个 ST-LINK 探针。烧录前请只连接目标探针。"
           }
         }
       }
@@ -2340,13 +2234,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No CMakeLists.txt found in the selected directory. Choose the project root."
+            "value" : "No CMakeLists.txt found in the selected folder. Choose the project root."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "所选目录没有 CMakeLists.txt。请选择工程根目录。"
+            "value" : "所选目录中没有 CMakeLists.txt。请选择项目根目录。"
           }
         }
       }
@@ -2356,30 +2250,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Project folder not found on disk. Locate or remove it from the sidebar."
+            "value" : "Project folder not found. Locate or remove it from the sidebar."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "磁盘上找不到该项目文件夹。请从侧边栏重新定位或移除。"
-          }
-        }
-      }
-    },
-    "error.selectFlashSTLink" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select an ST-LINK probe for flashing."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请选择用于烧录的 ST-LINK。"
+            "value" : "找不到该项目文件夹。请在边栏中定位或移除。"
           }
         }
       }
@@ -2400,35 +2277,18 @@
         }
       }
     },
-    "error.selectUARTSerial" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select a serial port for UART flashing."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请选择用于 UART 烧录的串口。"
-          }
-        }
-      }
-    },
     "help.buildAndFlash" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Build, flash, verify firmware, and reset the target (⌘R)"
+            "value" : "Build, flash, and reset target (⌘R)"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "构建固件、烧录校验并复位目标 (⌘R)"
+            "value" : "构建、烧录并复位目标（⌘R）"
           }
         }
       }
@@ -2444,7 +2304,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "仅编译 ELF (⌘B)"
+            "value" : "仅构建 ELF（⌘B）"
           }
         }
       }
@@ -2492,7 +2352,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "清空输出 (⌘K)"
+            "value" : "清空输出（⌘K）"
           }
         }
       }
@@ -2614,13 +2474,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Flash this artifact (%@)"
+            "value" : "Flash %@"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "烧录此产物 (%@)"
+            "value" : "烧录 %@"
           }
         }
       }
@@ -2637,23 +2497,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "烧录 ELF、HEX 或 BIN 文件"
-          }
-        }
-      }
-    },
-    "help.framingConnected" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Stop listening to change port settings"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "停止监听后可更改串口参数"
           }
         }
       }
@@ -2695,13 +2538,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Open Inspector to choose a CMake toolchain file"
+            "value" : "Open Inspector to select a CMake toolchain file"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "打开右侧检查器以选择 CMake 工具链文件"
+            "value" : "打开检查器选择 CMake 工具链文件"
           }
         }
       }
@@ -2717,7 +2560,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "隐藏配置检查器 (⌘⌥I)"
+            "value" : "隐藏检查器（⌘⌥I）"
           }
         }
       }
@@ -2744,13 +2587,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Install all missing STM32CubeCLI and required tool bundles"
+            "value" : "Install STM32CubeCLI and missing components"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "安装所有缺失的 STM32CubeCLI 及所需工具包"
+            "value" : "安装 STM32CubeCLI 及缺失组件"
           }
         }
       }
@@ -2760,13 +2603,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Show only warning and error lines"
+            "value" : "Show only warnings and errors"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "仅筛选警告和错误日志行"
+            "value" : "仅显示警告和错误"
           }
         }
       }
@@ -2782,7 +2625,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "打开硬件设备"
+            "value" : "打开设备"
           }
         }
       }
@@ -2825,13 +2668,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Check installed STM32 tools now"
+            "value" : "Check installed toolchains"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "立即检查已安装的 STM32 工具状态"
+            "value" : "检查已安装的工具链"
           }
         }
       }
@@ -2857,13 +2700,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Scan for hardware devices now"
+            "value" : "Refresh connected devices"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "立即扫描硬件设备"
+            "value" : "刷新已连接设备"
           }
         }
       }
@@ -2912,7 +2755,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "设备 (⌘3)"
+            "value" : "设备（⌘3）"
           }
         }
       }
@@ -2928,7 +2771,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "显示配置检查器 (⌘⌥I)"
+            "value" : "显示检查器（⌘⌥I）"
           }
         }
       }
@@ -2976,7 +2819,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "工具链 (⌘4)"
+            "value" : "工具链（⌘4）"
           }
         }
       }
@@ -3085,13 +2928,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Flash Load"
+            "value" : "Flash Usage"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Flash 装载量"
+            "value" : "Flash 占用"
           }
         }
       }
@@ -3118,13 +2961,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Latest Firmware Artifact"
+            "value" : "Latest Firmware"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "最近固件产物"
+            "value" : "最近固件"
           }
         }
       }
@@ -3140,7 +2983,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ELF 各节用量"
+            "value" : "ELF 节大小"
           }
         }
       }
@@ -3156,7 +2999,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "为未使用预设的工程选择工具链文件"
+            "value" : "为未使用预设的项目选择工具链文件"
           }
         }
       }
@@ -3172,7 +3015,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "选择工程内的 .cmake 文件…"
+            "value" : "选择项目内的 .cmake 文件…"
           }
         }
       }
@@ -3353,23 +3196,6 @@
         }
       }
     },
-    "issue.stopListeningBeforeFlash" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Stop listening before flashing"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请先停止监听再烧录"
-          }
-        }
-      }
-    },
     "language.system" : {
       "localizations" : {
         "en" : {
@@ -3461,24 +3287,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "工程"
-          }
-        }
-      }
-    },
-    "menu.view" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Navigate"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "视图"
+            "value" : "项目"
           }
         }
       }
@@ -3558,7 +3367,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已自动切换烧录方式为 USB DFU"
+            "value" : "已自动切换为 USB DFU 烧录"
           }
         }
       }
@@ -3574,7 +3383,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已自动切换至 ST-LINK / SWD 烧录"
+            "value" : "已自动切换为 ST-LINK / SWD 烧录"
           }
         }
       }
@@ -3590,7 +3399,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已自动切换至 UART 烧录"
+            "value" : "已自动切换为 UART 烧录"
           }
         }
       }
@@ -3622,7 +3431,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已复制全部构建日志"
+            "value" : "已复制构建日志"
           }
         }
       }
@@ -3718,7 +3527,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已复制全部串口输出"
+            "value" : "已复制串口输出"
           }
         }
       }
@@ -3798,7 +3607,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "RDP 等级 0（%@）— 未开启读保护"
+            "value" : "RDP 等级 0（%@）：未开启读保护"
           }
         }
       }
@@ -3814,7 +3623,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "RDP 等级 1（%@）— Flash 读取与烧录已锁定，需先解除读保护"
+            "value" : "RDP 等级 1（%@）：Flash 读取与烧录已锁定，需先解除读保护"
           }
         }
       }
@@ -3830,7 +3639,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "RDP 等级 2（%@）— 芯片已永久锁定"
+            "value" : "RDP 等级 2（%@）：芯片已永久锁定"
           }
         }
       }
@@ -3846,7 +3655,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "RDP 等级 0.5（%@）— 仅允许调试非安全域"
+            "value" : "RDP 等级 0.5（%@）：仅允许调试非安全域"
           }
         }
       }
@@ -3974,7 +3783,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "选择工程内的 CMake 工具链文件"
+            "value" : "选择项目内的 CMake 工具链文件"
           }
         }
       }
@@ -4000,13 +3809,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Choose a .bin or .hex destination for the target Flash backup"
+            "value" : "Choose where to save the Flash backup (.bin or .hex)"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "选择目标芯片 Flash 备份的 .bin 或 .hex 保存位置"
+            "value" : "选择 Flash 备份（.bin 或 .hex）的存储位置"
           }
         }
       }
@@ -4022,7 +3831,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "打开包含 CMakeLists.txt 的工程"
+            "value" : "打开包含 CMakeLists.txt 的项目"
           }
         }
       }
@@ -4032,13 +3841,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Locate moved project folder"
+            "value" : "Locate project folder"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "重新定位移动后的项目文件夹"
+            "value" : "定位项目文件夹"
           }
         }
       }
@@ -4048,13 +3857,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Add a CMake project folder to get started."
+            "value" : "Add a CMake project to get started."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "添加一个 CMake 项目文件夹以开始。"
+            "value" : "添加一个 CMake 项目以开始。"
           }
         }
       }
@@ -4070,7 +3879,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "从侧栏选择一个项目。"
+            "value" : "从边栏选择一个项目。"
           }
         }
       }
@@ -4080,13 +3889,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Open Serial Monitor Only"
+            "value" : "Open Serial Monitor"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "仅打开串口监视器"
+            "value" : "打开串口监视器"
           }
         }
       }
@@ -4247,7 +4056,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "偶校验 (E)"
+            "value" : "偶校验（E）"
           }
         }
       }
@@ -4263,7 +4072,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "无校验 (N)"
+            "value" : "无校验（N）"
           }
         }
       }
@@ -4279,7 +4088,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "奇校验 (O)"
+            "value" : "奇校验（O）"
           }
         }
       }
@@ -4444,23 +4253,6 @@
         }
       }
     },
-    "quickbar.probeDetected" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ Detected"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 已检测到"
-          }
-        }
-      }
-    },
     "quickbar.selectFlashPort" : {
       "localizations" : {
         "en" : {
@@ -4472,7 +4264,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请选择烧录端口"
+            "value" : "选择烧录串口"
           }
         }
       }
@@ -4488,24 +4280,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "未检测到 USB 串口设备"
-          }
-        }
-      }
-    },
-    "quickbar.serial.label" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Port"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "串口"
+            "value" : "未检测到 USB 串口"
           }
         }
       }
@@ -4649,7 +4424,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "复位下连接 (UR)"
+            "value" : "复位下连接（UR）"
           }
         }
       }
@@ -4659,13 +4434,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Discovering targets…"
+            "value" : "Loading targets…"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在探测项目目标…"
+            "value" : "正在加载目标…"
           }
         }
       }
@@ -4697,7 +4472,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "尚未读取目标"
+            "value" : "尚未加载目标"
           }
         }
       }
@@ -4723,13 +4498,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Reload Executable Targets"
+            "value" : "Reload Targets"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "读取可执行目标"
+            "value" : "重新加载目标"
           }
         }
       }
@@ -4810,40 +4585,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "输入串口指令"
-          }
-        }
-      }
-    },
-    "serial.connected" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Listening"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "监听中"
-          }
-        }
-      }
-    },
-    "serial.disconnected" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Not Listening"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未监听"
           }
         }
       }
@@ -4987,7 +4728,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "输入指令或选择换行符后发送"
+            "value" : "输入指令或选择行尾符后发送"
           }
         }
       }
@@ -5003,7 +4744,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "发送指令 (Return)"
+            "value" : "发送指令（Return）"
           }
         }
       }
@@ -5020,38 +4761,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "串口设置"
-          }
-        }
-      }
-    },
-    "serial.unreadableText" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Garbled data. Check serial settings."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "收到乱码，请检查串口设置。"
-          }
-        }
-      }
-    },
-    "serial.viewHEX" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "View HEX"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "查看 HEX"
           }
         }
       }
@@ -5152,18 +4861,50 @@
         }
       }
     },
-    "settings.about.subtitle" : {
+    "serial.unreadableText" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "STM32 toolbox powered by CubeCLI"
+            "value" : "Garbled data. Check serial settings."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "由 CubeCLI 驱动的 STM32 工具箱"
+            "value" : "收到乱码，请检查串口设置。"
+          }
+        }
+      }
+    },
+    "serial.viewHEX" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View HEX"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查看 HEX"
+          }
+        }
+      }
+    },
+    "settings.about.subtitle" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "STM32 build, flash, and serial workbench"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "STM32 构建、烧录与串口工作台"
           }
         }
       }
@@ -5179,7 +4920,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "主题外观"
+            "value" : "外观"
           }
         }
       }
@@ -5189,13 +4930,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Open serial monitor and listen after flashing"
+            "value" : "Listen to serial port after flashing"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "烧录完成后自动打开串口并监听"
+            "value" : "烧录后自动监听串口"
           }
         }
       }
@@ -5205,13 +4946,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Automatically reconnect serial port after disconnect"
+            "value" : "Reconnect serial port automatically"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "串口断开后自动尝试重连"
+            "value" : "串口断开后自动重连"
           }
         }
       }
@@ -5269,13 +5010,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Follow latest log and serial output by default"
+            "value" : "Follow latest output by default"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "日志与串口默认跟随最新输出"
+            "value" : "默认跟随最新输出"
           }
         }
       }
@@ -5312,74 +5053,6 @@
         }
       }
     },
-    "settings.fontSize.comfortable" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ pt (Comfortable)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ pt（舒适）"
-          }
-        }
-      }
-    },
-    "settings.fontSize.compact" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ pt (Compact)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ pt（紧凑）"
-          }
-        }
-      }
-    },
-    "settings.fontSize.default" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ pt (Default)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ pt（默认）"
-          }
-        }
-      }
-    },
-    "settings.fontSize.large" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ pt (Large)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ pt（大号）"
-          }
-        }
-      }
-    },
     "settings.fontSize.points" : {
       "localizations" : {
         "en" : {
@@ -5391,7 +5064,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ 磅"
+            "value" : "%@ pt"
           }
         }
       }
@@ -5407,7 +5080,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "显示语言"
+            "value" : "语言"
           }
         }
       }
@@ -5520,7 +5193,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "工程默认参数"
+            "value" : "项目默认设置"
           }
         }
       }
@@ -5530,13 +5203,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Echo sent commands in serial monitor"
+            "value" : "Echo sent commands"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在串口监控中回显已发送指令"
+            "value" : "回显已发送指令"
           }
         }
       }
@@ -5546,13 +5219,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Show timestamps when listening to serial output by default"
+            "value" : "Show serial timestamps by default"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "默认在监听串口输出时显示时间戳"
+            "value" : "默认显示串口时间戳"
           }
         }
       }
@@ -5610,13 +5283,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "New and restarted sessions skip shell startup files that can reorder the managed PATH."
+            "value" : "Skip shell startup files so Tekmor tools stay first in PATH."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "新建或重启的会话跳过可能重排托管 PATH 的 shell 启动脚本。"
+            "value" : "跳过 shell 启动脚本，避免覆盖 Tekmor 工具链路径。"
           }
         }
       }
@@ -5770,13 +5443,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This build could not start the updater."
+            "value" : "This build cannot start the updater."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此构建无法启动更新功能。"
+            "value" : "当前版本无法启动更新程序。"
           }
         }
       }
@@ -5818,13 +5491,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tekmor cannot update in this location. Move it to an Applications folder you can write to, then reopen it."
+            "value" : "Tekmor cannot update in this location. Move it to a writable Applications folder, then reopen it."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "无法在当前位置更新 Tekmor。请将它移到你有写入权限的「应用程序」文件夹，然后重新打开。"
+            "value" : "无法在当前位置更新 Tekmor。请将其移到有写入权限的“应用程序”文件夹后重新打开。"
           }
         }
       }
@@ -5914,13 +5587,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Try Restarting Again"
+            "value" : "Retry Restart"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "重试重新启动"
+            "value" : "重试重启"
           }
         }
       }
@@ -5946,13 +5619,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Updates are available in release builds."
+            "value" : "Updates are only available in release builds."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正式发布版支持应用内更新。"
+            "value" : "仅正式发布版支持应用内更新。"
           }
         }
       }
@@ -6053,35 +5726,18 @@
         }
       }
     },
-    "sheet.binary.title" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "BIN Flash Address"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "BIN 烧录地址"
-          }
-        }
-      }
-    },
     "sheet.erase.description" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This erases all firmware and stored data in the target's internal Flash."
+            "value" : "This erases all firmware and data in the target’s internal Flash. This cannot be undone."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此操作会擦除目标片内 Flash 中的全部固件和数据。"
+            "value" : "此操作会擦除目标内部 Flash 中的全部固件和数据，且无法撤销。"
           }
         }
       }
@@ -6097,7 +5753,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "擦除片内 Flash？"
+            "value" : "擦除内部 Flash？"
           }
         }
       }
@@ -6129,7 +5785,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "目标连接"
+            "value" : "目标"
           }
         }
       }
@@ -6145,7 +5801,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "硬件设备"
+            "value" : "设备"
           }
         }
       }
@@ -6385,7 +6041,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "硬件与环境"
+            "value" : "硬件与工具"
           }
         }
       }
@@ -6481,7 +6137,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "待装 %lld"
+            "value" : "缺少 %lld 项"
           }
         }
       }
@@ -6594,7 +6250,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在擦除片内 Flash"
+            "value" : "正在擦除内部 Flash"
           }
         }
       }
@@ -6642,7 +6298,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "片内 Flash 已擦除"
+            "value" : "内部 Flash 已擦除"
           }
         }
       }
@@ -6652,13 +6308,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Flashing & verifying via SWD"
+            "value" : "Flashing via SWD"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在通过 SWD 烧录与校验"
+            "value" : "正在通过 SWD 烧录"
           }
         }
       }
@@ -6668,13 +6324,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Flashing & verifying via UART"
+            "value" : "Flashing via UART"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在通过 UART 烧录与校验"
+            "value" : "正在通过 UART 烧录"
           }
         }
       }
@@ -6890,13 +6546,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tools ready"
+            "value" : "Toolchains ready"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "工具已就绪"
+            "value" : "工具链已就绪"
           }
         }
       }
@@ -6906,13 +6562,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tools to install (%lld)"
+            "value" : "%lld missing components"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "有 %lld 项工具需要安装"
+            "value" : "缺少 %lld 项工具组件"
           }
         }
       }
@@ -6922,13 +6578,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Flashed, verified & reset"
+            "value" : "Flashed and reset"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "烧录已校验并复位"
+            "value" : "烧录完成并已复位"
           }
         }
       }
@@ -6938,13 +6594,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Flashed, verified & started"
+            "value" : "Flashed and started"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已烧录、校验并启动"
+            "value" : "烧录完成并已启动"
           }
         }
       }
@@ -6954,13 +6610,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Flashed & verified · manual reset required"
+            "value" : "Flashed · Manual reset required"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "烧录并校验完成，请手动复位"
+            "value" : "烧录完成，请手动复位"
           }
         }
       }
@@ -6986,13 +6642,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Checking Cube tools"
+            "value" : "Checking toolchains"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在检查 Cube 工具"
+            "value" : "正在检查工具链"
           }
         }
       }
@@ -7008,7 +6664,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在写入和回读校验"
+            "value" : "正在写入并校验"
           }
         }
       }
@@ -7066,13 +6722,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Connect USB DFU device"
+            "value" : "Connect USB DFU"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请连接 USB DFU 设备"
+            "value" : "连接 USB DFU 设备"
           }
         }
       }
@@ -7082,13 +6738,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Connect ST-LINK probe"
+            "value" : "Connect ST-LINK"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "需连接 ST-LINK 调试器"
+            "value" : "连接 ST-LINK"
           }
         }
       }
@@ -7098,13 +6754,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Build tools required"
+            "value" : "Install Build Tools"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "需安装构建工具"
+            "value" : "安装构建工具"
           }
         }
       }
@@ -7114,13 +6770,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Programmer tool required"
+            "value" : "Install Programmer"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "需安装烧录工具"
+            "value" : "安装烧录工具"
           }
         }
       }
@@ -7130,13 +6786,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Load firmware targets"
+            "value" : "Load Targets"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "加载构建目标"
+            "value" : "加载目标"
           }
         }
       }
@@ -7146,13 +6802,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Select UART flash port"
+            "value" : "Select UART Flash Port"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "需选择烧录串口"
+            "value" : "选择烧录串口"
           }
         }
       }
@@ -7178,13 +6834,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Select CMake toolchain file"
+            "value" : "Select Toolchain File"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "需选择工具链文件"
+            "value" : "选择工具链文件"
           }
         }
       }
@@ -7194,13 +6850,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Listening in background — click to open Serial Monitor"
+            "value" : "Listening in background. Click to open Serial Monitor."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "串口正在后台监听 — 点击打开串口监视器"
+            "value" : "串口正在后台监听，点击打开串口监视器。"
           }
         }
       }
@@ -7210,13 +6866,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Waiting to reconnect serial port — click to open Serial Monitor"
+            "value" : "Waiting to reconnect. Click to open Serial Monitor."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在等待串口重连，点击打开串口监控"
+            "value" : "正在等待串口重连，点击打开串口监视器。"
           }
         }
       }
@@ -7270,7 +6926,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Shell 已退出，状态码为 %d"
+            "value" : "Shell 已退出（退出码 %d）"
           }
         }
       }
@@ -7312,13 +6968,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Read Terminal Output…"
+            "value" : "View Terminal Output…"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "阅读终端输出…"
+            "value" : "查看终端输出…"
           }
         }
       }
@@ -7448,7 +7104,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "安装缺失工具"
+            "value" : "安装缺失组件"
           }
         }
       }
@@ -7527,13 +7183,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Checking tools…"
+            "value" : "Checking toolchains…"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在检查工具…"
+            "value" : "正在检查工具链…"
           }
         }
       }
@@ -7561,7 +7217,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Managed Bundles"
+            "value" : "Managed Components"
           }
         },
         "zh-Hans" : {
@@ -7644,13 +7300,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Make This Pane Larger"
+            "value" : "Enlarge Pane"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "放大此窗格"
+            "value" : "放大窗格"
           }
         }
       }
@@ -7660,7 +7316,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Make Panes Equal"
+            "value" : "Equalize Panes"
           }
         },
         "zh-Hans" : {
@@ -7682,7 +7338,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "插到「%@」之前"
+            "value" : "移到“%@”之前"
           }
         }
       }
@@ -7698,7 +7354,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "面板布局"
+            "value" : "窗格布局"
           }
         }
       }
@@ -7714,7 +7370,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "合并所有面板"
+            "value" : "合并所有窗格"
           }
         }
       }
@@ -7794,7 +7450,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "移到「%@」组"
+            "value" : "移到“%@”组"
           }
         }
       }
@@ -7820,13 +7476,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Make This Pane Smaller"
+            "value" : "Shrink Pane"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "缩小此窗格"
+            "value" : "缩小窗格"
           }
         }
       }
@@ -7910,6 +7566,9 @@
           }
         }
       }
+    },
+    "·" : {
+      "shouldTranslate" : false
     },
     "简体中文" : {
       "shouldTranslate" : false

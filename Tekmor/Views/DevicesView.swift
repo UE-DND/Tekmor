@@ -37,7 +37,7 @@ struct DevicesView: View {
             .init(
               "devices.empty.serialGeneric",
               defaultValue:
-                "No USB serial devices detected. Connect a USB-to-serial adapter with voltage levels suitable for your board."
+                "No USB serial ports detected."
             ))
         )
       } else {
@@ -133,7 +133,7 @@ struct DevicesView: View {
             .init(
               "devices.warning.multipleProbes",
               defaultValue:
-                "Multiple ST-LINK probes detected. Keep only the target probe connected before SWD flashing."
+                "Multiple ST-LINK probes detected. Keep only the target probe connected before flashing."
             )),
           accent: TekmorColor.warning,
           background: TekmorColor.warningSubtle
@@ -147,7 +147,7 @@ struct DevicesView: View {
           text: l10n.tr(
             .init(
               "devices.empty.stlink",
-              defaultValue: "No ST-LINK debug probes detected (required for SWD flashing only)."))
+              defaultValue: "No ST-LINK probes detected (only required for SWD flashing)."))
         )
       } else {
         ForEach(Array(workspace.probes.enumerated()), id: \.element.id) { index, probe in
@@ -199,7 +199,7 @@ struct DevicesView: View {
             .init(
               "devices.warning.multipleDFU",
               defaultValue:
-                "Multiple STM32 USB DFU devices detected. Keep only the target board connected before DFU flashing."
+                "Multiple USB DFU devices detected. Keep only the target board connected before flashing."
             )),
           accent: TekmorColor.warning,
           background: TekmorColor.warningSubtle
@@ -214,7 +214,7 @@ struct DevicesView: View {
             .init(
               "devices.empty.dfu",
               defaultValue:
-                "No STM32 USB DFU devices detected (BOOT0 high / USB bootloader mode, VID 0x0483 PID 0xDF11)."
+                "No STM32 USB DFU devices detected (BOOT0 high, USB bootloader mode)."
             ))
         )
       } else {
@@ -324,7 +324,7 @@ struct DevicesView: View {
       if workspace.programmerIssue != nil
         || workspace.chipReadings[connection.id]?.needsTool == true
       {
-        Button(l10n.tr(.init("devices.action.openTools", defaultValue: "Open Tools"))) {
+        Button(l10n.tr(.init("devices.action.openTools", defaultValue: "Open Toolchains"))) {
           workspace.selectSidebarItem(.tools)
         }
         .buttonStyle(.plain)

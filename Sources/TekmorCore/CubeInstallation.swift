@@ -119,7 +119,7 @@ public actor CubeInstallation {
         TekmorLocalization.core(
           .init(
             "core.cube.invalidInstallation",
-            defaultValue: "The CubeCLI package has an invalid executable layout.",
+            defaultValue: "The CubeCLI installation is incomplete or invalid.",
             bundle: .atURL(Bundle.module.bundleURL))))
     }
     let check = try await runner.run(
@@ -136,7 +136,7 @@ public actor CubeInstallation {
         TekmorLocalization.core(
           .init(
             "core.cube.unexpectedVersion",
-            defaultValue: "The CubeCLI package returned an unexpected version.",
+            defaultValue: "CubeCLI returned an unexpected version.",
             bundle: .atURL(Bundle.module.bundleURL))))
     }
     try Task.checkCancellation()

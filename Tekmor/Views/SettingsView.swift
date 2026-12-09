@@ -112,31 +112,31 @@ private struct GeneralSettingsTab: View {
           l10n.tr(
             .init(
               "settings.defaultFollowOutput",
-              defaultValue: "Follow latest log and serial output by default")),
+              defaultValue: "Follow latest output by default")),
           isOn: $workspace.defaultFollowOutput)
         Toggle(
           l10n.tr(
             .init(
               "settings.showTimestamps",
-              defaultValue: "Show timestamps when listening to serial output by default")),
+              defaultValue: "Show serial timestamps by default")),
           isOn: $workspace.showTimestamps)
         Toggle(
           l10n.tr(
             .init(
               "settings.autoReconnectSerial",
-              defaultValue: "Automatically reconnect serial port after disconnect")),
+              defaultValue: "Reconnect serial port automatically")),
           isOn: $workspace.autoReconnectSerial)
         Toggle(
           l10n.tr(
             .init(
               "settings.autoMonitorAfterFlash",
-              defaultValue: "Open serial monitor and listen after flashing")),
+              defaultValue: "Listen to serial port after flashing")),
           isOn: $workspace.autoMonitorAfterFlash)
         Toggle(
           l10n.tr(
             .init(
               "settings.showSerialLocalEcho",
-              defaultValue: "Echo sent commands in serial monitor")),
+              defaultValue: "Echo sent commands")),
           isOn: $workspace.showSerialLocalEcho)
         Toggle(
           l10n.tr(
@@ -149,7 +149,7 @@ private struct GeneralSettingsTab: View {
             .init(
               "settings.terminalManagedPATHHelp",
               defaultValue:
-                "New and restarted sessions skip shell startup files that can reorder the managed PATH."
+                "Skip shell startup files so Tekmor tools stay first in PATH."
             )))
       }
 
@@ -306,7 +306,9 @@ private struct AboutSettingsTab: View {
             .font(.system(size: 12.5, weight: .semibold))
             Text(
               l10n.tr(
-                .init("settings.about.subtitle", defaultValue: "STM32 toolbox powered by CubeCLI"))
+                .init(
+                  "settings.about.subtitle",
+                  defaultValue: "STM32 build, flash, and serial workbench"))
             )
             .font(.system(size: 11, design: .monospaced))
             .foregroundStyle(TekmorColor.textSecondary)
