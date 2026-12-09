@@ -674,6 +674,9 @@ private struct ProjectOutputPane: View {
         VStack(spacing: 0) {
           serialViewport(results: results)
           HairlineDivider()
+          if workspace.output.showsSerialTextWarning {
+            serialTextWarning
+          }
           SerialComposer(workspace: workspace)
         }
       } else {
@@ -720,6 +723,33 @@ private struct ProjectOutputPane: View {
   private func activate() { workspace.selectConsolePane(pane) }
 
   // MARK: - Viewports
+
+  private var serialTextWarning: some View {
+    HStack(spacing: 8) {
+      Label(
+        l10n.tr(
+          .init("serial.unreadableText", defaultValue: "Garbled data. Check serial settings.")),
+        systemImage: "exclamationmark.triangle"
+      )
+      .font(.system(size: 11, weight: .medium))
+      .foregroundStyle(TekmorColor.warning)
+      .frame(maxWidth: .infinity, alignment: .leading)
+
+      SerialFramingInlineMenu(workspace: workspace, showsSummary: false)
+        .disabled(!workspace.canSelectMonitorPort)
+      Button(l10n.tr(.init("serial.viewHEX", defaultValue: "View HEX"))) {
+        activate()
+        workspace.setSerialReceiveFormat(.hex)
+      }
+      .buttonStyle(TekmorFlatActionButtonStyle(tint: TekmorColor.brand, compact: true))
+      .fixedSize()
+    }
+    .controlSize(.small)
+    .padding(.horizontal, 10)
+    .padding(.vertical, 4)
+    .background(TekmorColor.warningSubtle)
+    .accessibilityIdentifier("serial.textWarning")
+  }
 
   private func buildLogViewport(results: ConsoleSearchResults) -> some View {
     ConsoleViewport(

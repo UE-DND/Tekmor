@@ -5008,6 +5008,54 @@
         }
       }
     },
+    "serial.settings" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Serial Settings"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "串口设置"
+          }
+        }
+      }
+    },
+    "serial.unreadableText" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Garbled data. Check serial settings."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "收到乱码，请检查串口设置。"
+          }
+        }
+      }
+    },
+    "serial.viewHEX" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View HEX"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查看 HEX"
+          }
+        }
+      }
+    },
     "serial.snippets.delete" : {
       "localizations" : {
         "en" : {

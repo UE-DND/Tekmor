@@ -108,6 +108,92 @@ struct SerialMonitorWorkspaceTests {
     #expect(output.filteredSerialLines(includeTimestamps: true).count == 3)
   }
 
+  @Test func serialTextWarningAppearsForUnreadableReportsAndClearsOnReadableText() {
+    let output = WorkspaceOutput()
+    let start = ContinuousClock.now
+    let report = Data([0, 0xFF, 0, 0xFF, 0, 1, 0x7F, 0xFF])
+    for index in 0..<7 {
+      receive(report, into: output, at: start + .milliseconds(index * 100))
+      #expect(!output.showsSerialTextWarning)
+    }
+    receive(report, into: output, at: start + .milliseconds(700))
+    #expect(output.showsSerialTextWarning)
+    #expect(output.serialByteCount == 64)
+    #expect(output.serialLineCount == 0)
+
+    receive(Data("Distance: 100.0 cm".utf8), into: output, at: start + .milliseconds(800))
+    #expect(!output.showsSerialTextWarning)
+    #expect(output.serialLines.last?.text.hasSuffix("Distance: 100.0 cm") == true)
+  }
+
+  @Test func serialTextWarningUsesRecentSamplesAndRequiresMoreThanEightyPercent() {
+    let output = WorkspaceOutput()
+    let start = ContinuousClock.now
+    receive(Data(repeating: 0, count: 40), into: output, at: start)
+    receive(Data(repeating: 0xFF, count: 40), into: output, at: start + .seconds(2))
+    #expect(!output.showsSerialTextWarning)
+
+    receive(Data(repeating: 65, count: 20), into: output, at: start + .milliseconds(2100))
+    receive(Data(repeating: 0, count: 40), into: output, at: start + .milliseconds(2200))
+    #expect(!output.showsSerialTextWarning)
+    receive(Data([0]), into: output, at: start + .milliseconds(2300))
+    #expect(output.showsSerialTextWarning)
+  }
+
+  @Test func serialTextWarningIgnoresValidWhitespaceANSIAndSplitUTF8() {
+    let output = WorkspaceOutput()
+    let start = ContinuousClock.now
+    receive(Data(String(repeating: "\u{1B}[0m", count: 20).utf8), into: output, at: start)
+    receive(Data([0]), into: output, at: start)
+    #expect(!output.showsSerialTextWarning)
+
+    let report = Data("\u{1B}[32m距离 100.0 cm\t\u{1B}[0m\r\n".utf8)
+    for index in 1...8 {
+      let instant = start + .milliseconds(index * 100)
+      receive(Data(report.prefix(2)), into: output, at: instant)
+      receive(Data(report[2..<6]), into: output, at: instant)
+      receive(Data(report.dropFirst(6)), into: output, at: instant)
+      #expect(!output.showsSerialTextWarning)
+    }
+    #expect(output.serialLineCount == 8)
+    #expect(output.serialLines.last?.text == "距离 100.0 cm\t")
+  }
+
+  @Test func serialTextWarningResetsForHEXClearAndClose() {
+    let output = WorkspaceOutput()
+    let unreadable = Data(repeating: 0, count: 64)
+    let fragment = Data(unreadable.prefix(32))
+    receive(unreadable, into: output)
+    #expect(output.showsSerialTextWarning)
+
+    output.serialFormat = .hex
+    receive(unreadable, into: output)
+    #expect(!output.showsSerialTextWarning)
+    #expect(output.serialLines.last?.text == String(repeating: "00 ", count: 15) + "00")
+    output.serialFormat = .text
+    receive(fragment, into: output)
+    #expect(!output.showsSerialTextWarning)
+    receive(fragment, into: output)
+    #expect(output.showsSerialTextWarning)
+
+    output.clearSerial()
+    receive(fragment, into: output)
+    #expect(!output.showsSerialTextWarning)
+    receive(fragment, into: output)
+    #expect(output.showsSerialTextWarning)
+
+    output.finishSerialStream()
+    receive(fragment, into: output)
+    #expect(!output.showsSerialTextWarning)
+  }
+
+  private func receive(
+    _ data: Data, into output: WorkspaceOutput, at instant: ContinuousClock.Instant = .now
+  ) {
+    _ = output.serialInbox.append(data)
+    #expect(output.flushSerial(timestamp: "", showTimestamp: false, at: instant))
+  }
+
   @Test func workspacePersistsSerialFormatsSnippetsAndSettingsAcrossRestarts() throws {
     let (defaults, suite) = try makeIsolatedDefaults()
     defer { defaults.removePersistentDomain(forName: suite) }

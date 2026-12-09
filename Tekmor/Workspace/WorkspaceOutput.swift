@@ -16,7 +16,13 @@ final class WorkspaceOutput {
   @ObservationIgnored private var decoder = SerialDecoder()
   @ObservationIgnored private var ansiParser = ANSIStreamParser()
   @ObservationIgnored private var hexFormatter = SerialHEXView()
-  var serialFormat = SerialFormat.text
+  @ObservationIgnored private var serialTextSamples:
+    [(time: ContinuousClock.Instant, total: Int, unreadable: Int)] = []
+  var serialFormat = SerialFormat.text {
+    didSet {
+      if oldValue != serialFormat { resetSerialTextWarning() }
+    }
+  }
 
   private var serialBuffer: ConsoleBuffer { serialFormat == .hex ? serialHEX : serialText }
   var logSearchQuery = ""
@@ -29,6 +35,7 @@ final class WorkspaceOutput {
   private(set) var serialLineCount = 0
   private(set) var serialTXByteCount = 0
   private(set) var serialTXCount = 0
+  private(set) var showsSerialTextWarning = false
 
   var log: String { buildBuffer.transcript }
   var toolLog: String { toolBuffer.transcript }
@@ -85,6 +92,7 @@ final class WorkspaceOutput {
     decoder = SerialDecoder()
     ansiParser.reset()
     hexFormatter = SerialHEXView()
+    resetSerialTextWarning()
     serialByteCount = 0
     serialLineCount = 0
     serialTXByteCount = 0
@@ -138,7 +146,8 @@ final class WorkspaceOutput {
   func flushSerial(
     scheduled: Bool = false,
     timestamp: @autoclosure () -> String,
-    showTimestamp: Bool
+    showTimestamp: Bool,
+    at instant: ContinuousClock.Instant = .now
   ) -> Bool {
     let batch = serialInbox.drain(scheduled: scheduled)
     guard batch.byteCount > 0 else { return false }
@@ -148,10 +157,14 @@ final class WorkspaceOutput {
       decoder = SerialDecoder()
       ansiParser.reset()
       hexFormatter = SerialHEXView()
+      resetSerialTextWarning()
     }
     let stamp = showTimestamp ? timestamp() : nil
     let decoded = decoder.append(batch.data)
     let segments = ansiParser.parse(decoded)
+    if serialFormat == .text {
+      updateSerialTextWarning(segments, at: instant)
+    }
     if segments.isEmpty {
       if batch.hasGap {
         serialText.append("", timestamp: stamp, showTimestamp: showTimestamp, hasGap: true)
@@ -175,6 +188,46 @@ final class WorkspaceOutput {
       serialText.append(segment.text, style: segment.style)
     }
     ansiParser.reset()
+    resetSerialTextWarning()
+  }
+
+  private func updateSerialTextWarning(
+    _ segments: [ANSISegment], at instant: ContinuousClock.Instant
+  ) {
+    var total = 0
+    var unreadable = 0
+    var hasReadableText = false
+    for segment in segments {
+      for scalar in segment.text.unicodeScalars {
+        // A UTF-8 replacement stands for at least one input byte.
+        let byteCount = scalar.value == 0xFFFD ? 1 : scalar.utf8.count
+        total += byteCount
+        switch scalar.value {
+        case 0...8, 11...12, 14...31, 127...159, 0xFFFD:
+          unreadable += byteCount
+        default:
+          if !hasReadableText && !scalar.properties.isWhitespace { hasReadableText = true }
+        }
+      }
+    }
+
+    if showsSerialTextWarning, unreadable == 0, hasReadableText {
+      resetSerialTextWarning()
+    }
+    let cutoff = instant - .seconds(2)
+    serialTextSamples.removeAll { $0.time <= cutoff }
+    if total > 0 { serialTextSamples.append((instant, total, unreadable)) }
+    let recent = serialTextSamples.reduce(into: (total: 0, unreadable: 0)) {
+      $0.total += $1.total
+      $0.unreadable += $1.unreadable
+    }
+    let showsWarning = recent.total >= 64 && recent.unreadable * 5 > recent.total * 4
+    if showsSerialTextWarning != showsWarning { showsSerialTextWarning = showsWarning }
+  }
+
+  private func resetSerialTextWarning() {
+    serialTextSamples.removeAll(keepingCapacity: true)
+    if showsSerialTextWarning { showsSerialTextWarning = false }
   }
 
   func appendSerialTX(

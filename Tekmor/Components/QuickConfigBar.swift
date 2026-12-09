@@ -631,6 +631,7 @@ struct SerialDeviceInlineMenu: View {
 
 struct SerialFramingInlineMenu: View {
   let workspace: Workspace
+  var showsSummary = true
   @Environment(\.l10n) private var l10n
 
   var body: some View {
@@ -678,9 +679,11 @@ struct SerialFramingInlineMenu: View {
     } label: {
       InlineMenuTrigger(
         label: nil,
-        value: workspace.serialFramingSummary,
-        valueColor: TekmorColor.textSecondary,
-        monospaced: true
+        value: showsSummary
+          ? workspace.serialFramingSummary
+          : l10n.tr(.init("serial.settings", defaultValue: "Serial Settings")),
+        valueColor: showsSummary ? TekmorColor.textSecondary : TekmorColor.brand,
+        monospaced: showsSummary
       )
     }
     .menuStyle(.button)
