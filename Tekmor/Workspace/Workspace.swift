@@ -23,10 +23,15 @@ final class Workspace {
     case installCube
     case installBundle(String)
     case prepareAllTools
+    case updateBundles([CubeOnlineBundle])
+    case restoreBundle(CubeBundle, replacing: CubeBundle)
+    case cleanObsoleteBundles([CubeBundle])
 
     var isToolAction: Bool {
       switch self {
-      case .installCube, .installBundle, .prepareAllTools: true
+      case .installCube, .installBundle, .prepareAllTools, .updateBundles, .restoreBundle,
+        .cleanObsoleteBundles:
+        true
       case .inspect, .reconfigure, .cleanProjectCache, .build, .run, .flash, .resetTarget,
         .eraseFlash, .dumpFlash:
         false
@@ -91,6 +96,15 @@ final class Workspace {
     case installingCube
     case installingBundle(String)
     case preparingAll(includesCube: Bool, bundles: Set<String>)
+    case updatingBundle(String)
+    case restoringBundle(String)
+    case cleaningObsoleteBundles
+  }
+
+  enum ToolConfirmation: Equatable {
+    case compilerUpdate([CubeOnlineBundle], current: String, next: String)
+    case restore(CubeBundle, replacing: CubeBundle)
+    case removeObsolete([CubeBundle])
   }
 
   enum SidebarItem: Hashable {
@@ -189,6 +203,14 @@ final class Workspace {
     case unavailableTools(Int)
     case installingTool(String)
     case toolInstalled(String)
+    case updatingTool(String)
+    case updatingToolProgress(String, current: Int, total: Int)
+    case toolUpdated(String)
+    case toolsUpdated
+    case restoringTool(String)
+    case toolRestored(String, version: String)
+    case cleaningOldTools
+    case oldToolsCleaned
     case configuringCMake
     case loadedTargets(Int)
     case selectTarget
@@ -223,6 +245,25 @@ final class Workspace {
         l10n.tr(.init("status.installingTool", defaultValue: "Installing \(name)"))
       case .toolInstalled(let name):
         l10n.tr(.init("status.toolInstalled", defaultValue: "Installed \(name)"))
+      case .updatingTool(let name):
+        l10n.tr(.init("status.updatingTool", defaultValue: "Updating \(name)"))
+      case .updatingToolProgress(let name, let current, let total):
+        l10n.tr(
+          .init(
+            "status.updatingToolProgress",
+            defaultValue: "Updating \(name) (\(current)/\(total))"))
+      case .toolUpdated(let name):
+        l10n.tr(.init("status.toolUpdated", defaultValue: "Updated \(name)"))
+      case .toolsUpdated:
+        l10n.tr(.init("status.toolsUpdated", defaultValue: "Toolchains updated"))
+      case .restoringTool(let name):
+        l10n.tr(.init("status.restoringTool", defaultValue: "Restoring \(name)"))
+      case .toolRestored(let name, let version):
+        l10n.tr(.init("status.toolRestored", defaultValue: "Restored \(name) \(version)"))
+      case .cleaningOldTools:
+        l10n.tr(.init("status.cleaningOldTools", defaultValue: "Removing old versions"))
+      case .oldToolsCleaned:
+        l10n.tr(.init("status.oldToolsCleaned", defaultValue: "Old versions removed"))
       case .configuringCMake:
         l10n.tr(.init("status.configuringCMake", defaultValue: "Configuring CMake"))
       case .loadedTargets(let count):
@@ -500,6 +541,14 @@ final class Workspace {
   }
   private(set) var buildBundleRows: [CubeBundle] = CubeCLI.defaultBuildBundles
   private(set) var programmerBundleRows: [CubeBundle] = CubeCLI.defaultProgrammerBundles
+  private(set) var previousBundles: [CubeBundle] = []
+  private(set) var obsoleteBundles: [CubeBundle] = []
+  private var onlineBundles: [String: CubeOnlineBundle] = [:]
+  private var toolUpdateTask: Task<Void, Never>?
+  var checkingToolUpdates: Bool { toolUpdateTask != nil }
+  private(set) var hasCheckedToolUpdates = false
+  private(set) var toolUpdateCheckError: String?
+  var pendingToolConfirmation: ToolConfirmation?
   private(set) var buildToolsIssue: String?
   private(set) var programmerIssue: String?
   private(set) var lastArtifact: URL?
@@ -551,8 +600,7 @@ final class Workspace {
   private var standaloneImage: (file: URL, address: UInt64?)?
   @ObservationIgnored private var chipTask: Task<Void, Never>?
   @ObservationIgnored private var activeChipConnection: ChipConnection?
-  @ObservationIgnored private var programmerAvailable = false
-  @ObservationIgnored private var cubeRefreshID = UUID()
+  private var programmerAvailable: Bool { programmerIssue == nil && !loadingCube }
   @ObservationIgnored private var operationID = UUID()
   @ObservationIgnored private var noticeTask: Task<Void, Never>?
   @ObservationIgnored private var projectAvailabilityTask: Task<Void, Never>?
@@ -656,7 +704,7 @@ final class Workspace {
       loadProject(folder.url)
     }
     scheduleProjectAvailabilityRefresh()
-    Task { await refreshCube() }
+    Task { await refreshToolDirectory() }
   }
 
   // MARK: - Computed Properties
@@ -672,8 +720,8 @@ final class Workspace {
 
   var selectedSerial: SerialDevice? { devices.first { $0.id == serialPath } }
   var canStartAction: Bool {
-    !running && !choosingFile && hardwareConfirmation == nil && optionBytesSession == nil
-      && optionBytesTask == nil && !identifyingHardware
+    !running && !choosingFile && hardwareConfirmation == nil && pendingToolConfirmation == nil
+      && optionBytesSession == nil && optionBytesTask == nil && !identifyingHardware
   }
   var canSendSerial: Bool {
     serialConnected && !sendingSerial
@@ -692,8 +740,10 @@ final class Workspace {
     if case .uart(let target) = activeFlashConnection { return !target.isSamePort(as: device) }
     return true
   }
-  var canChooseFirmware: Bool { canStartAction && programmerIssue == nil }
-  var canCancelTask: Bool { running && !writing && operation != nil }
+  var canChooseFirmware: Bool { canStartAction && programmerAvailable }
+  var canCancelTask: Bool {
+    running && !writing && operation != nil && !(isManagingTools && statusState == .verifyingTools)
+  }
   var canArrangeConsole: Bool { isShowingProjectArea && hasConsoleContent }
   var canConfigureProject: Bool {
     project != nil && canStartAction && buildToolsIssue == nil && !loadingCube
@@ -829,8 +879,73 @@ final class Workspace {
       return bundle.name == name
     case .preparingAll(_, let names):
       return names.contains(bundle.name)
-    case .installingCube, nil:
+    case .installingCube, .updatingBundle, .restoringBundle, .cleaningObsoleteBundles, nil:
       return false
+    }
+  }
+
+  func isUpdatingBundle(_ bundle: CubeBundle) -> Bool {
+    toolActivity == .updatingBundle(bundle.name)
+  }
+
+  func toolName(_ name: String) -> String {
+    switch name {
+    case "cmake": "CMake"
+    case "gnu-tools-for-stm32":
+      l10n.tr(.init("tools.bundle.gcc.title", defaultValue: "ARM GCC Toolchain"))
+    case "ninja": "Ninja"
+    case CubeCLI.programmerBundleName: "STM32CubeProgrammer"
+    default: name
+    }
+  }
+
+  func availableUpdate(for bundle: CubeBundle) -> CubeOnlineBundle? {
+    guard bundle.installed, !bundle.version.isEmpty,
+      let online = onlineBundles[bundle.name],
+      CubeCLI.isNewerVersion(online.version, than: bundle.version)
+    else { return nil }
+    return online
+  }
+
+  var updatableTargets: [CubeOnlineBundle] {
+    (buildBundleRows + programmerBundleRows).compactMap(availableUpdate(for:))
+  }
+  var updatableToolCount: Int { updatableTargets.count }
+
+  func requestToolUpdates(_ targets: [CubeOnlineBundle]) {
+    guard canStartAction, !loadingCube, !targets.isEmpty else { return }
+    if let target = targets.first(where: { $0.name == "gnu-tools-for-stm32" }),
+      let current = buildBundleRows.first(where: { $0.name == target.name && $0.installed }),
+      let currentMajor = CubeCLI.majorVersion(of: current.version),
+      let nextMajor = CubeCLI.majorVersion(of: target.version),
+      nextMajor > currentMajor
+    {
+      pendingToolConfirmation = .compilerUpdate(
+        targets, current: current.version, next: target.version)
+    } else {
+      start(.updateBundles(targets))
+    }
+  }
+
+  func requestRestoreBundle(_ previous: CubeBundle, replacing current: CubeBundle) {
+    guard canStartAction, !loadingCube, previousBundles.contains(previous),
+      bundleRows.contains(current)
+    else { return }
+    pendingToolConfirmation = .restore(previous, replacing: current)
+  }
+
+  func requestObsoleteBundleCleanup(_ bundles: [CubeBundle]) {
+    guard canStartAction, !loadingCube, !bundles.isEmpty else { return }
+    pendingToolConfirmation = .removeObsolete(bundles)
+  }
+
+  func confirmPendingToolAction() {
+    guard let confirmation = pendingToolConfirmation else { return }
+    pendingToolConfirmation = nil
+    switch confirmation {
+    case .compilerUpdate(let targets, _, _): start(.updateBundles(targets))
+    case .restore(let previous, let current): start(.restoreBundle(previous, replacing: current))
+    case .removeObsolete(let bundles): start(.cleanObsoleteBundles(bundles))
     }
   }
 
@@ -1682,8 +1797,10 @@ final class Workspace {
     }
     let isTool = action.isToolAction
     switch action {
-    case .installCube, .installBundle, .prepareAllTools:
+    case .installCube, .installBundle, .prepareAllTools, .restoreBundle, .cleanObsoleteBundles:
       guard !loadingCube else { return }
+    case .updateBundles(let targets):
+      guard !loadingCube, !targets.isEmpty else { return }
     case .build:
       guard canBuildProject else { return }
     case .run:
@@ -1723,6 +1840,8 @@ final class Workspace {
     pausedUARTMonitor = nil
     let reading = chipTask
     reading?.cancel()
+    let updateCheck = isTool ? toolUpdateTask : nil
+    updateCheck?.cancel()
     if isTool {
       output.flushToolLog()
       output.toolLogInbox = ConsoleInbox()
@@ -1747,6 +1866,12 @@ final class Workspace {
       let all = Set(CubeCLI.defaultBuildNames + [CubeCLI.programmerBundleName])
       toolActivity = .preparingAll(
         includesCube: cubeVersion == nil, bundles: missing.isEmpty ? all : missing)
+    case .updateBundles(let targets):
+      toolActivity = targets.first.map { .updatingBundle($0.name) }
+    case .restoreBundle(let previous, _):
+      toolActivity = .restoringBundle(previous.name)
+    case .cleanObsoleteBundles:
+      toolActivity = .cleaningObsoleteBundles
     case .inspect, .reconfigure, .cleanProjectCache, .build, .run, .flash, .resetTarget,
       .eraseFlash, .dumpFlash:
       showProjectArea()
@@ -1756,7 +1881,9 @@ final class Workspace {
     let recordsBuildDuration: Bool =
       switch action {
       case .inspect, .reconfigure, .build, .run, .flash, .resetTarget, .eraseFlash, .dumpFlash: true
-      case .cleanProjectCache, .installCube, .installBundle, .prepareAllTools: false
+      case .cleanProjectCache, .installCube, .installBundle, .prepareAllTools, .updateBundles,
+        .restoreBundle, .cleanObsoleteBundles:
+        false
       }
     if !isTool { lastBuildDuration = nil }
     operation = Task { [weak self] in
@@ -1777,10 +1904,12 @@ final class Workspace {
         operation = nil
         refreshDevices()
         if shouldResumeDiscovery, targets.isEmpty { scheduleTargetDiscovery() }
+        if isTool && !hasCheckedToolUpdates { _ = startToolUpdateCheck() }
       }
       do {
         await discovery?.value
         await reading?.value
+        await updateCheck?.value
         try Task.checkCancellation()
         let cli: CubeCLI? =
           switch action {
@@ -1817,7 +1946,7 @@ final class Workspace {
   }
 
   func cancel() {
-    guard !writing else { return }
+    guard canCancelTask else { return }
     operation?.cancel()
   }
 
@@ -2327,7 +2456,7 @@ final class Workspace {
       self.toolDirectory = directory
       self.preferences.set(directory.path, forKey: "toolDirectory")
       self.invalidateToolchainSelection()
-      await self.refreshCube()
+      await self.refreshToolDirectory()
     }
   }
 
@@ -2336,94 +2465,164 @@ final class Workspace {
     toolDirectory = CubeInstallation.defaultDirectory
     preferences.removeObject(forKey: "toolDirectory")
     invalidateToolchainSelection()
-    Task { await refreshCube() }
+    Task { await refreshToolDirectory() }
   }
 
   private func invalidateToolchainSelection() {
     _ = cancelTargetDiscovery()
     targets = []
-  }
-
-  private func refreshCube() async {
-    guard !loadingCube else { return }
-    let token = UUID()
-    let directory = toolDirectory
-    cubeRefreshID = token
-    loadingCube = true
-    programmerAvailable = false
+    toolUpdateTask?.cancel()
+    onlineBundles = [:]
+    previousBundles = []
+    obsoleteBundles = []
+    hasCheckedToolUpdates = false
+    toolUpdateCheckError = nil
+    cubeVersion = nil
+    cubeMessageState = nil
+    hasCheckedCube = false
+    buildBundleRows = CubeCLI.defaultBuildBundles
+    programmerBundleRows = CubeCLI.defaultProgrammerBundles
     buildToolsIssue = l10n.tr(.init("tools.checking", defaultValue: "Checking toolchains…"))
     programmerIssue = buildToolsIssue
+  }
+
+  private func refreshToolDirectory() async {
+    guard !running, case .success = await refreshCube() else { return }
+    await toolUpdateTask?.value
+    if !hasCheckedToolUpdates { _ = startToolUpdateCheck() }
+  }
+
+  private func refreshCube() async -> Result<Void, Error> {
+    guard !loadingCube else { return .failure(CancellationError()) }
+    let directory = toolDirectory
+    loadingCube = true
     defer {
-      if cubeRefreshID == token {
-        loadingCube = false
-        hasCheckedCube = true
-        if targets.isEmpty { scheduleTargetDiscovery() }
-      }
-    }
-    var cliResult: CubeCLI?
-    do {
-      cliResult = try cubeCLI
-    } catch {
-      cubeVersion = nil
-      cubeMessageState = .custom(error.localizedDescription)
-      buildBundleRows = CubeCLI.defaultBuildBundles
-      programmerBundleRows = CubeCLI.defaultProgrammerBundles
-      buildToolsIssue = error.localizedDescription
-      programmerIssue = error.localizedDescription
+      loadingCube = false
+      if targets.isEmpty { scheduleTargetDiscovery() }
       scheduleChipRead()
-      return
     }
-    if let cli = cliResult {
-      var detectedVersion: String?
-      do {
+    var detectedVersion: String?
+    do {
+      if let cli = try cubeCLI {
         let version = try await cli.version()
-        guard cubeRefreshID == token, directory == toolDirectory else { return }
         detectedVersion = version
+        let tools = try await cli.toolStatus()
+        try Task.checkCancellation()
+        guard directory == toolDirectory else { return .failure(CancellationError()) }
         cubeVersion = version
         cubeMessageState = nil
-        let tools = try await cli.toolStatus()
-        guard cubeRefreshID == token, directory == toolDirectory else { return }
+        hasCheckedCube = true
         applyToolStatus(tools)
-        scheduleChipRead()
-        return
-      } catch {
-        guard cubeRefreshID == token, directory == toolDirectory else { return }
-        cubeVersion = detectedVersion
-        cubeMessageState = detectedVersion == nil ? .custom(error.localizedDescription) : nil
+      } else {
+        cubeVersion = nil
+        cubeMessageState = .notFound
+        hasCheckedCube = true
         buildBundleRows = CubeCLI.defaultBuildBundles
         programmerBundleRows = CubeCLI.defaultProgrammerBundles
-        buildToolsIssue = error.localizedDescription
-        programmerIssue = error.localizedDescription
+        previousBundles = []
+        obsoleteBundles = []
+        toolUpdateTask?.cancel()
+        onlineBundles = [:]
+        hasCheckedToolUpdates = false
+        toolUpdateCheckError = nil
+        buildToolsIssue = l10n.tr(
+          .init("cube.installInTools", defaultValue: "Install STM32CubeCLI in Toolchains."))
+        programmerIssue = buildToolsIssue
       }
-    } else {
-      cubeVersion = nil
-      cubeMessageState = .notFound
+    } catch is CancellationError {
+      return .failure(CancellationError())
+    } catch {
+      guard directory == toolDirectory else { return .failure(CancellationError()) }
+      cubeVersion = detectedVersion
+      cubeMessageState = detectedVersion == nil ? .custom(error.localizedDescription) : nil
+      hasCheckedCube = true
       buildBundleRows = CubeCLI.defaultBuildBundles
       programmerBundleRows = CubeCLI.defaultProgrammerBundles
-      buildToolsIssue = l10n.tr(
-        .init("cube.installInTools", defaultValue: "Install STM32CubeCLI in Toolchains."))
-      programmerIssue = buildToolsIssue
+      previousBundles = []
+      obsoleteBundles = []
+      buildToolsIssue = error.localizedDescription
+      programmerIssue = error.localizedDescription
+      return .failure(error)
     }
-    scheduleChipRead()
+    return .success(())
+  }
+
+  private func startToolUpdateCheck() -> Task<Void, Never>? {
+    guard !Task.isCancelled, !loadingCube, !isManagingTools, cubeVersion != nil
+    else { return nil }
+    if let toolUpdateTask { return toolUpdateTask }
+    toolUpdateCheckError = nil
+    let task = Task { [weak self] in
+      guard let self else { return }
+      defer { toolUpdateTask = nil }
+      do {
+        try Task.checkCancellation()
+        let online = try await requireCube().latestOnlineBundles()
+        try Task.checkCancellation()
+        onlineBundles = online
+        hasCheckedToolUpdates = true
+      } catch is CancellationError {
+        return
+      } catch {
+        if !Task.isCancelled { toolUpdateCheckError = error.localizedDescription }
+      }
+    }
+    toolUpdateTask = task
+    return task
+  }
+
+  func checkToolUpdates() async {
+    await startToolUpdateCheck()?.value
   }
 
   func refreshTools() async {
     guard canStartAction, !loadingCube else { return }
     statusState = .verifyingTools
-    await refreshCube()
-    if !running {
-      statusState =
-        missingRequiredToolCount == 0
-        ? .toolsReady : .unavailableTools(missingRequiredToolCount)
+    let local = await refreshCube()
+    if statusState == .verifyingTools {
+      switch local {
+      case .success:
+        statusState =
+          if missingRequiredToolCount > 0 {
+            .unavailableTools(missingRequiredToolCount)
+          } else if buildToolsIssue != nil || programmerIssue != nil { .failed } else {
+            .toolsReady
+          }
+      case .failure(is CancellationError): statusState = .cancelled
+      case .failure: statusState = .failed
+      }
     }
+    if case .success = local { await checkToolUpdates() }
   }
 
   private func applyToolStatus(_ tools: CubeToolStatus) {
     buildBundleRows = tools.buildBundles
     programmerBundleRows = tools.programmerBundles
+    previousBundles = tools.previousBundles
+    obsoleteBundles = tools.obsoleteBundles
     buildToolsIssue = tools.buildIssue
     programmerIssue = tools.programmerIssue
-    programmerAvailable = tools.programmerIssue == nil
+  }
+
+  private func logInterruptedToolUpdate(_ targets: [CubeOnlineBundle], log: ToolLog) {
+    let installed = targets.filter { target in
+      bundleRows.contains { $0.name == target.name && $0.version == target.version && $0.installed }
+    }
+    if !installed.isEmpty {
+      let versions = installed.map { "\(toolName($0.name)) \($0.version)" }.joined(separator: ", ")
+      log(
+        l10n.tr(
+          .init(
+            "tools.log.installedTargets", defaultValue: "Installed target versions: \(versions)."))
+          + "\n")
+    }
+    let remaining = targets.filter { !installed.contains($0) }
+    if !remaining.isEmpty {
+      let versions = remaining.map { "\(toolName($0.name)) \($0.version)" }.joined(separator: ", ")
+      log(
+        l10n.tr(.init("tools.log.remainingTargets", defaultValue: "Still to install: \(versions)."))
+          + "\n")
+    }
   }
 
   func revealInFinder(_ url: URL) {
@@ -2719,41 +2918,86 @@ final class Workspace {
     _ action: Action, context: STM32Workflow.Context, token: UUID
   ) async throws {
     switch action {
-    case .installCube, .installBundle, .prepareAllTools:
+    case .installCube, .installBundle, .prepareAllTools, .updateBundles, .restoreBundle,
+      .cleanObsoleteBundles:
+      let log = toolLogger(token: token)
+      let change: Result<WorkspaceStatus, Error>
       do {
+        let completion: WorkspaceStatus
         switch action {
         case .installCube:
           statusState = .installingTool("STM32CubeCLI")
-          try await CubeInstallation(directory: toolDirectory).install(
-            log: toolLogger(token: token))
+          try await CubeInstallation(directory: toolDirectory).install(log: log)
+          completion = .custom(
+            l10n.tr(.init("status.cubeInstalled", defaultValue: "CubeCLI installed")))
         case .installBundle(let name):
-          statusState = .installingTool(name)
-          try await requireCube().installBundle(name, log: toolLogger(token: token))
+          statusState = .installingTool(toolName(name))
+          try await requireCube().installBundle(name, log: log)
+          completion = .toolInstalled(toolName(name))
         case .prepareAllTools:
           if try cubeCLI == nil {
             statusState = .installingTool("STM32CubeCLI")
-            try await CubeInstallation(directory: toolDirectory).install(
-              log: toolLogger(token: token))
-            await refreshCube()
-            try Task.checkCancellation()
+            try await CubeInstallation(directory: toolDirectory).install(log: log)
           }
           statusState = .preparing
-          try await requireCube().prepareAllTools(log: toolLogger(token: token))
-        default: break
+          try await requireCube().prepareAllTools(log: log)
+          completion = .toolsReady
+        case .updateBundles(let targets):
+          let cli = try requireCube()
+          for (index, target) in targets.enumerated() {
+            try Task.checkCancellation()
+            let name = toolName(target.name)
+            toolActivity = .updatingBundle(target.name)
+            statusState =
+              targets.count == 1
+              ? .updatingTool(name)
+              : .updatingToolProgress(name, current: index + 1, total: targets.count)
+            try await cli.updateBundle(target.name, targetVersion: target.version, log: log)
+          }
+          completion =
+            if targets.count == 1, let target = targets.first {
+              .toolUpdated(toolName(target.name))
+            } else { .toolsUpdated }
+        case .restoreBundle(let previous, let current):
+          let name = toolName(previous.name)
+          statusState = .restoringTool(name)
+          try await requireCube().restorePreviousBundle(previous, replacing: current, log: log)
+          completion = .toolRestored(name, version: previous.version)
+        case .cleanObsoleteBundles(let bundles):
+          statusState = .cleaningOldTools
+          try await requireCube().removeObsoleteBundles(bundles, log: log)
+          completion = .oldToolsCleaned
+        default:
+          return
         }
-        await refreshCube()
-        switch action {
-        case .installCube:
-          statusState = .custom(
-            l10n.tr(.init("status.cubeInstalled", defaultValue: "CubeCLI installed")))
-        case .installBundle(let name):
-          statusState = .toolInstalled(name)
-        case .prepareAllTools:
-          statusState = .toolsReady
-        default: break
-        }
+        try Task.checkCancellation()
+        change = .success(completion)
       } catch {
-        await refreshCube()
+        change = .failure(error)
+      }
+
+      // Reconcile disk state even when the mutation task was cancelled. Actions stay gated until the scan finishes.
+      statusState = .verifyingTools
+      let local = await Task { await refreshCube() }.value
+      switch change {
+      case .success(let completion):
+        try local.get()
+        statusState = completion
+      case .failure(let error):
+        switch local {
+        case .success:
+          if case .updateBundles(let targets) = action {
+            logInterruptedToolUpdate(targets, log: log)
+          }
+        case .failure(let refreshError):
+          log(
+            l10n.tr(
+              .init(
+                "tools.log.refreshFailed",
+                defaultValue:
+                  "Could not read installed component versions: \(refreshError.localizedDescription)"
+              )) + "\n")
+        }
         throw error
       }
     case .flash(let file, let address, let standalone):

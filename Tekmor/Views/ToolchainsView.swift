@@ -98,6 +98,9 @@ struct ToolchainsView: View {
       !workspace.missingBuildBundleNames.isEmpty || workspace.missingProgrammerBundles
     let hasIssue = workspace.buildHasValidationIssue || workspace.programmerHasValidationIssue
     let canBatchAction = workspace.cubeVersion != nil && (hasMissing || hasIssue)
+    let canCheckUpdates = workspace.cubeVersion != nil && !hasMissing && !hasIssue
+    let updates = workspace.updatableTargets
+    let obsoleteBundles = workspace.obsoleteBundles
 
     return VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 6) {
@@ -140,6 +143,54 @@ struct ToolchainsView: View {
           }
           .buttonStyle(TekmorFlatActionButtonStyle(tint: TekmorColor.brand, compact: true))
           .disabled(!workspace.canStartAction || workspace.loadingCube)
+        } else if canCheckUpdates {
+          HStack(spacing: 10) {
+            if case .updatingToolProgress = workspace.statusState {
+              InlineStatusIndicator(
+                text: workspace.status,
+                color: TekmorColor.brand,
+                textColor: TekmorColor.textSecondary,
+                spinning: true)
+            } else if !updates.isEmpty {
+              Button(
+                l10n.tr(
+                  .init(
+                    "tools.action.updateAllCount",
+                    defaultValue: "Update All (\(updates.count))"))
+              ) {
+                workspace.requestToolUpdates(updates)
+              }
+              .buttonStyle(TekmorFlatActionButtonStyle(tint: TekmorColor.brand, compact: true))
+              .disabled(!workspace.canStartAction || workspace.loadingCube)
+            } else if workspace.hasCheckedToolUpdates && !workspace.checkingToolUpdates
+              && workspace.toolUpdateCheckError == nil
+            {
+              InlineStatusIndicator(
+                text: l10n.tr(.init("tools.status.upToDate", defaultValue: "Up to date")),
+                color: TekmorColor.success,
+                textColor: TekmorColor.textSecondary,
+                icon: "checkmark.circle.fill")
+            }
+
+            if workspace.checkingToolUpdates {
+              InlineStatusIndicator(
+                text: l10n.tr(
+                  .init("tools.status.checkingUpdates", defaultValue: "Checking for Updates…")),
+                color: TekmorColor.brand,
+                textColor: TekmorColor.textSecondary,
+                spinning: true)
+            } else {
+              Button(
+                l10n.tr(.init("tools.action.checkUpdates", defaultValue: "Check for Updates"))
+              ) {
+                Task { await workspace.checkToolUpdates() }
+              }
+              .buttonStyle(
+                TekmorFlatActionButtonStyle(tint: TekmorColor.textSecondary, compact: true)
+              )
+              .disabled(!workspace.canStartAction || workspace.loadingCube)
+            }
+          }
         }
       }
       .padding(.bottom, 8)
@@ -153,6 +204,44 @@ struct ToolchainsView: View {
           accent: TekmorColor.warning,
           background: TekmorColor.warningSubtle
         )
+        HairlineDivider()
+      } else if let updateError = workspace.toolUpdateCheckError {
+        FlatCalloutStrip(
+          icon: "exclamationmark.triangle.fill",
+          message: updateError,
+          accent: TekmorColor.warning,
+          background: TekmorColor.warningSubtle
+        ) {
+          Button(l10n.tr(.init("action.retry", defaultValue: "Retry"))) {
+            Task { await workspace.checkToolUpdates() }
+          }
+          .buttonStyle(TekmorFlatActionButtonStyle(tint: TekmorColor.brand, compact: true))
+          .disabled(
+            !workspace.canStartAction || workspace.loadingCube || workspace.checkingToolUpdates)
+        }
+        HairlineDivider()
+      }
+
+      if !obsoleteBundles.isEmpty {
+        FlatCalloutStrip(
+          icon: "trash",
+          message: l10n.tr(
+            .init(
+              "tools.obsolete.message",
+              defaultValue: "\(obsoleteBundles.count) old component versions can be removed."
+            )),
+          accent: TekmorColor.brand,
+          background: TekmorColor.brandTintSubtle
+        ) {
+          Button(
+            l10n.tr(
+              .init("tools.action.reviewOldVersions", defaultValue: "Remove Old Versions…"))
+          ) {
+            workspace.requestObsoleteBundleCleanup(obsoleteBundles)
+          }
+          .buttonStyle(TekmorFlatActionButtonStyle(tint: TekmorColor.brand, compact: true))
+          .disabled(!workspace.canStartAction || workspace.loadingCube)
+        }
         HairlineDivider()
       }
 
@@ -170,11 +259,19 @@ struct ToolchainsView: View {
   // MARK: - Bundle Row
 
   private func bundleRow(_ bundle: CubeBundle) -> some View {
-    let info = metadata(for: bundle)
+    let name = workspace.toolName(bundle.name)
     let installing = workspace.isInstallingBundle(bundle)
+    let updating = workspace.isUpdatingBundle(bundle)
+    let restoring = workspace.toolActivity == .restoringBundle(bundle.name)
+    let update = workspace.availableUpdate(for: bundle)
+    let previous = workspace.previousBundles.first { $0.name == bundle.name }
     let checkingInitial = workspace.loadingCube && !workspace.hasCheckedCube
     let status: ToolRowStatus =
-      if installing {
+      if updating {
+        .spinning(l10n.tr(.init("tools.status.updating", defaultValue: "Updating…")))
+      } else if restoring {
+        .spinning(l10n.tr(.init("tools.status.restoring", defaultValue: "Restoring…")))
+      } else if installing {
         .spinning(l10n.tr(.init("tools.status.installing", defaultValue: "Installing…")))
       } else if checkingInitial {
         .spinning(l10n.tr(.init("tools.status.checking", defaultValue: "Checking…")))
@@ -185,7 +282,7 @@ struct ToolchainsView: View {
       }
 
     let iconColor: Color =
-      if installing || checkingInitial {
+      if updating || restoring || installing || checkingInitial {
         TekmorColor.brand
       } else if bundle.installed {
         TekmorColor.success
@@ -193,16 +290,66 @@ struct ToolchainsView: View {
         TekmorColor.textTertiary
       }
 
+    let displayVersion: String? =
+      if bundle.installed && !bundle.version.isEmpty {
+        if let update {
+          if let size = update.packedSize {
+            l10n.tr(
+              .init(
+                "tools.bundle.updateVersionWithSize",
+                defaultValue:
+                  "\(bundle.version) → \(update.version) (\(workspace.formatBytes64(size)))"))
+          } else {
+            l10n.tr(
+              .init(
+                "tools.bundle.updateVersion", defaultValue: "\(bundle.version) → \(update.version)")
+            )
+          }
+        } else {
+          bundle.version
+        }
+      } else {
+        nil
+      }
+
     return FlatToolRow(
-      icon: info.icon,
+      icon: bundleIcon(bundle.name),
       iconColor: iconColor,
-      title: info.title,
-      version: bundle.installed && !bundle.version.isEmpty ? bundle.version : nil,
+      title: name,
+      version: displayVersion,
       status: status,
       path: bundle.path?.path
     ) {
       HStack(spacing: 6) {
         if bundle.installed {
+          if let update {
+            Button(l10n.tr(.init("tools.action.update", defaultValue: "Update"))) {
+              workspace.requestToolUpdates([update])
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .accessibilityLabel(
+              l10n.tr(
+                .init(
+                  "tools.accessibility.updateVersion",
+                  defaultValue: "Update \(name) to \(update.version)"))
+            )
+            .disabled(!workspace.canStartAction || workspace.loadingCube)
+          }
+          if let previous {
+            let description = l10n.tr(
+              .init(
+                "tools.accessibility.restoreVersion",
+                defaultValue: "Restore \(name) \(previous.version)"))
+            Button(l10n.tr(.init("tools.restore.reviewAction", defaultValue: "Restore…"))) {
+              workspace.requestRestoreBundle(previous, replacing: bundle)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .accessibilityLabel(description)
+            .help(description)
+            .disabled(!workspace.canStartAction || workspace.loadingCube)
+          }
           if let path = bundle.path {
             Button {
               workspace.revealInFinder(path)
@@ -234,25 +381,13 @@ struct ToolchainsView: View {
     }
   }
 
-  private struct BundleMetadata {
-    let icon: String
-    let title: String
-  }
-
-  private func metadata(for bundle: CubeBundle) -> BundleMetadata {
-    switch bundle.name {
-    case "cmake":
-      BundleMetadata(icon: "hammer", title: "CMake")
-    case "gnu-tools-for-stm32":
-      BundleMetadata(
-        icon: "cpu",
-        title: l10n.tr(.init("tools.bundle.gcc.title", defaultValue: "ARM GCC Toolchain")))
-    case "ninja":
-      BundleMetadata(icon: "bolt", title: "Ninja")
-    case CubeCLI.programmerBundleName:
-      BundleMetadata(icon: "memorychip", title: "STM32CubeProgrammer")
-    default:
-      BundleMetadata(icon: "shippingbox", title: bundle.name)
+  private func bundleIcon(_ name: String) -> String {
+    switch name {
+    case "cmake": "hammer"
+    case "gnu-tools-for-stm32": "cpu"
+    case "ninja": "bolt"
+    case CubeCLI.programmerBundleName: "memorychip"
+    default: "shippingbox"
     }
   }
 
@@ -296,12 +431,14 @@ private struct FlatToolRow<Trailing: View>: View {
             .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(TekmorColor.textInk)
             .lineLimit(1)
+            .layoutPriority(1)
 
           if let version {
             Text(version)
               .font(.system(size: 11.5, design: .monospaced))
               .foregroundStyle(TekmorColor.textSecondary)
-              .fixedSize()
+              .lineLimit(1)
+              .help(version)
           }
         }
 

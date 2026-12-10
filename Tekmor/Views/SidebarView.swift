@@ -50,6 +50,15 @@ struct SidebarView: View {
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
+              } else if workspace.updatableToolCount > 0 {
+                Text(
+                  l10n.tr(
+                    .init(
+                      "sidebar.tools.updateCount",
+                      defaultValue: "\(workspace.updatableToolCount) updates"))
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
               }
             }
           } icon: {

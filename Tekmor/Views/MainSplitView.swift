@@ -10,7 +10,9 @@ struct MainSplitView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
-    workspaceSplit
+    let toolAlert = workspace.pendingToolConfirmation.map(toolConfirmationContent)
+    return
+      workspaceSplit
       .navigationTitle(windowTitle)
       .navigationSubtitle(windowSubtitle)
       .tint(TekmorColor.brand)
@@ -30,6 +32,19 @@ struct MainSplitView: View {
       }
       .sheet(isPresented: $workspace.showingToolLog) {
         ToolLogSheet(workspace: workspace)
+      }
+      .alert(
+        toolAlert?.title ?? "",
+        isPresented: Binding(
+          get: { workspace.pendingToolConfirmation != nil },
+          set: { if !$0 { workspace.pendingToolConfirmation = nil } }
+        ),
+        presenting: toolAlert
+      ) { alert in
+        Button(alert.action, role: alert.role, action: workspace.confirmPendingToolAction)
+        Button(l10n.tr(.init("action.cancel", defaultValue: "Cancel")), role: .cancel) {}
+      } message: { alert in
+        Text(alert.message)
       }
       .onReceive(
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
@@ -254,6 +269,7 @@ struct MainSplitView: View {
       }
 
     case .tools:
+      let updates = workspace.updatableTargets
       if workspace.running {
         if workspace.isManagingTools {
           Button(action: workspace.showToolLog) {
@@ -261,7 +277,7 @@ struct MainSplitView: View {
               l10n.tr(.init("action.viewLog", defaultValue: "View Log")),
               systemImage: "doc.plaintext")
           }
-          .help(l10n.tr(.init("help.viewToolLog", defaultValue: "Show tool installation log")))
+          .help(l10n.tr(.init("help.viewToolLog", defaultValue: "Show toolchain log")))
         }
         Button(action: workspace.cancel) {
           Label(l10n.tr(.init("action.cancel", defaultValue: "Cancel")), systemImage: "stop.fill")
@@ -274,7 +290,7 @@ struct MainSplitView: View {
               l10n.tr(.init("action.viewLog", defaultValue: "View Log")),
               systemImage: "doc.plaintext")
           }
-          .help(l10n.tr(.init("help.viewToolLog", defaultValue: "Show tool installation log")))
+          .help(l10n.tr(.init("help.viewToolLog", defaultValue: "Show toolchain log")))
         }
         if workspace.hasCheckedCube && !workspace.loadingCube
           && workspace.missingRequiredToolCount > 0
@@ -296,6 +312,26 @@ struct MainSplitView: View {
               .init(
                 "help.installMissingTools",
                 defaultValue: "Install STM32CubeCLI and missing components")))
+        } else if workspace.hasCheckedCube && !workspace.loadingCube
+          && workspace.missingRequiredToolCount == 0 && !updates.isEmpty
+        {
+          Button {
+            workspace.requestToolUpdates(updates)
+          } label: {
+            Label(
+              l10n.tr(.init("tools.action.updateAll", defaultValue: "Update All")),
+              systemImage: "arrow.triangle.2.circlepath.circle"
+            )
+            .labelStyle(.titleAndIcon)
+          }
+          .buttonStyle(.borderedProminent)
+          .tint(TekmorColor.ctaBottom)
+          .disabled(!workspace.canStartAction)
+          .help(
+            l10n.tr(
+              .init(
+                "help.updateAllTools",
+                defaultValue: "Install available managed component updates")))
         }
         Button {
           Task { await workspace.refreshTools() }
@@ -304,9 +340,69 @@ struct MainSplitView: View {
             l10n.tr(.init("action.refreshTools", defaultValue: "Refresh Toolchains")),
             systemImage: "arrow.clockwise")
         }
-        .disabled(!workspace.canStartAction || workspace.loadingCube)
-        .help(l10n.tr(.init("help.refreshTools", defaultValue: "Check installed toolchains")))
+        .disabled(
+          !workspace.canStartAction || workspace.loadingCube || workspace.checkingToolUpdates
+        )
+        .help(
+          l10n.tr(
+            .init(
+              "help.refreshTools", defaultValue: "Check installed toolchains and look for updates"))
+        )
       }
+    }
+  }
+
+  private func toolConfirmationContent(_ confirmation: Workspace.ToolConfirmation)
+    -> (title: String, message: String, action: String, role: ButtonRole?)
+  {
+    switch confirmation {
+    case .compilerUpdate(let targets, let current, let next):
+      let single = targets.count == 1
+      return (
+        l10n.tr(
+          single
+            ? .init("tools.confirmMajorGCC.title", defaultValue: "Update ARM GCC Toolchain?")
+            : .init("tools.confirmUpdates.title", defaultValue: "Update Toolchains?")),
+        l10n.tr(
+          .init(
+            "tools.confirmMajorGCC.message",
+            defaultValue:
+              "Updating ARM GCC from \(current) to \(next) can affect existing firmware builds. You can restore the previous version in Toolchains."
+          )),
+        l10n.tr(
+          single
+            ? .init("tools.action.update", defaultValue: "Update")
+            : .init("tools.action.updateAll", defaultValue: "Update All")),
+        nil
+      )
+    case .restore(let previous, let current):
+      return (
+        l10n.tr(
+          .init(
+            "tools.restore.title", defaultValue: "Restore \(workspace.toolName(previous.name))?")),
+        l10n.tr(
+          .init(
+            "tools.restore.message",
+            defaultValue:
+              "Version \(previous.version) will become active and version \(current.version) will be removed. Finish any work using these tools in managed terminals before restoring, then restart their sessions."
+          )),
+        l10n.tr(.init("tools.restore.action", defaultValue: "Restore Version")),
+        .destructive
+      )
+    case .removeObsolete(let bundles):
+      let versions = bundles.map { "\(workspace.toolName($0.name)) \($0.version)" }.joined(
+        separator: ", ")
+      return (
+        l10n.tr(.init("tools.obsolete.confirmTitle", defaultValue: "Remove Old Versions?")),
+        l10n.tr(
+          .init(
+            "tools.obsolete.confirmMessage",
+            defaultValue:
+              "\(versions) will be removed. Finish any work using these versions in managed terminals before removing them, then restart their sessions."
+          )),
+        l10n.tr(.init("tools.action.removeOldVersions", defaultValue: "Remove Old Versions")),
+        .destructive
+      )
     }
   }
 

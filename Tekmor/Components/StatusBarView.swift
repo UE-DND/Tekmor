@@ -240,7 +240,8 @@ struct StatusBarView: View {
     }
 
     switch workspace.statusState {
-    case .ready, .selectTarget, .loadedTargets, .toolsReady, .unavailableTools, .toolInstalled:
+    case .ready, .selectTarget, .loadedTargets, .toolsReady, .unavailableTools, .toolInstalled,
+      .toolUpdated, .toolsUpdated, .toolRestored, .oldToolsCleaned:
       break
     default:
       return nil
@@ -366,7 +367,7 @@ struct StatusBarView: View {
     .buttonStyle(.plain)
     .help(
       workspace.isManagingTools
-        ? l10n.tr(.init("help.viewToolLog", defaultValue: "Show tool installation log"))
+        ? l10n.tr(.init("help.viewToolLog", defaultValue: "Show toolchain log"))
         : (workspace.isShowingProjectArea
           ? workspace.status
           : l10n.tr(.init("help.showProjectArea", defaultValue: "Show Project View"))))
@@ -495,7 +496,8 @@ struct StatusBarView: View {
     switch workspace.statusState {
     case .failed: TekmorColor.error
     case .buildComplete, .verifiedNeedsReset, .verifiedAndReset, .verifiedAndStarted,
-      .targetReset, .flashErased, .flashDumped, .projectCacheCleared, .toolsReady, .toolInstalled:
+      .targetReset, .flashErased, .flashDumped, .projectCacheCleared, .toolsReady, .toolInstalled,
+      .toolUpdated, .toolsUpdated, .toolRestored, .oldToolsCleaned:
       TekmorColor.success
     default: TekmorColor.brandBright
     }

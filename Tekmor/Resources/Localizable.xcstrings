@@ -813,6 +813,23 @@
         }
       }
     },
+    "action.retry" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retry"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重试"
+          }
+        }
+      }
+    },
     "action.revealELFInFinder" : {
       "localizations" : {
         "en" : {
@@ -2668,13 +2685,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Check installed toolchains"
+            "value" : "Check installed toolchains and look for updates"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "检查已安装的工具链"
+            "value" : "检查已安装的工具链并查找更新"
           }
         }
       }
@@ -2856,19 +2873,36 @@
         }
       }
     },
+    "help.updateAllTools" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Install available managed component updates"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安装可用的托管组件更新"
+          }
+        }
+      }
+    },
     "help.viewToolLog" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Show tool installation log"
+            "value" : "Show toolchain log"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "查看工具安装日志"
+            "value" : "查看工具链日志"
           }
         }
       }
@@ -6142,6 +6176,35 @@
         }
       }
     },
+    "sidebar.tools.updateCount" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld update"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld updates"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 项可更新"
+          }
+        }
+      }
+    },
     "status.buildComplete" : {
       "localizations" : {
         "en" : {
@@ -6202,6 +6265,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在检查固件"
+          }
+        }
+      }
+    },
+    "status.cleaningOldTools" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Removing old versions"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在移除旧版组件"
           }
         }
       }
@@ -6380,6 +6460,23 @@
         }
       }
     },
+    "status.oldToolsCleaned" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Old versions removed"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已移除旧版组件"
+          }
+        }
+      }
+    },
     "status.preparing" : {
       "localizations" : {
         "en" : {
@@ -6476,6 +6573,23 @@
         }
       }
     },
+    "status.restoringTool" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restoring %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在恢复 %@"
+          }
+        }
+      }
+    },
     "status.selectTarget" : {
       "localizations" : {
         "en" : {
@@ -6541,6 +6655,40 @@
         }
       }
     },
+    "status.toolRestored" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restored %1$@ %2$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已恢复 %1$@ %2$@"
+          }
+        }
+      }
+    },
+    "status.toolUpdated" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Updated %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已更新 %@"
+          }
+        }
+      }
+    },
     "status.toolsReady" : {
       "localizations" : {
         "en" : {
@@ -6557,6 +6705,23 @@
         }
       }
     },
+    "status.toolsUpdated" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toolchains updated"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工具链已更新"
+          }
+        }
+      }
+    },
     "status.unavailableTools" : {
       "localizations" : {
         "en" : {
@@ -6569,6 +6734,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "缺少 %lld 项工具组件"
+          }
+        }
+      }
+    },
+    "status.updatingTool" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Updating %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在更新 %@"
+          }
+        }
+      }
+    },
+    "status.updatingToolProgress" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Updating %1$@ (%2$lld/%3$lld)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在更新 %1$@（%2$lld/%3$lld）"
           }
         }
       }
@@ -7032,13 +7231,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Output from downloading and installing STM32 tools will appear here."
+            "value" : "Output from installing, updating, restoring, or removing tools appears here."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "下载和安装 STM32 工具链时的输出会显示在这里。"
+            "value" : "安装、更新、恢复或移除工具时的输出会显示在这里。"
           }
         }
       }
@@ -7048,13 +7247,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No Installation Output Yet"
+            "value" : "No Toolchain Output Yet"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "暂无安装输出"
+            "value" : "暂无工具链输出"
           }
         }
       }
@@ -7064,13 +7263,64 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Toolchain Installation Log"
+            "value" : "Toolchain Log"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "工具链安装日志"
+            "value" : "工具链日志"
+          }
+        }
+      }
+    },
+    "tools.accessibility.restoreVersion" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restore %1$@ %2$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢复 %1$@ %2$@"
+          }
+        }
+      }
+    },
+    "tools.accessibility.updateVersion" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update %1$@ to %2$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将 %1$@ 更新到 %2$@"
+          }
+        }
+      }
+    },
+    "tools.action.checkUpdates" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check for Updates"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "检查更新"
           }
         }
       }
@@ -7109,6 +7359,23 @@
         }
       }
     },
+    "tools.action.removeOldVersions" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove Old Versions"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除旧版本"
+          }
+        }
+      }
+    },
     "tools.action.repair" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7126,6 +7393,74 @@
         }
       }
     },
+    "tools.action.reviewOldVersions" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove Old Versions…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除旧版本…"
+          }
+        }
+      }
+    },
+    "tools.action.update" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新"
+          }
+        }
+      }
+    },
+    "tools.action.updateAll" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update All"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全部更新"
+          }
+        }
+      }
+    },
+    "tools.action.updateAllCount" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update All (%lld)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全部更新（%lld）"
+          }
+        }
+      }
+    },
     "tools.bundle.gcc.title" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7139,6 +7474,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ARM GCC 工具链"
+          }
+        }
+      }
+    },
+    "tools.bundle.updateVersion" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ → %2$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ → %2$@"
+          }
+        }
+      }
+    },
+    "tools.bundle.updateVersionWithSize" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ → %2$@ (%3$@)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ → %2$@（%3$@）"
           }
         }
       }
@@ -7194,6 +7563,57 @@
         }
       }
     },
+    "tools.confirmMajorGCC.message" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Updating ARM GCC from %1$@ to %2$@ can affect existing firmware builds. You can restore the previous version in Toolchains."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将 ARM GCC 从 %1$@ 更新到 %2$@ 可能影响现有固件的构建。可在工具链页面恢复更新前的版本。"
+          }
+        }
+      }
+    },
+    "tools.confirmMajorGCC.title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update ARM GCC Toolchain?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "确定更新 ARM GCC 工具链？"
+          }
+        }
+      }
+    },
+    "tools.confirmUpdates.title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update Toolchains?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新工具链？"
+          }
+        }
+      }
+    },
     "tools.help.requiresCubeCLI" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7207,6 +7627,188 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "请先安装 STM32CubeCLI"
+          }
+        }
+      }
+    },
+    "tools.log.installedTargets" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installed target versions: %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已安装的目标版本：%@。"
+          }
+        }
+      }
+    },
+    "tools.log.refreshFailed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not read installed component versions: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法读取已安装的组件版本：%@"
+          }
+        }
+      }
+    },
+    "tools.log.remainingTargets" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Still to install: %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尚未安装的目标版本：%@。"
+          }
+        }
+      }
+    },
+    "tools.obsolete.confirmMessage" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ will be removed. Finish any work using these versions in managed terminals before removing them, then restart their sessions."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将移除 %@。请先完成托管终端中使用这些版本的任务，移除后重新启动相应的终端会话。"
+          }
+        }
+      }
+    },
+    "tools.obsolete.confirmTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove Old Versions?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除旧版本？"
+          }
+        }
+      }
+    },
+    "tools.obsolete.message" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld old component version can be removed."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld old component versions can be removed."
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可移除 %lld 个旧组件版本。"
+          }
+        }
+      }
+    },
+    "tools.restore.action" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restore Version"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢复版本"
+          }
+        }
+      }
+    },
+    "tools.restore.message" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Version %1$@ will become active and version %2$@ will be removed. Finish any work using these tools in managed terminals before restoring, then restart their sessions."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将启用 %1$@ 版本，并移除 %2$@ 版本。请先完成托管终端中使用这些工具的任务，恢复后重新启动相应的终端会话。"
+          }
+        }
+      }
+    },
+    "tools.restore.reviewAction" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restore…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢复…"
+          }
+        }
+      }
+    },
+    "tools.restore.title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restore %@?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢复 %@？"
           }
         }
       }
@@ -7241,6 +7843,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "检查中…"
+          }
+        }
+      }
+    },
+    "tools.status.checkingUpdates" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checking for Updates…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在检查更新…"
           }
         }
       }
@@ -7291,6 +7910,57 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未安装"
+          }
+        }
+      }
+    },
+    "tools.status.restoring" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restoring…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在恢复…"
+          }
+        }
+      }
+    },
+    "tools.status.upToDate" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Up to date"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已是最新"
+          }
+        }
+      }
+    },
+    "tools.status.updating" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Updating…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新中…"
           }
         }
       }

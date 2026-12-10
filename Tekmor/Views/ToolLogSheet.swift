@@ -1,8 +1,7 @@
 import SwiftUI
 import TekmorWorkbench
 
-/// Modal sheet showing live STM32CubeCLI and managed bundle installation output without leaving
-/// the current view or mixing tool output into project build logs.
+/// Shows live toolchain output separately from project build logs.
 struct ToolLogSheet: View {
   @Bindable var workspace: Workspace
   @State private var follow: Bool
@@ -35,11 +34,12 @@ struct ToolLogSheet: View {
         follow: $follow,
         emptyIcon: "doc.plaintext",
         emptyTitle: l10n.tr(
-          .init("toolLog.emptyTitle", defaultValue: "No Installation Output Yet")),
+          .init("toolLog.emptyTitle", defaultValue: "No Toolchain Output Yet")),
         emptySubtitle: l10n.tr(
           .init(
             "toolLog.emptySubtitle",
-            defaultValue: "Output from downloading and installing STM32 tools will appear here.")),
+            defaultValue:
+              "Output from installing, updating, restoring, or removing tools appears here.")),
         onCopyAll: copyAll,
         onCopyLine: { line in
           workspace.copyText(
@@ -60,7 +60,7 @@ struct ToolLogSheet: View {
 
   private var headerBar: some View {
     HStack(spacing: 10) {
-      Text(l10n.tr(.init("toolLog.title", defaultValue: "Toolchain Installation Log")))
+      Text(l10n.tr(.init("toolLog.title", defaultValue: "Toolchain Log")))
         .font(.system(size: 13, weight: .semibold))
         .foregroundStyle(TekmorColor.textInk)
 
