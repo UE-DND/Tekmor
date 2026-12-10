@@ -74,13 +74,14 @@ extension CubeCLI {
     [CubeBundle(name: programmerBundleName, version: "", platform: hostPlatform, installed: false)]
   }
 
+  /// Checks the system Make shim without substituting a different build tool.
   public static func detectSystemMake(
     environment: [String: String] = ProcessInfo.processInfo.environment
-  ) async -> SystemToolStatus {
+  ) async throws -> SystemToolStatus {
     let path = URL(filePath: "/usr/bin/make")
-    let make = try? await CommandRunner().run(
+    let make = try await CommandRunner().run(
       path, ["--version"], environment: environment, timeout: .seconds(10))
-    if let make, make.succeeded {
+    if make.succeeded {
       let firstLine =
         make.output.split(whereSeparator: \.isNewline).first
         .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -148,7 +149,7 @@ extension CubeCLI {
           bundle: .atURL(Bundle.module.bundleURL)))
       : try await commandIssue(Self.programmerBundleName)
 
-    let systemMake = await Self.detectSystemMake(environment: processEnvironment)
+    let systemMake = try await Self.detectSystemMake(environment: processEnvironment)
     try Task.checkCancellation()
     return CubeToolStatus(
       buildBundles: build, programmerBundles: programmerRows,
@@ -190,7 +191,7 @@ extension CubeCLI {
   }
 
   public func prepareBuildTools(log: @escaping ToolLog = { _ in }) async throws {
-    let installedNames = Set((try? await installedBundles())?.map(\.name) ?? [])
+    let installedNames = Set(try await installedBundles().map(\.name))
     let missing = Self.defaultBuildNames.filter { !installedNames.contains($0) }
     let targets = missing.isEmpty ? Self.defaultBuildNames : missing
     let result = try await run(["bundle", "install", "--yes"] + targets, log: log)
@@ -216,7 +217,7 @@ extension CubeCLI {
   }
 
   public func prepareAllTools(log: @escaping ToolLog = { _ in }) async throws {
-    let installedNames = Set((try? await installedBundles())?.map(\.name) ?? [])
+    let installedNames = Set(try await installedBundles().map(\.name))
     let allRequired = Self.defaultBuildNames + [Self.programmerBundleName]
     let missing = allRequired.filter { !installedNames.contains($0) }
     let targets = missing.isEmpty ? allRequired : missing
@@ -232,16 +233,16 @@ extension CubeCLI {
   }
 
   /// Environment additions for an interactive shell using installed Tekmor tools.
-  public func terminalEnvironment(inheriting environment: [String: String]) async -> [String:
+  public func terminalEnvironment(inheriting environment: [String: String]) async throws -> [String:
     String]
   {
-    async let cmake = resolvedExecutable("cmake")
-    async let ninja = resolvedExecutable("ninja")
-    async let installed = try? installedBundles()
-    let gcc = await installed?.filter { $0.name == "gnu-tools-for-stm32" }
-      .sorted(by: Self.newerBundle).first?.path?
-      .appendingPathComponent("bin/arm-none-eabi-gcc")
-    let tools = await [executable, cmake, ninja, gcc].compactMap { $0 }
+    let installed = try await installedBundles()
+    let names = Set(installed.map(\.name))
+    async let cmake = names.contains("cmake") ? resolvedExecutable("cmake") : nil
+    async let ninja = names.contains("ninja") ? resolvedExecutable("ninja") : nil
+    let gcc = installed.filter { $0.name == "gnu-tools-for-stm32" }.sorted(by: Self.newerBundle)
+      .first?.path?.appendingPathComponent("bin/arm-none-eabi-gcc")
+    let tools = try await [executable, cmake, ninja, gcc].compactMap { $0 }
     var paths = tools.filter { FileManager.default.isExecutableFile(atPath: $0.path) }
       .map { $0.deletingLastPathComponent().path }
       .filter { !$0.contains(":") }
@@ -255,11 +256,12 @@ extension CubeCLI {
     return additions
   }
 
-  private func resolvedExecutable(_ name: String) async -> URL? {
-    guard let data = try? await resolve(name),
-      let command = try? JSONDecoder().decode(ResolvedCommand.self, from: data).command,
-      let path = command.first, path.hasPrefix("/")
-    else { return nil }
+  private func resolvedExecutable(_ name: String) async throws -> URL? {
+    let data = try await resolve(name)
+    let command = try JSONDecoder().decode(ResolvedCommand.self, from: data).command
+    guard let path = command.first, path.hasPrefix("/") else {
+      throw TekmorError(unavailableCommandMessage(name))
+    }
     return URL(filePath: path)
   }
 
@@ -269,10 +271,14 @@ extension CubeCLI {
     let bins = status.buildBundles.compactMap { $0.path?.appendingPathComponent("bin").path }
     var additions = ["PATH": (bins + [processEnvironment["PATH"] ?? ""]).joined(separator: ":")]
     for bundle in status.buildBundles {
-      guard let root = bundle.path,
-        let data = try? Data(contentsOf: root.appendingPathComponent("CubeBundle.json")),
-        let definition = try? JSONDecoder().decode(BundleExports.self, from: data)
-      else { continue }
+      guard let root = bundle.path else { continue }
+      let data: Data
+      do {
+        data = try Data(contentsOf: root.appendingPathComponent("CubeBundle.json"))
+      } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+        continue
+      }
+      let definition = try JSONDecoder().decode(BundleExports.self, from: data)
       for name in definition.export ?? [] where name != "PATH" {
         if let value = definition.variables?[name]?.text {
           additions[name] = value.replacingOccurrences(of: "${CUBE_BUNDLE_ROOT}", with: root.path)
@@ -360,12 +366,7 @@ extension CubeCLI {
           .isRegularFileKey
         ]).isRegularFile) == true
       else {
-        return TekmorLocalization.core(
-          .init(
-            "core.cube.commandUnavailable",
-            defaultValue:
-              "CubeCLI command \(command) is unavailable. Install its component in Toolchains.",
-            bundle: .atURL(Bundle.module.bundleURL)))
+        return unavailableCommandMessage(command)
       }
       return nil
     } catch is CancellationError {
@@ -373,6 +374,15 @@ extension CubeCLI {
     } catch {
       return error.localizedDescription
     }
+  }
+
+  private func unavailableCommandMessage(_ command: String) -> String {
+    TekmorLocalization.core(
+      .init(
+        "core.cube.commandUnavailable",
+        defaultValue:
+          "CubeCLI command \(command) is unavailable. Install its component in Toolchains.",
+        bundle: .atURL(Bundle.module.bundleURL)))
   }
 
   private static var hostPlatform: String { "aarch64-darwin" }
@@ -396,9 +406,20 @@ extension CubeCLI {
   private struct ResolvedCommand: Decodable { let command: [String] }
   private struct BundleExports: Decodable {
     struct Variable: Decodable {
+      private enum PathChange: String, CodingKey { case prepend, append }
+
       let text: String?
+
       init(from decoder: any Decoder) throws {
-        text = try? decoder.singleValueContainer().decode(String.self)
+        let value = try decoder.singleValueContainer()
+        do {
+          text = try value.decode(String.self)
+        } catch DecodingError.typeMismatch {
+          let paths = try decoder.container(keyedBy: PathChange.self)
+          _ = try paths.decodeIfPresent([String].self, forKey: .prepend)
+          _ = try paths.decodeIfPresent([String].self, forKey: .append)
+          text = nil
+        }
       }
     }
     let variables: [String: Variable]?

@@ -290,8 +290,11 @@ final class Workspace {
   private(set) var sidebarSelection: SidebarItem?
   private(set) var workbench: WorkbenchLayout {
     didSet {
-      if workbench != oldValue, let data = try? JSONEncoder().encode(workbench) {
-        preferences.set(data, forKey: "workbenchLayout")
+      guard workbench != oldValue else { return }
+      do {
+        preferences.set(try JSONEncoder().encode(workbench), forKey: "workbenchLayout")
+      } catch {
+        reportError(error.localizedDescription)
       }
     }
   }
@@ -572,9 +575,17 @@ final class Workspace {
     projectSortOrder =
       defaults.string(forKey: "projectSortOrder").flatMap(ProjectSortOrder.init(rawValue:))
       ?? .added
-    let savedLayout = defaults.data(forKey: "workbenchLayout")
-      .flatMap { try? JSONDecoder().decode(WorkbenchLayout.self, from: $0) }
-    workbench = savedLayout.flatMap { $0.isValid ? $0 : nil } ?? WorkbenchLayout()
+    let savedLayout = Result {
+      guard let saved = defaults.object(forKey: "workbenchLayout") else { return WorkbenchLayout() }
+      guard let data = saved as? Data else { throw CocoaError(.coderInvalidValue) }
+      let layout = try JSONDecoder().decode(WorkbenchLayout.self, from: data)
+      guard layout.isValid else { throw CocoaError(.coderInvalidValue) }
+      return layout
+    }
+    switch savedLayout {
+    case .success(let layout): workbench = layout
+    case .failure: workbench = WorkbenchLayout()
+    }
     showInspector = defaults.bool(forKey: "showInspector")
     let storedInspectorWidth = defaults.double(forKey: "inspectorWidth")
     inspectorWidth = (252.0...320.0).contains(storedInspectorWidth) ? storedInspectorWidth : 276
@@ -620,6 +631,9 @@ final class Workspace {
     programmerIssue = buildToolsIssue
     configuration.flash = initialFlash
     configuration.serial.baud = initialBaud
+    if case .failure(let error) = savedLayout {
+      reportError(error.localizedDescription)
+    }
     restoreStandaloneSerialPreferences()
     guard !Self.isHostingAppTests else { return }
     projectFolders = (defaults.array(forKey: "projectFolders") as? [[String: String]] ?? [])
@@ -796,7 +810,9 @@ final class Workspace {
   var cubeDisplayVersion: String? { cubeVersion.map(CubeCLI.displayVersion(from:)) }
   var cubeExecutablePath: String { CubeInstallation(directory: toolDirectory).executable.path }
 
-  private var cubeCLI: CubeCLI? { CubeInstallation(directory: toolDirectory).cli }
+  private var cubeCLI: CubeCLI? {
+    get throws { try CubeInstallation(directory: toolDirectory).cli }
+  }
   var isManagingTools: Bool { toolActivity != nil }
 
   var isInstallingCube: Bool {
@@ -918,9 +934,15 @@ final class Workspace {
 
   private func loadProject(_ url: URL, relocating oldPath: String? = nil) {
     do {
-      guard
-        FileManager.default.fileExists(atPath: url.appendingPathComponent("CMakeLists.txt").path)
-      else {
+      let manifest = url.appendingPathComponent("CMakeLists.txt").resolvingSymlinksInPath()
+      let hasManifest: Bool
+      do {
+        hasManifest =
+          try manifest.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
+      } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+        hasManifest = false
+      }
+      guard hasManifest else {
         updateProjectAvailability(for: url.path, exists: Self.projectDirectoryExists(at: url.path))
         throw TekmorError(
           l10n.tr(
@@ -929,20 +951,25 @@ final class Workspace {
               defaultValue:
                 "No CMakeLists.txt found in the selected folder. Choose the project root.")))
       }
-      if let oldPath, oldPath != url.path,
-        let index = projectFolders.firstIndex(where: { $0.path == oldPath })
-      {
-        ProjectPreferences.relocate(from: oldPath, to: url.path, in: preferences)
+      let suggestedPresets = try proposedPresets(in: url)
+      let relocationIndex = oldPath.flatMap { path in
+        path == url.path ? nil : projectFolders.firstIndex { $0.path == path }
+      }
+      let saved =
+        try ProjectPreferences.load(for: url.path, from: preferences)
+        ?? relocationIndex.flatMap {
+          try ProjectPreferences.load(for: projectFolders[$0].path, from: preferences)
+        }
+      if let index = relocationIndex {
+        let previous = projectFolders[index]
+        try ProjectPreferences.relocate(from: previous.path, to: url.path, in: preferences)
         if projectFolders.contains(where: { $0.path == url.path }) {
           projectFolders.remove(at: index)
         } else {
-          let previous = projectFolders[index]
           projectFolders[index] = ProjectFolder(
             path: url.path, tint: previous.tint, lastOpenedAt: previous.lastOpenedAt)
         }
       }
-      let suggestedPresets = proposedPresets(in: url)
-      let saved = ProjectPreferences.load(for: url.path, from: preferences)
       var nextConfiguration = saved?.configuration ?? defaultConfiguration()
       if nextConfiguration.cmake.configurePreset == nil,
         nextConfiguration.cmake.toolchainFile == nil
@@ -954,6 +981,7 @@ final class Workspace {
       postFlashMonitor = nil
       serialMonitor.close()
       restoringProjectPreferences = true
+      errorMessage = nil
       project = url
       preferences.set(url.path, forKey: "lastProject")
       configuration = nextConfiguration
@@ -987,7 +1015,6 @@ final class Workspace {
       output.clearLog()
       output.clearSerial()
       output.resetSearch()
-      errorMessage = nil
       statusState = .ready
       lastArtifact = nil
       clearArtifactDetails()
@@ -1143,18 +1170,18 @@ final class Workspace {
       let schemeURL = URL(string: "\(scheme)://"),
       let appURL = NSWorkspace.shared.urlForApplication(toOpen: schemeURL)
     {
-      openFolder(folder, withApplicationAt: appURL)
+      openItem(folder, withApplicationAt: appURL)
       return
     }
     if externalEditor == .xcode {
-      openFolderWithXcode(folder)
+      openWithXcode(folder)
       return
     }
-    openFolderWithDefaultApplication(folder)
+    openWithDefaultApplication(folder)
   }
 
-  private func openFolder(_ folder: URL, withApplicationAt appURL: URL) {
-    NSWorkspace.shared.open([folder], withApplicationAt: appURL, configuration: .init()) {
+  private func openItem(_ url: URL, withApplicationAt appURL: URL) {
+    NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: .init()) {
       [weak self] _, error in
       guard let error else { return }
       Task { @MainActor [weak self] in
@@ -1163,8 +1190,8 @@ final class Workspace {
     }
   }
 
-  private func openFolderWithDefaultApplication(_ folder: URL) {
-    NSWorkspace.shared.open(folder, configuration: .init()) { [weak self] _, error in
+  private func openWithDefaultApplication(_ url: URL) {
+    NSWorkspace.shared.open(url, configuration: .init()) { [weak self] _, error in
       guard let error else { return }
       Task { @MainActor [weak self] in
         self?.reportError(error.localizedDescription)
@@ -1172,20 +1199,25 @@ final class Workspace {
     }
   }
 
-  private func openFolderWithXcode(_ folder: URL) {
-    let process = Process()
-    process.executableURL = URL(filePath: "/usr/bin/xed")
-    process.arguments = [folder.path]
-    process.terminationHandler = { [weak self] finished in
-      guard finished.terminationStatus != 0 else { return }
-      Task { @MainActor [weak self] in
-        self?.openFolderWithDefaultApplication(folder)
+  private func openWithXcode(_ url: URL, line: Int? = nil) {
+    let arguments = (line.map { ["--line", String($0)] } ?? []) + [url.path]
+    Task { [weak self] in
+      guard let self else { return }
+      do {
+        let result = try await CommandRunner().run(
+          URL(filePath: "/usr/bin/xed"), arguments,
+          environment: ProcessInfo.processInfo.environment, timeout: .seconds(15))
+        try result.requireSuccess("Xcode")
+      } catch is CancellationError {
+        return
+      } catch {
+        reportError(error.localizedDescription)
+        if line == nil {
+          openWithDefaultApplication(url)
+        } else {
+          openSourceFileWithDefaultEditor(url)
+        }
       }
-    }
-    do {
-      try process.run()
-    } catch {
-      openFolderWithDefaultApplication(folder)
     }
   }
 
@@ -1258,9 +1290,14 @@ final class Workspace {
   }
 
   func acceptDrop(_ urls: [URL]) -> Bool {
-    guard canStartAction, urls.count == 1, let url = urls.first, url.isFileURL,
-      let type = try? url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
-    else { return false }
+    guard canStartAction, urls.count == 1, let url = urls.first, url.isFileURL else { return false }
+    let type: URLResourceValues
+    do {
+      type = try url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
+    } catch {
+      reportError(error.localizedDescription)
+      return false
+    }
     if type.isDirectory == true {
       open(url)
       return true
@@ -1347,7 +1384,8 @@ final class Workspace {
   }
 
   var identifiedHardwareChip: ChipInformation? {
-    try? hardwareTargetRead?.get()
+    guard case .success(let chip) = hardwareTargetRead else { return nil }
+    return chip
   }
 
   func identifyHardwareTarget(_ confirmation: HardwareConfirmation) async {
@@ -1586,10 +1624,14 @@ final class Workspace {
   }
 
   private func openTerminalSession(restart: Bool = false) {
-    terminals.open(
-      for: project, directory: terminalDirectory, restart: restart,
-      managedTools: terminalUsesManagedTools ? cubeCLI : nil,
-      useManagedPath: terminalUsesManagedTools)
+    do {
+      let cli = terminalUsesManagedTools ? try cubeCLI : nil
+      terminals.open(
+        for: project, directory: terminalDirectory, restart: restart, managedTools: cli,
+        useManagedPath: terminalUsesManagedTools)
+    } catch {
+      reportError(error.localizedDescription)
+    }
   }
 
   private func releaseTerminalFocus() {
@@ -1740,8 +1782,13 @@ final class Workspace {
         await discovery?.value
         await reading?.value
         try Task.checkCancellation()
+        let cli: CubeCLI? =
+          switch action {
+          case .cleanProjectCache: nil
+          default: isTool ? nil : try cubeCLI
+          }
         let context = STM32Workflow.Context(
-          project: project, configuration: configuration, cube: cubeCLI,
+          project: project, configuration: configuration, cube: cli,
           confirmedTarget: confirmedTarget, targetConnection: operationConnection)
         try await perform(action, context: context, token: token)
         if recordsBuildDuration {
@@ -1992,7 +2039,7 @@ final class Workspace {
       chipReadings[connection.id] = .failed(l10n.tr(message))
       return
     }
-    guard programmerAvailable, cubeCLI != nil else {
+    guard programmerAvailable else {
       let message = LocalizedStringResource(
         "chip.prepareProgrammer", defaultValue: "Prepare the programming tools in Tools.")
       chipHintKeys[connection.id] = message
@@ -2009,11 +2056,7 @@ final class Workspace {
         self.activeChipConnection = nil
       }
       do {
-        guard let cli = self.cubeCLI else {
-          throw TekmorError(
-            self.l10n.tr(
-              .init("cube.installInTools", defaultValue: "Install STM32CubeCLI in Toolchains.")))
-        }
+        let cli = try self.requireCube()
         let info = try await CubeProgrammer(cli: cli).read(
           connection, options: options, log: self.logger(token: self.operationID))
         try Task.checkCancellation()
@@ -2105,7 +2148,13 @@ final class Workspace {
     guard canSelectMonitorPort else { return }
     var next = configuration.serial
     mutate(&next)
-    guard next != configuration.serial, (try? next.validate()) != nil else { return }
+    guard next != configuration.serial else { return }
+    do {
+      try next.validate()
+    } catch {
+      reportError(error.localizedDescription)
+      return
+    }
     let connectedDevice = serialMonitor.device
     configuration.serial = next
     guard let connectedDevice else { return }
@@ -2209,12 +2258,12 @@ final class Workspace {
       ? (command.input.isEmpty ? command.lineEnding.rawValue : command.input)
       : trimmedName
     serialSnippets.append(SerialSnippet(name: resolvedName, command: command))
-    saveSerialPreferences()
+    saveSerialPreferences(snippetsChanged: true)
   }
 
   func removeSerialSnippet(_ id: UUID) {
     serialSnippets.removeAll { $0.id == id }
-    saveSerialPreferences()
+    saveSerialPreferences(snippetsChanged: true)
   }
 
   func loadSerialSnippet(_ snippet: SerialSnippet) {
@@ -2311,7 +2360,20 @@ final class Workspace {
         if targets.isEmpty { scheduleTargetDiscovery() }
       }
     }
-    if let cli = CubeInstallation(directory: directory).cli {
+    var cliResult: CubeCLI?
+    do {
+      cliResult = try cubeCLI
+    } catch {
+      cubeVersion = nil
+      cubeMessageState = .custom(error.localizedDescription)
+      buildBundleRows = CubeCLI.defaultBuildBundles
+      programmerBundleRows = CubeCLI.defaultProgrammerBundles
+      buildToolsIssue = error.localizedDescription
+      programmerIssue = error.localizedDescription
+      scheduleChipRead()
+      return
+    }
+    if let cli = cliResult {
       var detectedVersion: String?
       do {
         let version = try await cli.version()
@@ -2392,35 +2454,31 @@ final class Workspace {
         return
       }
     } else if externalEditor == .xcode {
-      let process = Process()
-      process.executableURL = URL(filePath: "/usr/bin/xed")
-      process.arguments = ["--line", "\(location.line)", fileURL.path]
-      process.terminationHandler = { process in
-        guard process.terminationStatus != 0 else { return }
-        Task { @MainActor in Self.openSourceFileWithDefaultEditor(fileURL) }
-      }
-      if (try? process.run()) != nil {
-        return
-      }
+      openWithXcode(fileURL, line: location.line)
+      return
     }
 
-    Self.openSourceFileWithDefaultEditor(fileURL)
+    openSourceFileWithDefaultEditor(fileURL)
   }
 
-  private static func openSourceFileWithDefaultEditor(_ fileURL: URL) {
+  private func openSourceFileWithDefaultEditor(_ fileURL: URL) {
     let resolved = fileURL.resolvingSymlinksInPath()
-    let values = try? resolved.resourceValues(forKeys: [.contentTypeKey, .isExecutableKey])
-    let type = values?.contentType
-    let workspace = NSWorkspace.shared
-    // Keep executable scripts and other launchable files in a text editor.
-    if type?.conforms(to: .plainText) == true,
-      type?.conforms(to: .shellScript) == false,
-      values?.isExecutable == false
-    {
-      workspace.open(resolved)
-    } else if let editor = workspace.urlForApplication(withBundleIdentifier: "com.apple.TextEdit") {
-      workspace.open(
-        [resolved], withApplicationAt: editor, configuration: .init(), completionHandler: nil)
+    do {
+      let values = try resolved.resourceValues(forKeys: [.contentTypeKey, .isExecutableKey])
+      let type = values.contentType
+      // Keep executable scripts and other launchable files in a text editor.
+      if type?.conforms(to: .plainText) == true,
+        type?.conforms(to: .shellScript) == false,
+        values.isExecutable == false
+      {
+        openWithDefaultApplication(resolved)
+      } else if let editor = NSWorkspace.shared.urlForApplication(
+        withBundleIdentifier: "com.apple.TextEdit")
+      {
+        openItem(resolved, withApplicationAt: editor)
+      }
+    } catch {
+      reportError(error.localizedDescription)
     }
   }
 
@@ -2437,34 +2495,47 @@ final class Workspace {
     revealInFinder(CMakeBuild.defaultCache)
   }
 
-  func measureBuildCacheBytes() async -> Int64 {
+  func measureBuildCacheBytes() async throws -> Int64 {
     let cacheURL = CMakeBuild.defaultCache
-    return await Task.detached(priority: .utility) {
-      Self.directorySize(at: cacheURL)
-    }.value
+    let scan = Task.detached(priority: .utility) {
+      try Self.directorySize(at: cacheURL)
+    }
+    return try await withTaskCancellationHandler {
+      try await scan.value
+    } onCancel: {
+      scan.cancel()
+    }
   }
 
-  private nonisolated static func directorySize(at url: URL) -> Int64 {
-    let fm = FileManager.default
-    guard fm.fileExists(atPath: url.path),
-      let enumerator = fm.enumerator(
-        at: url,
-        includingPropertiesForKeys: [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileSizeKey],
-        options: []
-      )
-    else {
+  private nonisolated static func directorySize(at url: URL) throws -> Int64 {
+    let failure = CocoaError(.fileReadUnknown, userInfo: [NSURLErrorKey: url])
+    do {
+      guard try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else {
+        throw failure
+      }
+    } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
       return 0
     }
+    let keys: Set<URLResourceKey> = [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileSizeKey]
+    var scanError: (any Error)?
+    guard
+      let enumerator = FileManager.default.enumerator(
+        at: url, includingPropertiesForKeys: Array(keys),
+        errorHandler: { _, error in
+          scanError = error
+          return false
+        })
+    else { throw failure }
     var total: Int64 = 0
     for case let fileURL as URL in enumerator {
-      guard
-        let values = try? fileURL.resourceValues(forKeys: [
-          .isRegularFileKey, .totalFileAllocatedSizeKey, .fileSizeKey,
-        ]),
-        values.isRegularFile == true
-      else { continue }
-      total += Int64(values.totalFileAllocatedSize ?? values.fileSize ?? 0)
+      try Task.checkCancellation()
+      let values = try fileURL.resourceValues(forKeys: keys)
+      guard values.isRegularFile == true else { continue }
+      guard let bytes = values.totalFileAllocatedSize ?? values.fileSize else { throw failure }
+      total += Int64(bytes)
     }
+    if let scanError { throw scanError }
+    try Task.checkCancellation()
     return total
   }
 
@@ -2479,9 +2550,10 @@ final class Workspace {
     await discovery?.value
     do {
       try await Task.detached(priority: .userInitiated) {
-        let cache = CMakeBuild.defaultCache
-        if FileManager.default.fileExists(atPath: cache.path) {
-          try FileManager.default.removeItem(at: cache)
+        do {
+          try FileManager.default.removeItem(at: CMakeBuild.defaultCache)
+        } catch let error as CocoaError where error.code == .fileNoSuchFile {
+          return
         }
       }.value
       receive(.clearArtifact)
@@ -2519,20 +2591,28 @@ final class Workspace {
       trackBuildDelta
       ? project.map { "\($0.path)::\(configuration.cmake.target ?? file.lastPathComponent)" } : nil
     Task { [weak self] in
-      let image = try? await Task.detached(priority: .userInitiated) {
+      let result = await Task.detached(priority: .userInitiated) {
         try FirmwareImage(file: file, binaryAddress: address)
-      }.value
+      }.result
       guard let self, self.artifactReadID == token, self.lastArtifact == file else { return }
-      self.firmwareByteCount = image?.byteCount
-      self.firmwareFlashBytes = image?.internalFlashBytes
-      self.firmwareRAMBytes = image?.staticRAMBytes
-      self.firmwareSections = image?.sections ?? []
-      self.firmwareRanges = image?.ranges ?? []
+      let image: FirmwareImage
+      switch result {
+      case .success(let value): image = value
+      case .failure(let error):
+        guard !(error is CancellationError) else { return }
+        self.reportError(error.localizedDescription)
+        return
+      }
+      self.firmwareByteCount = image.byteCount
+      self.firmwareFlashBytes = image.internalFlashBytes
+      self.firmwareRAMBytes = image.staticRAMBytes
+      self.firmwareSections = image.sections ?? []
+      self.firmwareRanges = image.ranges
       if let deltaKey {
-        let currentFlash = image?.internalFlashBytes ?? image?.byteCount
-        let currentRAM = image?.staticRAMBytes
+        let currentFlash = image.internalFlashBytes ?? image.byteCount
+        let currentRAM = image.staticRAMBytes
         if let previous = self.previousProjectBuildSizes[deltaKey] {
-          if let currentFlash, let prevFlash = previous.flash {
+          if let prevFlash = previous.flash {
             self.firmwareFlashDelta = currentFlash - prevFlash
           }
           if let currentRAM, let prevRAM = previous.ram {
@@ -2650,7 +2730,7 @@ final class Workspace {
           statusState = .installingTool(name)
           try await requireCube().installBundle(name, log: toolLogger(token: token))
         case .prepareAllTools:
-          if cubeCLI == nil {
+          if try cubeCLI == nil {
             statusState = .installingTool("STM32CubeCLI")
             try await CubeInstallation(directory: toolDirectory).install(
               log: toolLogger(token: token))
@@ -2873,7 +2953,7 @@ final class Workspace {
   }
 
   private func requireCube() throws -> CubeCLI {
-    guard let cli = cubeCLI else {
+    guard let cli = try cubeCLI else {
       throw TekmorError(
         l10n.tr(.init("cube.installInTools", defaultValue: "Install STM32CubeCLI in Toolchains.")))
     }
@@ -2889,8 +2969,7 @@ final class Workspace {
     let inbox = output.logInbox
     return { [weak self] text in
       guard inbox.append(text) else { return }
-      Task { @MainActor in
-        try? await Task.sleep(for: .milliseconds(33))
+      DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(33)) { [weak self] in
         guard let self, self.operationID == token, self.output.logInbox === inbox else { return }
         self.output.flushLog(scheduled: true)
       }
@@ -2901,8 +2980,7 @@ final class Workspace {
     let inbox = output.toolLogInbox
     return { [weak self] text in
       guard inbox.append(text) else { return }
-      Task { @MainActor in
-        try? await Task.sleep(for: .milliseconds(33))
+      DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(33)) { [weak self] in
         guard let self, self.operationID == token, self.output.toolLogInbox === inbox else {
           return
         }
@@ -2927,7 +3005,7 @@ final class Workspace {
     }
   }
 
-  private func saveSerialPreferences() {
+  private func saveSerialPreferences(snippetsChanged: Bool = false) {
     guard !restoringProjectPreferences else { return }
     if project != nil {
       saveProjectPreferences()
@@ -2935,8 +3013,13 @@ final class Workspace {
       preferences.set(output.serialFormat.rawValue, forKey: "serialReceiveFormat")
       preferences.set(serialCommand.format.rawValue, forKey: "serialSendFormat")
       preferences.set(serialCommand.lineEnding.rawValue, forKey: "serialLineEnding")
-      if let data = try? JSONEncoder().encode(serialSnippets) {
-        preferences.set(data, forKey: "standaloneSerialSnippets")
+      if snippetsChanged {
+        do {
+          preferences.set(
+            try JSONEncoder().encode(serialSnippets), forKey: "standaloneSerialSnippets")
+        } catch {
+          reportError(error.localizedDescription)
+        }
       }
     }
   }
@@ -2950,10 +3033,15 @@ final class Workspace {
     let lineEnding =
       preferences.string(forKey: "serialLineEnding").flatMap(SerialLineEnding.init(rawValue:))
       ?? .none
-    let snippets =
-      preferences.data(forKey: "standaloneSerialSnippets").flatMap {
-        try? JSONDecoder().decode([SerialSnippet].self, from: $0)
-      } ?? []
+    var snippets: [SerialSnippet] = []
+    if let saved = preferences.object(forKey: "standaloneSerialSnippets") {
+      do {
+        guard let data = saved as? Data else { throw CocoaError(.coderInvalidValue) }
+        snippets = try JSONDecoder().decode([SerialSnippet].self, from: data)
+      } catch {
+        reportError(error.localizedDescription)
+      }
+    }
     applyRestoredSerialPreferences(
       receiveFormat: receiveFormat, sendFormat: sendFormat, lineEnding: lineEnding,
       snippets: snippets)
@@ -2972,18 +3060,21 @@ final class Workspace {
   }
 
   private func saveProjectPreferences() {
-    guard !restoringProjectPreferences, let project, (try? configuration.validate()) != nil
-    else { return }
-    ProjectPreferences(
-      configuration: configuration,
-      monitorPort: serialPath,
-      flashPort: flashSerialPath,
-      dfuSerialNumber: preferredDFUSerialNumber,
-      receiveFormat: output.serialFormat,
-      sendFormat: serialCommand.format,
-      lineEnding: serialCommand.lineEnding,
-      snippets: serialSnippets
-    ).save(for: project.path, in: preferences)
+    guard !restoringProjectPreferences, let project else { return }
+    do {
+      try ProjectPreferences(
+        configuration: configuration,
+        monitorPort: serialPath,
+        flashPort: flashSerialPath,
+        dfuSerialNumber: preferredDFUSerialNumber,
+        receiveFormat: output.serialFormat,
+        sendFormat: serialCommand.format,
+        lineEnding: serialCommand.lineEnding,
+        snippets: serialSnippets
+      ).save(for: project.path, in: preferences)
+    } catch {
+      reportError(error.localizedDescription)
+    }
   }
 
   private func cancelTargetDiscovery() -> Task<Void, Never>? {
@@ -2996,7 +3087,7 @@ final class Workspace {
   private func scheduleTargetDiscovery(chooseDefaultPreset: Bool = true) {
     guard let project else { return }
     let previous = cancelTargetDiscovery()
-    guard !loadingCube, !running, buildToolsIssue == nil, let cli = cubeCLI else { return }
+    guard !loadingCube, !running, buildToolsIssue == nil else { return }
     let token = targetDiscoveryID
     let options = configuration.cmake
     discoveringTargets = true
@@ -3011,6 +3102,7 @@ final class Workspace {
       await previous?.value
       do {
         try Task.checkCancellation()
+        let cli = try requireCube()
         let builder = CMakeBuild()
         let presets = CMakeBuild.selectPreset(
           from: try await builder.presets(in: project, cli: cli), options: options,
@@ -3036,11 +3128,12 @@ final class Workspace {
         guard targetDiscoveryID == token else { return }
         // An unsuccessful configure cannot tell whether the saved target still exists.
         targets = []
+        reportError(error.localizedDescription, logDestination: .build)
       }
     }
   }
 
-  private func proposedPresets(in project: URL) -> [String] {
+  private func proposedPresets(in project: URL) throws -> [String] {
     struct File: Decodable {
       struct Entry: Decodable {
         let name: String
@@ -3048,10 +3141,14 @@ final class Workspace {
       }
       let configurePresets: [Entry]?
     }
-    let names = ["CMakePresets.json", "CMakeUserPresets.json"].flatMap { filename -> [String] in
-      guard let data = try? Data(contentsOf: project.appendingPathComponent(filename)),
-        let parsed = try? JSONDecoder().decode(File.self, from: data)
-      else { return [] }
+    let names = try ["CMakePresets.json", "CMakeUserPresets.json"].flatMap { filename -> [String] in
+      let data: Data
+      do {
+        data = try Data(contentsOf: project.appendingPathComponent(filename))
+      } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+        return []
+      }
+      let parsed = try JSONDecoder().decode(File.self, from: data)
       return (parsed.configurePresets ?? []).filter { $0.hidden != true }.map(\.name)
     }
     return CMakeBuild.sortedPresets(names)

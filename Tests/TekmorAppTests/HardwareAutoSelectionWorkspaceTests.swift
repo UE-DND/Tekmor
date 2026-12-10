@@ -108,7 +108,7 @@ struct HardwareAutoSelectionWorkspaceTests {
 
     var savedConfig = ProjectConfiguration()
     savedConfig.flash = .uart
-    ProjectPreferences(
+    try ProjectPreferences(
       configuration: savedConfig, monitorPort: "/dev/cu.usbserial-OLD",
       flashPort: "/dev/cu.usbserial-OLD"
     ).save(for: projectPath, in: defaults)
@@ -133,7 +133,7 @@ struct HardwareAutoSelectionWorkspaceTests {
     // Auto-selecting a UART serial port must not trigger intrusive background UART chip probing.
     #expect(workspace.chipReadings[vcp.registryID] == nil)
 
-    let persisted = ProjectPreferences.load(for: projectPath, from: defaults)
+    let persisted = try ProjectPreferences.load(for: projectPath, from: defaults)
     #expect(persisted?.configuration.flash == .uart)
     #expect(persisted?.monitorPort == vcp.id)
     #expect(persisted?.flashPort == vcp.id)
@@ -142,7 +142,11 @@ struct HardwareAutoSelectionWorkspaceTests {
     let secondProbe = STLinkProbe(id: 41, label: "STM32 STLink", serialNumber: "ST1000")
     workspace.applyDiscoveredHardware(devices: [vcp], probes: [probe, secondProbe])
     #expect(workspace.configuration.flash == .swd)
-    #expect(workspace.copiedNotice != nil)
+    #expect(
+      workspace.copiedNotice
+        == workspace.l10n.tr(
+          .init(
+            "notice.autoSwitchedSWD", defaultValue: "Switched flash method to ST-LINK / SWD")))
   }
 
   @Test func useSerialForFlashingAndConfirmationTargetSelectionUpdateWorkspaceCleanly() throws {

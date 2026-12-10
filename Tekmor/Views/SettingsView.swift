@@ -191,6 +191,7 @@ private struct GeneralSettingsTab: View {
 private struct StorageSettingsTab: View {
   @Bindable var workspace: Workspace
   @State private var cacheBytes: Int64?
+  @State private var cacheReadError: String?
   @State private var measuring = false
   @Environment(\.l10n) private var l10n
 
@@ -251,6 +252,12 @@ private struct StorageSettingsTab: View {
             }
           }
 
+          if let cacheReadError {
+            Text(cacheReadError)
+              .font(.caption)
+              .foregroundStyle(TekmorColor.error)
+          }
+
           HStack(spacing: 8) {
             Button(
               l10n.tr(.init("action.revealInFinder", defaultValue: "Reveal in Finder")),
@@ -281,8 +288,16 @@ private struct StorageSettingsTab: View {
 
   private func refreshCacheSize() async {
     measuring = true
-    cacheBytes = await workspace.measureBuildCacheBytes()
-    measuring = false
+    defer { measuring = false }
+    do {
+      cacheBytes = try await workspace.measureBuildCacheBytes()
+      cacheReadError = nil
+    } catch is CancellationError {
+      return
+    } catch {
+      cacheBytes = nil
+      cacheReadError = error.localizedDescription
+    }
   }
 }
 

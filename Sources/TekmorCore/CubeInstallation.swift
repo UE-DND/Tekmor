@@ -5,6 +5,7 @@ public actor CubeInstallation {
   public static let defaultDirectory = URL.applicationSupportDirectory
     .appendingPathComponent("Tekmor/Toolchains", isDirectory: true)
   public static let version = "0.10.3"
+  // This fixed HTTPS URL has no variable components.
   public static let downloadURL = URL(
     string: "https://developer.st.com/bundles/c/cube-wrapper-0.10.3-aarch64-darwin.bundle")!
   public static let sha256 = "81bfe6508a472fb69718103f02d0e66975fb7d827d677b616206075faa8affb9"
@@ -13,13 +14,21 @@ public actor CubeInstallation {
   public nonisolated var executable: URL {
     directory.appendingPathComponent("cube/\(Self.version)/bin/cube")
   }
+  /// Loads the verified installation, or returns `nil` if the managed version is missing.
   public nonisolated var cli: CubeCLI? {
-    let stamp = executable.deletingLastPathComponent().deletingLastPathComponent()
-      .appendingPathComponent(".tekmor.sha256")
-    guard (try? String(contentsOf: stamp, encoding: .utf8)) == expectedDigest,
-      FileManager.default.isExecutableFile(atPath: executable.path)
-    else { return nil }
-    return CubeCLI(executable: executable, directory: directory)
+    get throws {
+      let stamp = executable.deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent(".tekmor.sha256")
+      let digest: String
+      do {
+        digest = try String(contentsOf: stamp, encoding: .utf8)
+      } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+        return nil
+      }
+      guard digest == expectedDigest, FileManager.default.isExecutableFile(atPath: executable.path)
+      else { return nil }
+      return CubeCLI(executable: executable, directory: directory)
+    }
   }
 
   private let archiveURL: URL
@@ -65,7 +74,10 @@ public actor CubeInstallation {
     let staging = container.appendingPathComponent(
       ".install-\(UUID().uuidString)", isDirectory: true)
     try files.createDirectory(at: staging, withIntermediateDirectories: false)
-    defer { try? files.removeItem(at: staging) }
+    var keepBackup = false
+    defer {
+      if !keepBackup { try? files.removeItem(at: staging) }
+    }
 
     let archive: URL
     if archiveURL.isFileURL {
@@ -145,12 +157,15 @@ public actor CubeInstallation {
     if files.fileExists(atPath: destination.path) {
       let backup = staging.appendingPathComponent("previous")
       try files.moveItem(at: destination, to: backup)
+      keepBackup = true
       do {
         try files.moveItem(at: payload, to: destination)
       } catch {
         try files.moveItem(at: backup, to: destination)
+        keepBackup = false
         throw error
       }
+      keepBackup = false
     } else {
       try files.moveItem(at: payload, to: destination)
     }

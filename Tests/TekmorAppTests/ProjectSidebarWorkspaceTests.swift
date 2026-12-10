@@ -36,7 +36,7 @@ struct ProjectSidebarWorkspaceTests {
     let beta = dirB.resolvingSymlinksInPath().standardizedFileURL
     try FileManager.default.removeItem(at: beta)
     workspace.selectSidebarItem(.project(beta.path))
-    #expect(workspace.errorMessage != nil)
+    #expect(workspace.project?.lastPathComponent == "Alpha")
     let missingBeta = try #require(workspace.projectFolders.first { $0.path == beta.path })
     #expect(!missingBeta.existsOnDisk)
 

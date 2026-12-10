@@ -10,8 +10,8 @@ import Testing
   let installer = CubeInstallation(
     directory: root, archiveURL: fixture.archive, expectedDigest: fixture.sha256)
   try await installer.install()
-  #expect(installer.cli != nil)
-  #expect(FileManager.default.isExecutableFile(atPath: installer.executable.path))
+  let installed = try #require(try installer.cli)
+  #expect(try await installed.version() == "cube wrapper version: \(CubeInstallation.version)")
   let stamp = installer.executable.deletingLastPathComponent().deletingLastPathComponent()
     .appendingPathComponent(".tekmor.sha256")
   #expect(try String(contentsOf: stamp, encoding: .utf8) == fixture.sha256)
@@ -19,7 +19,8 @@ import Testing
   let rejected = CubeInstallation(
     directory: root, archiveURL: fixture.archive, expectedDigest: String(repeating: "0", count: 64))
   await #expect(throws: TekmorError.self) { try await rejected.install() }
-  #expect(installer.cli != nil)
+  let retained = try #require(try installer.cli)
+  #expect(try await retained.version() == "cube wrapper version: \(CubeInstallation.version)")
   #expect(try String(contentsOf: stamp, encoding: .utf8) == fixture.sha256)
   let versions = root.appendingPathComponent("cube")
   #expect(
@@ -41,10 +42,21 @@ import Testing
     break
   }
   await #expect(throws: CancellationError.self) { try await task.value }
-  #expect(installer.cli == nil)
+  #expect(try installer.cli == nil)
   #expect(
     try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("cube").path)
       .isEmpty)
+}
+
+@Test func invalidInstallationStampIsReportedAsAnError() throws {
+  let root = try makeTemporaryTestDirectory()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let installer = CubeInstallation(directory: root)
+  let stamp = installer.executable.deletingLastPathComponent().deletingLastPathComponent()
+    .appendingPathComponent(".tekmor.sha256")
+  try FileManager.default.createDirectory(at: stamp, withIntermediateDirectories: true)
+
+  #expect(throws: CocoaError.self) { _ = try installer.cli }
 }
 
 private struct CubeArchiveFixture {

@@ -30,7 +30,7 @@ struct ProjectRelocationTests {
     source.flash = .swd
     source.flashOptions.swdMode = .underReset
     let snippet = SerialSnippet(name: "Version", command: SerialCommand(input: "version"))
-    ProjectPreferences(
+    try ProjectPreferences(
       configuration: source, monitorPort: nil, flashPort: nil, receiveFormat: .hex,
       snippets: [snippet]
     ).save(for: original.path, in: defaults)
@@ -39,7 +39,7 @@ struct ProjectRelocationTests {
     destination.cmake = CMakeSettings(
       target: "OtherFirmware", toolchainFile: "other.cmake", buildType: .minSizeRel)
     if hasDestinationPreferences {
-      ProjectPreferences(configuration: destination, monitorPort: nil, flashPort: nil)
+      try ProjectPreferences(configuration: destination, monitorPort: nil, flashPort: nil)
         .save(for: moved.path, in: defaults)
     }
 
@@ -51,7 +51,7 @@ struct ProjectRelocationTests {
     workspace.relocateProject(original.path, to: moved)
 
     let expected = hasDestinationPreferences ? destination : source
-    let saved = try #require(ProjectPreferences.load(for: moved.path, from: defaults))
+    let saved = try #require(try ProjectPreferences.load(for: moved.path, from: defaults))
     #expect(workspace.project?.path == moved.path)
     #expect(workspace.projectFolders.map(\.path) == [moved.path])
     #expect(workspace.projectFolders.first?.tint == .blue)
@@ -59,7 +59,7 @@ struct ProjectRelocationTests {
     #expect(saved.configuration == expected)
     #expect(saved.receiveFormat == (hasDestinationPreferences ? .text : .hex))
     #expect(saved.snippets == (hasDestinationPreferences ? [] : [snippet]))
-    let old = ProjectPreferences.load(for: original.path, from: defaults)
+    let old = try ProjectPreferences.load(for: original.path, from: defaults)
     #expect(old?.configuration == (hasDestinationPreferences ? source : nil))
   }
 }

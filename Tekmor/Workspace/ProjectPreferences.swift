@@ -47,17 +47,24 @@ struct ProjectPreferences: Codable {
       target: try values.decodeIfPresent(String.self, forKey: .target),
       toolchainFile: try values.decodeIfPresent(String.self, forKey: .toolchain),
       buildType: try values.decodeIfPresent(CMakeBuildType.self, forKey: .buildType) ?? .debug)
-    configuration.flash =
-      try values.decodeIfPresent(String.self, forKey: .method).flatMap(FlashMethod.init(rawValue:))
-      ?? .uart
+    if let rawMethod = try values.decodeIfPresent(String.self, forKey: .method) {
+      guard let method = FlashMethod(rawValue: rawMethod) else {
+        throw DecodingError.dataCorruptedError(
+          forKey: .method, in: values, debugDescription: "Unknown flash method: \(rawMethod)")
+      }
+      configuration.flash = method
+    }
     configuration.flashOptions =
       try values.decodeIfPresent(FlashOptions.self, forKey: .flashOptions) ?? FlashOptions()
     let defaults = SerialSettings()
     configuration.serial.baud = try values.decodeIfPresent(Int.self, forKey: .baud) ?? defaults.baud
-    configuration.serial.parity =
-      try values.decodeIfPresent(String.self, forKey: .parity).flatMap(
-        SerialSettings.Parity.init(rawValue:)
-      ) ?? defaults.parity
+    if let rawParity = try values.decodeIfPresent(String.self, forKey: .parity) {
+      guard let parity = SerialSettings.Parity(rawValue: rawParity) else {
+        throw DecodingError.dataCorruptedError(
+          forKey: .parity, in: values, debugDescription: "Unknown serial parity: \(rawParity)")
+      }
+      configuration.serial.parity = parity
+    }
     configuration.serial.stopBits =
       try values.decodeIfPresent(Int.self, forKey: .stopBits) ?? defaults.stopBits
     try configuration.validate()
@@ -91,24 +98,34 @@ struct ProjectPreferences: Codable {
     try values.encode(snippets, forKey: .snippets)
   }
 
-  static func load(for path: String, from defaults: UserDefaults) -> Self? {
-    guard let data = defaults.dictionary(forKey: key)?[path] as? Data else { return nil }
-    return try? PropertyListDecoder().decode(Self.self, from: data)
+  static func load(for path: String, from defaults: UserDefaults) throws -> Self? {
+    guard let record = try storedProjects(in: defaults)[path] else { return nil }
+    guard let data = record as? Data else { throw CocoaError(.propertyListReadCorrupt) }
+    return try PropertyListDecoder().decode(Self.self, from: data)
   }
 
   /// Moves the saved project selections when the destination has no saved selections.
-  static func relocate(from oldPath: String, to newPath: String, in defaults: UserDefaults) {
-    guard oldPath != newPath, var projects = defaults.dictionary(forKey: key),
-      projects[newPath] == nil, let data = projects.removeValue(forKey: oldPath)
-    else { return }
+  static func relocate(from oldPath: String, to newPath: String, in defaults: UserDefaults) throws {
+    guard oldPath != newPath else { return }
+    var projects = try storedProjects(in: defaults)
+    guard projects[newPath] == nil, let data = projects.removeValue(forKey: oldPath) else { return }
     projects[newPath] = data
     defaults.set(projects, forKey: key)
   }
 
-  func save(for path: String, in defaults: UserDefaults) {
-    guard let data = try? PropertyListEncoder().encode(self) else { return }
-    var projects = defaults.dictionary(forKey: Self.key) ?? [:]
+  func save(for path: String, in defaults: UserDefaults) throws {
+    try configuration.validate()
+    let data = try PropertyListEncoder().encode(self)
+    var projects = try Self.storedProjects(in: defaults)
     projects[path] = data
     defaults.set(projects, forKey: Self.key)
+  }
+
+  private static func storedProjects(in defaults: UserDefaults) throws -> [String: Any] {
+    guard let stored = defaults.object(forKey: key) else { return [:] }
+    guard let projects = stored as? [String: Any] else {
+      throw CocoaError(.propertyListReadCorrupt)
+    }
+    return projects
   }
 }

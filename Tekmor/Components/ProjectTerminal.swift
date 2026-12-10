@@ -110,11 +110,20 @@ final class ProjectTerminal: LocalProcessTerminalViewDelegate {
     if let managedTools {
       environment.removeValue(forKey: "CUBE_BUNDLE_PATH_EXTRA")
       launchTask = Task { [weak self, weak view] in
-        let additions = await managedTools.terminalEnvironment(inheriting: environment)
-        guard let self, let view, self.terminalView === view, !Task.isCancelled else { return }
-        self.launchTask = nil
-        environment.merge(additions) { _, managed in managed }
-        self.launch(view, shell: shell, environment: environment)
+        do {
+          let additions = try await managedTools.terminalEnvironment(inheriting: environment)
+          guard let self, let view, self.terminalView === view, !Task.isCancelled else { return }
+          self.launchTask = nil
+          environment.merge(additions) { _, managed in managed }
+          self.launch(view, shell: shell, environment: environment)
+        } catch is CancellationError {
+          return
+        } catch {
+          guard let self, let view, self.terminalView === view, !Task.isCancelled else { return }
+          self.launchTask = nil
+          self.terminalView = nil
+          self.state = .failed(error.localizedDescription)
+        }
       }
     } else {
       launch(view, shell: shell, environment: environment)
