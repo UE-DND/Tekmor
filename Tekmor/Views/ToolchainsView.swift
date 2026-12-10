@@ -94,11 +94,10 @@ struct ToolchainsView: View {
   private var bundlesSection: some View {
     let bundles = managedBundles
     let installedCount = bundles.filter(\.installed).count
-    let hasMissing =
-      !workspace.missingBuildBundleNames.isEmpty || workspace.missingProgrammerBundles
-    let hasIssue = workspace.buildHasValidationIssue || workspace.programmerHasValidationIssue
-    let canBatchAction = workspace.cubeVersion != nil && (hasMissing || hasIssue)
-    let canCheckUpdates = workspace.cubeVersion != nil && !hasMissing && !hasIssue
+    let hasMissing = workspace.missingRequiredToolCount > 0
+    let issue = workspace.toolchainValidationIssue
+    let canBatchAction = workspace.cubeVersion != nil && (hasMissing || issue != nil)
+    let canCheckUpdates = workspace.cubeVersion != nil && !hasMissing && issue == nil
     let updates = workspace.updatableTargets
     let obsoleteBundles = workspace.obsoleteBundles
 
@@ -135,7 +134,7 @@ struct ToolchainsView: View {
         if canBatchAction {
           Button(
             l10n.tr(
-              hasIssue && !hasMissing
+              issue != nil && !hasMissing
                 ? .init("tools.action.repair", defaultValue: "Repair")
                 : .init("tools.action.installMissing", defaultValue: "Install Missing"))
           ) {
@@ -197,7 +196,7 @@ struct ToolchainsView: View {
 
       HairlineDivider()
 
-      if hasIssue, let issue = workspace.buildToolsIssue ?? workspace.programmerIssue {
+      if let issue {
         FlatCalloutStrip(
           icon: "exclamationmark.triangle.fill",
           message: issue,

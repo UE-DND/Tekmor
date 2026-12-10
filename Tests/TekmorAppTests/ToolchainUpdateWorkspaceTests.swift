@@ -108,6 +108,24 @@ struct ToolchainUpdateWorkspaceTests {
     #expect(workspace.updatableTargets.map(\.version) == [Fixture.newCMake, Fixture.newGCC])
   }
 
+  @Test func batchUpdatesYieldToRepairWhenAnInstalledToolFailsValidation() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let workspace = fixture.workspace
+    await workspace.refreshTools()
+    #expect(workspace.updatableTargets.map(\.name) == ["cmake", "gnu-tools-for-stm32"])
+
+    let cmake = try #require(workspace.buildBundleRows.first { $0.name == "cmake" })
+    let directory = try #require(cmake.path)
+    try FileManager.default.removeItem(at: directory.appending(path: "bin/cmake"))
+    await workspace.refreshTools()
+
+    #expect(workspace.missingRequiredToolCount == 0)
+    #expect(workspace.toolchainValidationIssue?.contains("cmake") == true)
+    #expect(workspace.updatableTargets.isEmpty)
+    #expect(workspace.availableUpdate(for: cmake)?.version == Fixture.newCMake)
+  }
+
   private func waitUntil(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation)
     async throws
   {

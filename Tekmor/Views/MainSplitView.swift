@@ -367,7 +367,7 @@ struct MainSplitView: View {
           .init(
             "tools.confirmMajorGCC.message",
             defaultValue:
-              "Updating ARM GCC from \(current) to \(next) can affect existing firmware builds. You can restore the previous version in Toolchains."
+              "Updating ARM GCC from \(current) to \(next) can affect existing firmware builds. If the previous version passes validation, you can restore it from Toolchains."
           )),
         l10n.tr(
           single

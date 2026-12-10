@@ -7569,13 +7569,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Updating ARM GCC from %1$@ to %2$@ can affect existing firmware builds. You can restore the previous version in Toolchains."
+            "value" : "Updating ARM GCC from %1$@ to %2$@ can affect existing firmware builds. If the previous version passes validation, you can restore it from Toolchains."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "将 ARM GCC 从 %1$@ 更新到 %2$@ 可能影响现有固件的构建。可在工具链页面恢复更新前的版本。"
+            "value" : "将 ARM GCC 从 %1$@ 更新到 %2$@ 可能影响现有固件的构建。如果旧版本通过校验，可在工具链页面恢复该版本。"
           }
         }
       }
@@ -7893,6 +7893,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "安装中…"
+          }
+        }
+      }
+    },
+    "tools.status.needsRepair" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Needs Repair"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要修复"
           }
         }
       }

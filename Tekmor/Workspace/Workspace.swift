@@ -908,7 +908,10 @@ final class Workspace {
   }
 
   var updatableTargets: [CubeOnlineBundle] {
-    (buildBundleRows + programmerBundleRows).compactMap(availableUpdate(for:))
+    guard hasCheckedCube, !loadingCube, missingRequiredToolCount == 0,
+      toolchainValidationIssue == nil
+    else { return [] }
+    return (buildBundleRows + programmerBundleRows).compactMap(availableUpdate(for:))
   }
   var updatableToolCount: Int { updatableTargets.count }
 
@@ -963,6 +966,12 @@ final class Workspace {
 
   var programmerHasValidationIssue: Bool {
     cubeVersion != nil && !missingProgrammerBundles && programmerIssue != nil && !loadingCube
+  }
+
+  var toolchainValidationIssue: String? {
+    if buildHasValidationIssue { return buildToolsIssue }
+    if programmerHasValidationIssue { return programmerIssue }
+    return nil
   }
 
   var displayedProjectFolders: [ProjectFolder] {
