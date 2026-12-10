@@ -29,7 +29,11 @@ struct WorkflowFixture {
         encoding: .utf8
       )
     let executable = project.appendingPathComponent("cube")
-    cube = CubeCLI(executable: executable)
+    cube = CubeCLI(executable: executable, directory: project)
+    try FileManager.default.createDirectory(
+      at: project.appendingPathComponent("bundles"), withIntermediateDirectories: false)
+    try Self.bundleRegistryScript.write(
+      to: project.appendingPathComponent("bundle-registry.py"), atomically: true, encoding: .utf8)
     try writeExecutable(
       executable,
       body: #"""
@@ -37,11 +41,8 @@ struct WorkflowFixture {
         printf '%s\n' "$*" >> "$root/commands"
         case "$*" in
             '--version') printf 'Mock CubeCLI\n' ;;
-            '--json bundle list') /bin/cat "$root/bundles.json" ;;
-            '--json --resolve '*) printf '{"command":["%s/cmake/bin/cmake"],"bundle":{"name":"cmake","version":"1.0"}}\n' "$root" ;;
-            'bundle install '*)
-                [ ! -f "$root/fail-install" ] || exit 2
-                /bin/cp "$root/prepared-bundles.json" "$root/bundles.json" ;;
+            '--json bundle '*|'--json --resolve '*|'bundle install '*|'bundle remove '*)
+                exec /usr/bin/python3 "$root/bundle-registry.py" "$@" ;;
             'cmake --list-presets=configure') printf '  "Debug"\n' ;;
             'cmake --build '*)
                 [ ! -f "$root/fail-build" ] || exit 2
@@ -84,6 +85,99 @@ struct WorkflowFixture {
         esac
         """#)
   }
+
+  private static let bundleRegistryScript = #"""
+    import json
+    import os
+    import re
+    import shutil
+    import sys
+    import time
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent
+    live = root / "bundles"
+    registry = Path(os.environ["CUBE_BUNDLE_PATH"]).resolve()
+    listing = root / "bundles.json"
+
+    def legacy_entries():
+        return json.loads(listing.read_text())
+
+    def entries():
+        all_entries = legacy_entries()
+        if registry != live:
+            all_entries = [e for e in all_entries if Path(e["path"]).resolve() == registry]
+        manifests = list(registry.glob("*/*/CubeBundle.json"))
+        direct_manifest = registry / "CubeBundle.json"
+        if direct_manifest.is_file():
+            manifests.append(direct_manifest)
+        for manifest in manifests:
+            all_entries.append({"path": str(manifest.parent), "details": json.loads(manifest.read_text())})
+        return all_entries
+
+    def bundle_id(entry):
+        details = entry["details"]
+        return details["name"] + "@" + details["version"]
+
+    def resolve(command):
+        matches = [e for e in entries() if e["details"]["name"] == command]
+        if not matches:
+            if registry == live:
+                print(json.dumps({"command": [str(root / "cmake/bin/cmake")]}))
+                return
+            sys.exit(2)
+        selected = max(matches, key=lambda e: [int(n) for n in re.findall(r"\d+", e["details"]["version"])])
+        details = selected["details"]
+        if details.get("brokenResolve"):
+            sys.exit(2)
+        executable = "STM32_Programmer_CLI" if command == "programmer" else command
+        path = Path(selected["path"]) / "bin" / executable
+        print(json.dumps({"command": [str(path)], "bundle": details}))
+
+    def install(args):
+        if (root / "fail-install").exists():
+            sys.exit(2)
+        pinned = next((arg for arg in args if "@" in arg), None)
+        if pinned is None:
+            shutil.copyfile(root / "prepared-bundles.json", listing)
+            return
+        name, version = pinned.split("@", 1)
+        source = root / "releases" / name / version
+        shutil.copytree(source, registry / name / version)
+        if (root / "pause-after-staging").exists():
+            (root / "install-staged").touch()
+            time.sleep(30)
+        if (root / "fail-after-staging").exists():
+            sys.exit(2)
+
+    def remove(ids):
+        if (root / "fail-remove").exists():
+            sys.exit(2)
+        matched = [entry for entry in entries() if bundle_id(entry) in ids]
+        if not matched:
+            sys.exit(2)
+        for entry in matched:
+            path = Path(entry["path"]).resolve()
+            if path.is_relative_to(live):
+                shutil.rmtree(path)
+        listing.write_text(json.dumps([e for e in legacy_entries() if bundle_id(e) not in ids]))
+
+    args = sys.argv[1:]
+    if args == ["--json", "bundle", "list"]:
+        print(json.dumps(entries()))
+    elif args == ["--json", "bundle", "list-online"]:
+        if (root / "fail-list-online").exists():
+            sys.exit(2)
+        print((root / "online-bundles.json").read_text())
+    elif args[:2] == ["--json", "--resolve"]:
+        resolve(args[2])
+    elif args[:2] == ["bundle", "install"]:
+        install(args[2:])
+    elif args[:3] == ["bundle", "remove", "--yes"]:
+        remove(args[3:])
+    else:
+        sys.exit(4)
+    """#
 
   var workflow: STM32Workflow {
     STM32Workflow(builder: CMakeBuild(cache: project.appendingPathComponent("cache"))) {

@@ -19,7 +19,6 @@ import Testing
   #expect(status.buildIssue == nil)
   #expect(status.buildBundles.count == 3)
   #expect(status.buildBundles.first { $0.name == "gnu-tools-for-stm32" }?.version == "2.0")
-  #expect(status.systemMake.path.path == "/usr/bin/make")
   let runtime = try await fixture.cube.buildRuntime()
   #expect(
     runtime.gcc?.path
@@ -32,7 +31,7 @@ import Testing
     paths.firstIndex(of: fixture.project.appendingPathComponent("gcc-2.0/bin").path))
   let systemPath = try #require(paths.firstIndex(of: "/opt/homebrew/bin"))
   #expect(compilerPath < systemPath)
-  #expect(status.programmerIssue != nil)
+  #expect(status.programmerBundles.map(\.installed) == [false])
 
   let listing = fixture.project.appendingPathComponent("bundles.json")
   let withProgrammer = try addMockProgrammer(in: fixture.project, to: Data(contentsOf: listing))
@@ -71,7 +70,7 @@ private func addMockProgrammer(in directory: URL, to listingData: Data) throws -
   try prepared.write(to: fixture.project.appendingPathComponent("prepared-bundles.json"))
   try Data("[]".utf8).write(to: listing)
   let before = try await fixture.cube.toolStatus()
-  #expect(before.buildIssue != nil)
+  #expect(before.buildBundles.allSatisfy { !$0.installed })
   let failure = fixture.project.appendingPathComponent("fail-install")
   try Data().write(to: failure)
   await #expect(throws: TekmorError.self) {
@@ -100,6 +99,247 @@ private func addMockProgrammer(in directory: URL, to listingData: Data) throws -
   #expect(commands.contains("bundle install --yes ninja programmer"))
   #expect(!commands.contains("bundle remove"))
   #expect(!commands.contains("--project"))
+}
+
+@MainActor
+@Test func latestOnlineBundlesFiltersSupportedManagedToolsAndFailsFast() async throws {
+  let fixture = try WorkflowFixture()
+  defer { fixture.remove() }
+
+  let onlineEntries: [[String: Any]] = [
+    [
+      "packed_size": 1024,
+      "unpacked_size": 4096,
+      "details": [
+        "name": "gnu-tools-for-stm32", "version": "15.3.1+st.1", "platform": "aarch64-darwin",
+      ],
+    ],
+    [
+      "packed_size": 900,
+      "unpacked_size": 3000,
+      "details": [
+        "name": "gnu-tools-for-stm32", "version": "14.3.1+st.2", "platform": "aarch64-darwin",
+      ],
+    ],
+    [
+      "packed_size": 200,
+      "unpacked_size": 500,
+      "details": ["name": "cmake", "version": "4.4.3+st.1", "platform": "darwin"],
+    ],
+    [
+      "packed_size": 300,
+      "unpacked_size": 600,
+      "details": ["name": "cmake", "version": "9.9.9", "platform": "x86_64-linux"],
+    ],
+    [
+      "packed_size": 50,
+      "unpacked_size": 100,
+      "details": ["name": "cube-wrapper", "version": "0.12.0", "platform": "aarch64-darwin"],
+    ],
+  ]
+  try JSONSerialization.data(withJSONObject: onlineEntries).write(
+    to: fixture.project.appendingPathComponent("online-bundles.json"))
+
+  let online = try await fixture.cube.latestOnlineBundles()
+  #expect(Set(online.keys) == ["gnu-tools-for-stm32", "cmake"])
+  #expect(online["gnu-tools-for-stm32"]?.version == "15.3.1+st.1")
+  #expect(online["gnu-tools-for-stm32"]?.packedSize == 1024)
+  #expect(online["cmake"]?.version == "4.4.3+st.1")
+  #expect(CubeCLI.isNewerVersion("15.3.1+st.1", than: "14.3.1+st.2"))
+  #expect(CubeCLI.isNewerVersion("2.24.0+st.1", than: "2.23.0"))
+  #expect(CubeCLI.majorVersion(of: "15.3.1+st.1") == 15)
+
+  let failFlag = fixture.project.appendingPathComponent("fail-list-online")
+  try Data().write(to: failFlag)
+  await #expect(throws: TekmorError.self) {
+    _ = try await fixture.cube.latestOnlineBundles()
+  }
+}
+
+@MainActor
+@Test func updatePublishesOnlyTheConfirmedCompilerAfterBothDriversCanStart() async throws {
+  let fixture = try WorkflowFixture()
+  defer { fixture.remove() }
+  let name = "gnu-tools-for-stm32"
+  try fixture.addRelease(
+    name, version: "15.3.1+st.1",
+    executables: [
+      "arm-none-eabi-gcc": "exit 0", "arm-none-eabi-g++": "exit 0",
+    ])
+
+  try await fixture.cube.updateBundle(name, targetVersion: "15.3.1+st.1")
+  let updated = try await fixture.cube.toolStatus()
+  #expect(updated.buildBundles.first { $0.name == name }?.version == "15.3.1+st.1")
+  #expect(updated.previousBundles.map(\.id) == ["gnu-tools-for-stm32@1.0:aarch64-darwin"])
+  #expect(updated.obsoleteBundles.isEmpty)
+
+  try fixture.addRelease(
+    name, version: "16.0.0",
+    executables: [
+      "arm-none-eabi-gcc": "exit 0", "arm-none-eabi-g++": "exit 1",
+    ])
+  await #expect(throws: TekmorError.self) {
+    try await fixture.cube.updateBundle(name, targetVersion: "16.0.0")
+  }
+  #expect(try await fixture.cube.toolStatus() == updated)
+
+  await #expect(throws: TekmorError.self) {
+    try await fixture.cube.updateBundle(name, targetVersion: "1.0")
+  }
+  #expect(try await fixture.cube.toolStatus() == updated)
+}
+
+@MainActor
+@Test func programmerResolutionFailureLeavesTheCurrentVersionUsable() async throws {
+  let fixture = try WorkflowFixture()
+  defer { fixture.remove() }
+  let listing = fixture.project.appendingPathComponent("bundles.json")
+  try addMockProgrammer(in: fixture.project, to: Data(contentsOf: listing)).write(to: listing)
+  try fixture.addRelease(
+    "programmer", version: "2.24.0+st.1", executables: ["STM32_Programmer_CLI": "exit 0"],
+    brokenResolve: true)
+
+  await #expect(throws: TekmorError.self) {
+    try await fixture.cube.updateBundle("programmer", targetVersion: "2.24.0+st.1")
+  }
+  let after = try await fixture.cube.toolStatus()
+  #expect(after.programmerBundles.first?.version == "2.0")
+  #expect(after.programmerIssue == nil)
+  #expect(after.previousBundles.isEmpty)
+}
+
+@MainActor
+@Test func cancelledOrUnsuccessfulInstallationLeavesTheLiveRegistryIntact() async throws {
+  let fixture = try WorkflowFixture()
+  defer { fixture.remove() }
+  let before = try await fixture.cube.toolStatus()
+  try fixture.addRelease("ninja", version: "2.0", executables: ["ninja": "exit 0"])
+
+  let fail = fixture.project.appendingPathComponent("fail-after-staging")
+  try Data().write(to: fail)
+  await #expect(throws: TekmorError.self) {
+    try await fixture.cube.updateBundle("ninja", targetVersion: "2.0")
+  }
+  #expect(try await fixture.cube.toolStatus() == before)
+  try FileManager.default.removeItem(at: fail)
+
+  try Data().write(to: fixture.project.appendingPathComponent("pause-after-staging"))
+  let started = fixture.project.appendingPathComponent("install-staged")
+  let update = Task {
+    try await fixture.cube.updateBundle("ninja", targetVersion: "2.0")
+  }
+  defer { update.cancel() }
+  let deadline = ContinuousClock.now.advanced(by: .seconds(4))
+  while !FileManager.default.fileExists(atPath: started.path) && .now < deadline {
+    try await Task.sleep(for: .milliseconds(20))
+  }
+  try #require(FileManager.default.fileExists(atPath: started.path))
+  #expect(try await fixture.cube.toolStatus() == before)
+  update.cancel()
+  await #expect(throws: CancellationError.self) {
+    try await update.value
+  }
+  #expect(try await fixture.cube.toolStatus() == before)
+  let leftovers = try FileManager.default.contentsOfDirectory(atPath: fixture.project.path)
+  #expect(leftovers.allSatisfy { !$0.hasPrefix("bundle-update-") })
+}
+
+@MainActor
+@Test func staleCleanupRequestPreservesTheVersionNowKeptForRollback() async throws {
+  let fixture = try WorkflowFixture()
+  defer { fixture.remove() }
+  for version in ["2.0", "3.0"] {
+    try fixture.addRelease("ninja", version: version, executables: ["ninja": "exit 0"])
+    try await fixture.cube.updateBundle("ninja", targetVersion: version)
+  }
+  let before = try await fixture.cube.toolStatus()
+  let active = try #require(before.buildBundles.first { $0.name == "ninja" })
+  let previous = try #require(before.previousBundles.first)
+  #expect(active.version == "3.0")
+  #expect(previous.version == "2.0")
+  #expect(before.obsoleteBundles.map(\.id) == ["ninja@1.0:aarch64-darwin"])
+
+  try await fixture.cube.restorePreviousBundle(previous, replacing: active)
+  let restored = try await fixture.cube.toolStatus()
+  #expect(restored.buildBundles.first { $0.name == "ninja" }?.version == "2.0")
+  #expect(restored.previousBundles.map(\.id) == ["ninja@1.0:aarch64-darwin"])
+  #expect(restored.obsoleteBundles.isEmpty)
+
+  try await fixture.cube.removeObsoleteBundles(before.obsoleteBundles)
+  #expect(try await fixture.cube.toolStatus() == restored)
+}
+
+@MainActor
+@Test func cleanupOnlyDeletesExtrasAndRollbackRechecksThePreviousExecutable() async throws {
+  let fixture = try WorkflowFixture()
+  defer { fixture.remove() }
+  for version in ["2.0", "3.0"] {
+    try fixture.addRelease("ninja", version: version, executables: ["ninja": "exit 0"])
+    try await fixture.cube.updateBundle("ninja", targetVersion: version)
+  }
+  let before = try await fixture.cube.toolStatus()
+  let active = try #require(before.buildBundles.first { $0.name == "ninja" })
+  let previous = try #require(before.previousBundles.first)
+  try await fixture.cube.removeObsoleteBundles(before.obsoleteBundles + [previous, active])
+  let cleaned = try await fixture.cube.toolStatus()
+  #expect(cleaned.buildBundles.contains(active))
+  #expect(cleaned.previousBundles == [previous])
+  #expect(cleaned.obsoleteBundles.isEmpty)
+
+  let previousRoot = try #require(previous.path)
+  try writeExecutable(previousRoot.appendingPathComponent("bin/ninja"), body: "exit 1")
+  await #expect(throws: TekmorError.self) {
+    try await fixture.cube.restorePreviousBundle(previous, replacing: active)
+  }
+  let after = try await fixture.cube.toolStatus()
+  #expect(after.buildBundles.contains(active))
+  #expect(after.buildIssue == nil)
+}
+
+@MainActor
+@Test func cleanupMakesTheOnlyUsableVersionRestorablePastABrokenIntermediate() async throws {
+  let fixture = try WorkflowFixture()
+  defer { fixture.remove() }
+  for version in ["2.0", "3.0"] {
+    try fixture.addRelease("ninja", version: version, executables: ["ninja": "exit 0"])
+    try await fixture.cube.updateBundle("ninja", targetVersion: version)
+  }
+  for version in ["2.0", "3.0"] {
+    try writeExecutable(
+      fixture.project.appendingPathComponent("bundles/ninja/\(version)/bin/ninja"),
+      body: "exit 1")
+  }
+  let broken = try await fixture.cube.toolStatus()
+  #expect(broken.buildIssue?.contains("ninja") == true)
+  #expect(broken.previousBundles.isEmpty)
+  #expect(broken.obsoleteBundles.map(\.id) == ["ninja@2.0:aarch64-darwin"])
+
+  try await fixture.cube.removeObsoleteBundles(broken.obsoleteBundles)
+  let readyToRestore = try await fixture.cube.toolStatus()
+  let current = try #require(readyToRestore.buildBundles.first { $0.name == "ninja" })
+  let previous = try #require(readyToRestore.previousBundles.first)
+  #expect(previous.version == "1.0")
+  try await fixture.cube.restorePreviousBundle(previous, replacing: current)
+  let restored = try await fixture.cube.toolStatus()
+  #expect(restored.buildBundles.contains(previous))
+  #expect(restored.buildIssue == nil)
+}
+
+extension WorkflowFixture {
+  fileprivate func addRelease(
+    _ name: String, version: String, executables: [String: String], brokenResolve: Bool = false
+  ) throws {
+    let release = project.appendingPathComponent("releases/\(name)/\(version)")
+    let bin = release.appendingPathComponent("bin")
+    try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+    for (executable, body) in executables {
+      try writeExecutable(bin.appendingPathComponent(executable), body: body)
+    }
+    try JSONSerialization.data(withJSONObject: [
+      "name": name, "version": version, "platform": "aarch64-darwin",
+      "brokenResolve": brokenResolve,
+    ]).write(to: release.appendingPathComponent("CubeBundle.json"))
+  }
 }
 
 @MainActor
