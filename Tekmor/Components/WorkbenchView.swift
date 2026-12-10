@@ -12,6 +12,14 @@ extension ConsolePane {
     }
   }
 
+  func shortcutHint() -> String {
+    switch self {
+    case .buildLog: "⌘1"
+    case .serial: "⌘2"
+    case .terminal: "⌘3"
+    }
+  }
+
   fileprivate var dragType: UTType {
     UTType(exportedAs: "com.tekmor.workbench." + rawValue.lowercased(), conformingTo: .data)
   }
@@ -192,7 +200,12 @@ private struct WorkbenchGroupView<HeaderAccessory: View, Content: View>: View {
     }
     .accessibilityAddTraits(selected ? .isSelected : [])
     .accessibilityIdentifier("workbench.tab." + pane.rawValue)
-    .help(title)
+    .help(
+      l10n.tr(
+        .init(
+          "workbench.tabHelp",
+          defaultValue: "\(title) (\(pane.shortcutHint()))"))
+    )
     .onGeometryChange(for: CGRect.self) {
       $0.frame(in: .named(groupID))
     } action: { frame in
@@ -229,11 +242,10 @@ private struct WorkbenchGroupView<HeaderAccessory: View, Content: View>: View {
         systemImage: workspace.isSplitConsole ? "rectangle.split.1x2.fill" : "rectangle.split.1x2"
       )
       .labelStyle(.iconOnly)
-      .frame(width: 24, height: 24)
-      .foregroundStyle(TekmorColor.textSecondary)
     }
+    .menuStyle(.button)
+    .buttonStyle(TekmorIconButtonStyle())
     .menuIndicator(.hidden)
-    .menuStyle(.borderlessButton)
     .fixedSize()
     .accessibilityLabel(l10n.tr(.init("workbench.layout", defaultValue: "Pane Layout")))
     .help(l10n.tr(.init("workbench.layout", defaultValue: "Pane Layout")))

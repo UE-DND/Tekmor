@@ -7,78 +7,76 @@ struct SidebarView: View {
   @Environment(\.l10n) private var l10n
 
   var body: some View {
-    VStack(spacing: 0) {
-      projectsHeader
-
-      List(selection: selection) {
-        if projectsExpanded {
-          ForEach(workspace.displayedProjectFolders) { folder in
-            projectRow(folder)
-          }
+    List(selection: selection) {
+      Section(isExpanded: $projectsExpanded) {
+        ForEach(workspace.displayedProjectFolders) { folder in
+          projectRow(folder)
         }
-
-        Section(l10n.tr(.init("sidebar.section.hardwareAndEnv", defaultValue: "Hardware & Tools")))
-        {
-          Label {
-            HStack {
-              Text(l10n.tr(.init("sidebar.devices", defaultValue: "Devices")))
-              Spacer(minLength: 4)
-              if workspace.connectedDeviceCount > 0 {
-                Text("\(workspace.connectedDeviceCount)")
-                  .font(.caption.monospacedDigit())
-                  .foregroundStyle(.secondary)
-              }
-            }
-          } icon: {
-            Image(systemName: "cable.connector")
-          }
-          .tag(Workspace.SidebarItem.devices)
-          .help(l10n.tr(.init("help.showDevices", defaultValue: "Devices (⌘3)")))
-
-          Label {
-            HStack {
-              Text(l10n.tr(.init("sidebar.tools", defaultValue: "Toolchains")))
-              Spacer(minLength: 4)
-              if workspace.isManagingTools || workspace.loadingCube {
-                MiniActivitySpinner(size: 11, tint: TekmorColor.brand)
-              } else if workspace.missingRequiredToolCount > 0 {
-                Text(
-                  l10n.tr(
-                    .init(
-                      "sidebar.tools.missingCount",
-                      defaultValue: "\(workspace.missingRequiredToolCount) missing"))
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
-              } else if workspace.toolchainValidationIssue != nil {
-                Text(l10n.tr(.init("tools.status.needsRepair", defaultValue: "Needs Repair")))
-                  .font(.caption)
-                  .foregroundStyle(.secondary)
-              } else if workspace.updatableToolCount > 0 {
-                Text(
-                  l10n.tr(
-                    .init(
-                      "sidebar.tools.updateCount",
-                      defaultValue: "\(workspace.updatableToolCount) updates"))
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
-              }
-            }
-          } icon: {
-            Image(systemName: "shippingbox")
-          }
-          .tag(Workspace.SidebarItem.tools)
-          .help(l10n.tr(.init("help.showTools", defaultValue: "Toolchains (⌘4)")))
-        }
+      } header: {
+        projectsHeader
       }
-      .listStyle(.sidebar)
-      .contextMenu(forSelectionType: Workspace.SidebarItem.self) { items in
-        if case .project(let path) = items.first,
-          let folder = workspace.projectFolders.first(where: { $0.path == path })
-        {
-          projectMenu(folder)
+
+      Section(l10n.tr(.init("sidebar.section.hardwareAndEnv", defaultValue: "Hardware & Tools"))) {
+        Label {
+          HStack {
+            Text(l10n.tr(.init("sidebar.devices", defaultValue: "Devices")))
+            Spacer(minLength: 4)
+            if workspace.connectedDeviceCount > 0 {
+              Text(workspace.connectedDeviceCount, format: .number)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+            }
+          }
+        } icon: {
+          Image(systemName: "cable.connector")
         }
+        .tag(Workspace.SidebarItem.devices)
+        .help(l10n.tr(.init("help.showDevices", defaultValue: "Devices (⌘4)")))
+
+        Label {
+          HStack {
+            Text(l10n.tr(.init("sidebar.tools", defaultValue: "Toolchains")))
+            Spacer(minLength: 4)
+            if workspace.isManagingTools || workspace.loadingCube {
+              MiniActivitySpinner(size: 11, tint: TekmorColor.brand)
+            } else if workspace.missingRequiredToolCount > 0 {
+              Text(
+                l10n.tr(
+                  .init(
+                    "sidebar.tools.missingCount",
+                    defaultValue: "\(workspace.missingRequiredToolCount) missing"))
+              )
+              .font(.caption)
+              .foregroundStyle(.secondary)
+            } else if workspace.toolchainValidationIssue != nil {
+              Text(l10n.tr(.init("tools.status.needsRepair", defaultValue: "Needs Repair")))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            } else if workspace.updatableToolCount > 0 {
+              Text(
+                l10n.tr(
+                  .init(
+                    "sidebar.tools.updateCount",
+                    defaultValue: "\(workspace.updatableToolCount) updates"))
+              )
+              .font(.caption)
+              .foregroundStyle(.secondary)
+            }
+          }
+        } icon: {
+          Image(systemName: "shippingbox")
+        }
+        .tag(Workspace.SidebarItem.tools)
+        .help(l10n.tr(.init("help.showTools", defaultValue: "Toolchains (⌘5)")))
+      }
+    }
+    .listStyle(.sidebar)
+    .tint(Color(nsColor: .controlAccentColor))
+    .contextMenu(forSelectionType: Workspace.SidebarItem.self) { items in
+      if case .project(let path) = items.first,
+        let folder = workspace.projectFolders.first(where: { $0.path == path })
+      {
+        projectMenu(folder)
       }
     }
     .onChange(of: workspace.sidebarSelection) {
@@ -93,26 +91,8 @@ struct SidebarView: View {
     let sortTitle = l10n.tr(.init("sidebar.sort", defaultValue: "Sort Projects"))
     let addTitle = l10n.tr(.init("action.addProjectEllipsis", defaultValue: "Add Project…"))
 
-    return HStack(spacing: 6) {
-      Button {
-        projectsExpanded.toggle()
-      } label: {
-        HStack(spacing: 5) {
-          Text(title)
-            .font(.subheadline.weight(.semibold))
-          Image(systemName: projectsExpanded ? "chevron.down" : "chevron.right")
-            .font(.caption2.weight(.semibold))
-            .accessibilityHidden(true)
-        }
-        .padding(.vertical, 4)
-        .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      .accessibilityValue(
-        l10n.tr(
-          projectsExpanded
-            ? .init("sidebar.projects.expanded", defaultValue: "Expanded")
-            : .init("sidebar.projects.collapsed", defaultValue: "Collapsed")))
+    return HStack(spacing: 4) {
+      Text(title)
 
       Spacer(minLength: 0)
 
@@ -125,7 +105,7 @@ struct SidebarView: View {
           }
           .pickerStyle(.inline)
         } label: {
-          Label(sortTitle, systemImage: "slider.horizontal.3")
+          Label(sortTitle, systemImage: "arrow.up.arrow.down")
             .labelStyle(.iconOnly)
         }
         .menuStyle(.button)
@@ -142,9 +122,6 @@ struct SidebarView: View {
       }
       .buttonStyle(TekmorIconButtonStyle(tint: Color(nsColor: .secondaryLabelColor)))
     }
-    .foregroundStyle(.secondary)
-    .padding(.horizontal, 15)
-    .padding(.vertical, 6)
   }
 
   private var selection: Binding<Workspace.SidebarItem?> {
@@ -156,16 +133,22 @@ struct SidebarView: View {
     )
   }
 
+  private var hasProjectIndicator: Bool {
+    (workspace.running && !workspace.isManagingTools)
+      || workspace.output.logIssueCount > 0
+      || workspace.serialConnected
+  }
+
   private func projectRow(_ folder: Workspace.ProjectFolder) -> some View {
     let exists = folder.existsOnDisk
     return Label {
-      HStack {
+      HStack(spacing: 0) {
         Text(folder.name)
           .lineLimit(1)
           .truncationMode(.middle)
           .foregroundStyle(exists ? Color.primary : Color.secondary)
-        Spacer(minLength: 4)
-        if workspace.project?.path == folder.path {
+        if workspace.project?.path == folder.path && hasProjectIndicator {
+          Spacer(minLength: 4)
           projectIndicator
         }
       }

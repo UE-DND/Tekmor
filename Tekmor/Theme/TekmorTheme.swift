@@ -119,17 +119,19 @@ struct TekmorIconButtonStyle: ButtonStyle {
   var tint: Color = TekmorColor.textSecondary
   var active: Bool = false
   @Environment(\.isEnabled) private var isEnabled
+  @Environment(\.workbenchTextScale) private var textScale
   @State private var hovered = false
 
   func makeBody(configuration: Configuration) -> some View {
+    let dimension = max(24, 16 * textScale + 8)
     configuration.label
-      .font(.system(size: 12, weight: .medium))
+      .font(.system(size: 12 * textScale, weight: .medium))
       .foregroundStyle(
         active
           ? TekmorColor.brand
           : (hovered ? TekmorColor.textInk : tint)
       )
-      .frame(width: 24, height: 24)
+      .frame(width: dimension, height: dimension)
       .contentShape(Rectangle())
       .background(
         configuration.isPressed
@@ -217,10 +219,10 @@ struct InlineStatusIndicator: View {
   var body: some View {
     HStack(spacing: 5.5) {
       if spinning {
-        MiniActivitySpinner(size: 10.5, tint: color)
+        MiniActivitySpinner(size: 10.5 * textScale, tint: color)
       } else if let icon {
         Image(systemName: icon)
-          .font(.system(size: 11, weight: .semibold))
+          .font(.system(size: 11 * textScale, weight: .semibold))
           .foregroundStyle(color)
       } else {
         Circle()

@@ -5,6 +5,7 @@ struct QuickConfigBar<Trailing: View>: View {
   let workspace: Workspace
   @ViewBuilder var trailing: () -> Trailing
   @Environment(\.l10n) private var l10n
+  @Environment(\.workbenchTextScale) private var textScale
 
   init(workspace: Workspace, @ViewBuilder trailing: @escaping () -> Trailing) {
     self.workspace = workspace
@@ -14,7 +15,9 @@ struct QuickConfigBar<Trailing: View>: View {
   var body: some View {
     HStack(spacing: 8) {
       ViewThatFits(in: .horizontal) {
-        fullControls
+        fullControls(showsLabels: true)
+          .fixedSize(horizontal: true, vertical: false)
+        fullControls(showsLabels: false)
           .fixedSize(horizontal: true, vertical: false)
         compactControls
       }
@@ -27,20 +30,20 @@ struct QuickConfigBar<Trailing: View>: View {
     .fixedSize(horizontal: false, vertical: true)
     .padding(.horizontal, 12)
     .padding(.vertical, 3)
-    .frame(minHeight: 32)
+    .frame(minHeight: max(32, 17 * textScale + 10))
     .background(TekmorColor.configBarBackground, ignoresSafeAreaEdges: [])
     .overlay(alignment: .bottom) { HairlineDivider() }
   }
 
-  private var fullControls: some View {
+  private func fullControls(showsLabels: Bool) -> some View {
     HStack(spacing: 4) {
       if workspace.project != nil {
-        PresetInlineMenu(workspace: workspace)
-        TargetInlineMenu(workspace: workspace)
+        PresetInlineMenu(workspace: workspace, showsLabel: showsLabels)
+        TargetInlineMenu(workspace: workspace, showsLabel: showsLabels)
         VerticalHairline(height: 12)
           .padding(.horizontal, 2)
       }
-      FlashMethodInlineMenu(workspace: workspace)
+      FlashMethodInlineMenu(workspace: workspace, showsLabel: showsLabels)
 
       switch workspace.configuration.flash {
       case .swd:
@@ -53,39 +56,45 @@ struct QuickConfigBar<Trailing: View>: View {
     }
   }
 
-  private var compactControls: some View {
-    VStack(alignment: .leading, spacing: 4) {
-      Menu {
-        if workspace.project != nil {
-          PresetInlineMenu(workspace: workspace, inOverflow: true)
-          TargetInlineMenu(workspace: workspace, inOverflow: true)
-        }
-        FlashMethodInlineMenu(workspace: workspace, inOverflow: true)
-        switch workspace.configuration.flash {
-        case .swd:
-          STLinkProbeInlineMenu(workspace: workspace, inOverflow: true)
-        case .dfu:
-          DFUDeviceInlineMenu(workspace: workspace, inOverflow: true)
-        case .uart:
-          SerialDeviceInlineMenu(workspace: workspace, forFlashing: true, inOverflow: true)
-        }
-      } label: {
-        Label(
-          l10n.tr(.init("quickbar.configuration", defaultValue: "Project Configuration")),
-          systemImage: "slider.horizontal.3"
-        )
-        .labelStyle(.iconOnly)
-      }
-      .fixedSize()
+  private var compactSummary: String {
+    let method = workspace.configuration.flash.rawValue.uppercased()
+    guard workspace.project != nil,
+      let selection = workspace.configuration.cmake.target
+        ?? workspace.configuration.cmake.configurePreset
+    else { return method }
+    return "\(selection) · \(method)"
+  }
 
-      if let issue = workspace.flashHardwareIssue {
-        Text(issue)
-          .font(.caption)
-          .foregroundStyle(TekmorColor.warning)
-          .fixedSize(horizontal: false, vertical: true)
+  private var compactControls: some View {
+    let title = l10n.tr(.init("quickbar.configuration", defaultValue: "Project Configuration"))
+    return Menu {
+      if workspace.project != nil {
+        PresetInlineMenu(workspace: workspace, inOverflow: true)
+        TargetInlineMenu(workspace: workspace, inOverflow: true)
       }
+      FlashMethodInlineMenu(workspace: workspace, inOverflow: true)
+      switch workspace.configuration.flash {
+      case .swd:
+        STLinkProbeInlineMenu(workspace: workspace, inOverflow: true)
+      case .dfu:
+        DFUDeviceInlineMenu(workspace: workspace, inOverflow: true)
+      case .uart:
+        SerialDeviceInlineMenu(workspace: workspace, forFlashing: true, inOverflow: true)
+      }
+    } label: {
+      InlineMenuTrigger(
+        label: nil,
+        value: compactSummary,
+        leadingIcon: "slider.horizontal.3",
+        maxValueWidth: 180,
+        accessibilityTitle: title
+      )
     }
-    .accessibilityElement(children: .contain)
+    .menuStyle(.button)
+    .buttonStyle(.plain)
+    .menuIndicator(.hidden)
+    .fixedSize()
+    .help(workspace.flashHardwareIssue ?? title)
   }
 
 }
@@ -95,6 +104,7 @@ struct QuickConfigBar<Trailing: View>: View {
 struct PresetInlineMenu: View {
   let workspace: Workspace
   var inOverflow = false
+  var showsLabel = true
   @Environment(\.l10n) private var l10n
 
   var body: some View {
@@ -137,9 +147,11 @@ struct PresetInlineMenu: View {
       if inOverflow {
         Text(l10n.tr(.init("quickbar.preset.picker", defaultValue: "Configure Preset")))
       } else {
+        let presetLabel = l10n.tr(.init("quickbar.preset.label", defaultValue: "Preset"))
         InlineMenuTrigger(
-          label: l10n.tr(.init("quickbar.preset.label", defaultValue: "Preset")),
-          value: triggerValue
+          label: showsLabel ? presetLabel : nil,
+          value: triggerValue,
+          accessibilityTitle: presetLabel
         )
       }
     }
@@ -166,6 +178,7 @@ struct PresetInlineMenu: View {
 struct TargetInlineMenu: View {
   @Bindable var workspace: Workspace
   var inOverflow = false
+  var showsLabel = true
   @Environment(\.l10n) private var l10n
 
   var body: some View {
@@ -215,12 +228,14 @@ struct TargetInlineMenu: View {
       if inOverflow {
         Text(l10n.tr(.init("quickbar.target.picker", defaultValue: "Firmware Target")))
       } else {
+        let targetLabel = l10n.tr(.init("quickbar.target.label", defaultValue: "Target"))
         InlineMenuTrigger(
-          label: l10n.tr(.init("quickbar.target.label", defaultValue: "Target")),
+          label: showsLabel ? targetLabel : nil,
           value: workspace.configuration.cmake.target
             ?? l10n.tr(.init("quickbar.target.select", defaultValue: "Select Target")),
           valueColor: missing ? TekmorColor.warning : TekmorColor.textInk,
-          dotColor: missing ? TekmorColor.warning : nil
+          dotColor: missing ? TekmorColor.warning : nil,
+          accessibilityTitle: targetLabel
         )
       }
     }
@@ -235,15 +250,8 @@ struct TargetInlineMenu: View {
 struct FlashMethodInlineMenu: View {
   let workspace: Workspace
   var inOverflow = false
+  var showsLabel = true
   @Environment(\.l10n) private var l10n
-
-  private var shortLabel: String {
-    switch workspace.configuration.flash {
-    case .swd: "SWD"
-    case .dfu: "DFU"
-    case .uart: "UART"
-    }
-  }
 
   var body: some View {
     Menu {
@@ -263,9 +271,11 @@ struct FlashMethodInlineMenu: View {
       if inOverflow {
         Text(l10n.tr(.init("quickbar.flash.picker", defaultValue: "Flash Method")))
       } else {
+        let flashLabel = l10n.tr(.init("quickbar.flash.label", defaultValue: "Flash"))
         InlineMenuTrigger(
-          label: l10n.tr(.init("quickbar.flash.label", defaultValue: "Flash")),
-          value: shortLabel
+          label: showsLabel ? flashLabel : nil,
+          value: workspace.configuration.flash.rawValue.uppercased(),
+          accessibilityTitle: flashLabel
         )
       }
     }
@@ -303,7 +313,8 @@ struct STLinkProbeInlineMenu: View {
   }
 
   var body: some View {
-    let hasIssue = workspace.probeIssue != nil
+    let noProbes = workspace.probes.isEmpty
+    let hasActionableIssue = workspace.probeIssue != nil && !noProbes
     Menu {
       if workspace.probes.isEmpty {
         Text(l10n.tr(.init("issue.noSTLink", defaultValue: "No ST-LINK detected")))
@@ -381,8 +392,12 @@ struct STLinkProbeInlineMenu: View {
         InlineMenuTrigger(
           label: nil,
           value: triggerValue,
-          valueColor: hasIssue ? TekmorColor.warning : TekmorColor.textInk,
-          dotColor: hasIssue ? TekmorColor.warning : TekmorColor.success,
+          valueColor: hasActionableIssue
+            ? TekmorColor.warning
+            : (noProbes ? TekmorColor.textSecondary : TekmorColor.textInk),
+          dotColor: hasActionableIssue
+            ? TekmorColor.warning
+            : (noProbes ? TekmorColor.textMuted : TekmorColor.success),
           maxValueWidth: 190,
           accessibilityTitle: title
         )
@@ -441,7 +456,8 @@ struct DFUDeviceInlineMenu: View {
   }
 
   var body: some View {
-    let hasIssue = workspace.dfuIssue != nil
+    let noDevices = workspace.dfuDevices.isEmpty
+    let hasActionableIssue = workspace.dfuIssue != nil && !noDevices
     Menu {
       if workspace.dfuDevices.isEmpty {
         Text(l10n.tr(.init("issue.noDFU", defaultValue: "No STM32 USB DFU device detected")))
@@ -489,8 +505,12 @@ struct DFUDeviceInlineMenu: View {
         InlineMenuTrigger(
           label: nil,
           value: triggerValue,
-          valueColor: hasIssue ? TekmorColor.warning : TekmorColor.textInk,
-          dotColor: hasIssue ? TekmorColor.warning : TekmorColor.success,
+          valueColor: hasActionableIssue
+            ? TekmorColor.warning
+            : (noDevices ? TekmorColor.textSecondary : TekmorColor.textInk),
+          dotColor: hasActionableIssue
+            ? TekmorColor.warning
+            : (noDevices ? TekmorColor.textMuted : TekmorColor.success),
           maxValueWidth: 190,
           accessibilityTitle: title
         )
@@ -593,21 +613,47 @@ struct SerialDeviceInlineMenu: View {
           systemImage: "cable.connector")
       }
     } label: {
+      let noDevices = workspace.devices.isEmpty
+      let hasActionableIssue = device == nil && !noDevices
+      let portSymbol = noDevices ? "cable.connector.slash" : "cable.connector"
+      let iconColor = hasActionableIssue ? TekmorColor.warning : TekmorColor.textTertiary
+      let dotColor: Color? =
+        if !forFlashing {
+          nil
+        } else if device != nil {
+          TekmorColor.success
+        } else {
+          hasActionableIssue ? TekmorColor.warning : TekmorColor.textMuted
+        }
+      let triggerValue: String =
+        if let device {
+          device.label
+        } else if noDevices {
+          l10n.tr(.init("quickbar.serial.noDevice", defaultValue: "No Serial Port"))
+        } else if forFlashing {
+          l10n.tr(.init("quickbar.selectFlashPort", defaultValue: "Select Flash Port"))
+        } else {
+          l10n.tr(.init("quickbar.serial.selectMonitor", defaultValue: "Select Listen Port"))
+        }
+
       if inOverflow {
         Text(title)
       } else if compact {
-        Image(systemName: "cable.connector")
-          .foregroundStyle(device == nil ? TekmorColor.warning : TekmorColor.textSecondary)
+        Image(systemName: portSymbol)
+          .foregroundStyle(device == nil ? iconColor : TekmorColor.textSecondary)
           .frame(width: 20, height: 22)
           .accessibilityLabel(title)
+          .accessibilityValue(triggerValue)
       } else {
         InlineMenuTrigger(
           label: nil,
-          value: device?.label
-            ?? l10n.tr(.init("quickbar.serial.select", defaultValue: "Select Port")),
-          valueColor: device == nil ? TekmorColor.warning : TekmorColor.textInk,
-          leadingIcon: "cable.connector",
-          leadingIconColor: device == nil ? TekmorColor.warning : TekmorColor.textTertiary,
+          value: triggerValue,
+          valueColor: hasActionableIssue
+            ? TekmorColor.warning
+            : (device == nil ? TekmorColor.textSecondary : TekmorColor.textInk),
+          dotColor: dotColor,
+          leadingIcon: forFlashing ? nil : portSymbol,
+          leadingIconColor: iconColor,
           monospaced: device != nil,
           maxValueWidth: maxValueWidth,
           accessibilityTitle: title
@@ -700,7 +746,7 @@ struct SerialFramingInlineMenu: View {
 
 // MARK: - Borderless Trigger Appearance
 
-private struct InlineMenuTrigger: View {
+struct InlineMenuTrigger: View {
   let label: String?
   let value: String
   var valueColor: Color = TekmorColor.textInk

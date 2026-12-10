@@ -165,11 +165,9 @@ struct DevicesView: View {
             reading: reading,
             isSelectedMethod: workspace.configuration.flash == .swd,
             useForFlashingTitle: l10n.tr(
-              .init(
-                workspace.configuration.flash != .swd
-                  ? "devices.action.useProbeForFlashing" : "devices.action.selectProbe",
-                defaultValue: workspace.configuration.flash != .swd
-                  ? "Use SWD for Flashing" : "Select Probe")),
+              workspace.configuration.flash != .swd
+                ? .init("devices.action.useProbeForFlashing", defaultValue: "Use SWD for Flashing")
+                : .init("devices.action.selectProbe", defaultValue: "Select Probe")),
             selectAction: { workspace.useProbeForFlashing(probe) }
           )
 
@@ -232,11 +230,9 @@ struct DevicesView: View {
             reading: reading,
             isSelectedMethod: workspace.configuration.flash == .dfu,
             useForFlashingTitle: l10n.tr(
-              .init(
-                workspace.configuration.flash != .dfu
-                  ? "devices.action.useDFUForFlashing" : "devices.action.selectDFU",
-                defaultValue: workspace.configuration.flash != .dfu
-                  ? "Use DFU for Flashing" : "Select Device")),
+              workspace.configuration.flash != .dfu
+                ? .init("devices.action.useDFUForFlashing", defaultValue: "Use DFU for Flashing")
+                : .init("devices.action.selectDFU", defaultValue: "Select Device")),
             selectAction: { workspace.useDFUForFlashing(dfu) }
           )
 

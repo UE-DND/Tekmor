@@ -1,8 +1,7 @@
 import SwiftUI
 import TekmorCore
 
-/// Detail-pane 28pt bottom status bar — the sole source of truth for global workspace status
-/// and active console metrics/follow control.
+/// Bottom bar for workspace status, active console metrics, and following output.
 struct StatusBarView: View {
   @Bindable var workspace: Workspace
   @State private var showingErrorDetail = false
@@ -29,7 +28,7 @@ struct StatusBarView: View {
     .fixedSize(horizontal: false, vertical: true)
     .padding(.horizontal, 12)
     .padding(.vertical, 3)
-    .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+    .frame(maxWidth: .infinity, minHeight: max(28, 16 * textScale + 12), alignment: .leading)
     .background(TekmorColor.chromeBackground)
     .onChange(of: workspace.errorMessage) {
       if workspace.errorMessage == nil {
@@ -300,19 +299,20 @@ struct StatusBarView: View {
     }
 
     if let issue = workspace.flashHardwareIssue {
-      let text: String
-      if workspace.configuration.flash == .uart && workspace.selectedFlashSerial == nil {
-        text = l10n.tr(
-          .init("statusBar.guidance.selectFlashPort", defaultValue: "Select UART Flash Port"))
-      } else if workspace.configuration.flash == .swd && workspace.probes.isEmpty {
-        text = l10n.tr(
-          .init("statusBar.guidance.connectProbe", defaultValue: "Connect ST-LINK"))
-      } else if workspace.configuration.flash == .dfu && workspace.dfuDevices.isEmpty {
-        text = l10n.tr(
-          .init("statusBar.guidance.connectDFU", defaultValue: "Connect USB DFU"))
-      } else {
-        text = issue
-      }
+      let text =
+        switch workspace.configuration.flash {
+        case .uart where workspace.devices.isEmpty:
+          l10n.tr(.init("statusBar.guidance.connectSerial", defaultValue: "Connect Serial Port"))
+        case .uart:
+          l10n.tr(
+            .init("statusBar.guidance.selectFlashPort", defaultValue: "Select UART Flash Port"))
+        case .swd where workspace.probes.isEmpty:
+          l10n.tr(.init("statusBar.guidance.connectProbe", defaultValue: "Connect ST-LINK"))
+        case .dfu where workspace.dfuDevices.isEmpty:
+          l10n.tr(.init("statusBar.guidance.connectDFU", defaultValue: "Connect USB DFU"))
+        case .swd, .dfu:
+          issue
+        }
       return ReadinessGuidance(
         text: text,
         help: issue,
@@ -392,7 +392,7 @@ struct StatusBarView: View {
         }
       }
       if workspace.canUseOutputCommands {
-        outputMetrics
+        outputMetrics(showsSeparator: true)
         followOutput
       }
     }
@@ -407,7 +407,7 @@ struct StatusBarView: View {
             backgroundSerialIndicator
             VerticalHairline(height: 12)
           }
-          outputMetrics
+          outputMetrics()
           Spacer(minLength: 8)
           followOutput
         }
@@ -415,7 +415,7 @@ struct StatusBarView: View {
           if showsBackgroundSerialIndicator {
             backgroundSerialIndicator
           }
-          outputMetrics
+          outputMetrics()
           followOutput
         }
       }
@@ -466,29 +466,47 @@ struct StatusBarView: View {
             defaultValue: "Listening in background. Click to open Serial Monitor.")))
   }
 
-  private var outputMetrics: some View {
+  @ViewBuilder
+  private func outputMetrics(showsSeparator: Bool = false) -> some View {
+    let filtered = filteredSummary
+    let metrics = metricSummary
     HStack(spacing: 10) {
-      if let filteredSummary {
-        Text(filteredSummary)
+      if let filtered {
+        Text(filtered)
           .font(.system(size: 12 * textScale, design: .monospaced))
           .foregroundStyle(TekmorColor.brand)
       }
 
-      if let metricSummary {
-        Text(metricSummary)
+      if let metrics {
+        Text(metrics)
           .font(.system(size: 12 * textScale, design: .monospaced))
           .foregroundStyle(TekmorColor.textSecondary)
       }
     }
+    if showsSeparator && (filtered != nil || metrics != nil) {
+      VerticalHairline(height: 12)
+    }
   }
 
   private var followOutput: some View {
-    Toggle(isOn: activeFollowBinding) {
-      Text(l10n.tr(.init("statusBar.followOutput", defaultValue: "Follow Output")))
-        .font(.system(size: 12 * textScale, weight: .medium))
-        .foregroundStyle(TekmorColor.textSecondary)
+    let follow = activeFollowBinding
+    let title = l10n.tr(.init("statusBar.followOutput", defaultValue: "Follow Output"))
+    return Toggle(isOn: follow) {
+      HStack(spacing: 4.5) {
+        Image(systemName: "arrow.down.to.line")
+          .font(.system(size: 10.5 * textScale, weight: .semibold))
+        Text(title)
+      }
     }
-    .toggleStyle(.checkbox)
+    .toggleStyle(.button)
+    .tint(TekmorColor.brand)
+    .buttonStyle(
+      TekmorFlatActionButtonStyle(
+        tint: TekmorColor.textTertiary,
+        active: follow.wrappedValue,
+        compact: true)
+    )
+    .help(title)
     .fixedSize()
   }
 

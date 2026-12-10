@@ -218,6 +218,7 @@ struct ProjectDetailView: View {
 
   @ViewBuilder
   private var contextBarTrailing: some View {
+    let textScale = CGFloat(workspace.workbenchTextScale)
     if let artifact = workspace.lastArtifact {
       HStack(spacing: 4) {
         Button {
@@ -227,14 +228,17 @@ struct ProjectDetailView: View {
         } label: {
           HStack(spacing: 5) {
             Text(artifact.lastPathComponent)
-              .font(.system(size: 11, weight: .medium, design: .monospaced))
+              .font(.system(size: 11 * textScale, weight: .medium, design: .monospaced))
               .foregroundStyle(TekmorColor.textPrimary)
               .lineLimit(1)
             if let usage = workspace.lastFirmwareUsage {
-              Text(String(format: "%.1f%%", usage.utilization * 100))
-                .font(.system(size: 10.5, design: .monospaced))
-                .foregroundStyle(
-                  usage.utilization > 0.85 ? TekmorColor.warning : TekmorColor.textSecondary)
+              Text(
+                usage.utilization.formatted(
+                  .percent.precision(.fractionLength(1)).locale(workspace.locale))
+              )
+              .font(.system(size: 10.5 * textScale, design: .monospaced))
+              .foregroundStyle(
+                usage.utilization > 0.85 ? TekmorColor.warning : TekmorColor.textSecondary)
             }
           }
         }
@@ -670,7 +674,10 @@ private struct ProjectOutputPane: View {
       if isSerial {
         VStack(spacing: 0) {
           serialViewport(results: results)
-          HairlineDivider()
+            .modifier(
+              WorkspaceNoticeOverlay(
+                message: workspace.isShowingProjectArea ? workspace.copiedNotice : nil))
+          HairlineDivider(subtle: true)
           if workspace.output.showsSerialTextWarning {
             serialTextWarning
           }
@@ -911,6 +918,7 @@ private struct ProjectOutputPane: View {
 private struct ProjectTerminalHeaderAccessory: View {
   let workspace: Workspace
   @Environment(\.l10n) private var l10n
+  @Environment(\.workbenchTextScale) private var textScale
   @State private var outputSnapshot: String?
 
   var body: some View {
@@ -987,11 +995,10 @@ private struct ProjectTerminalHeaderAccessory: View {
               systemImage: "ellipsis.circle"
             )
             .labelStyle(.iconOnly)
-            .foregroundStyle(TekmorColor.textSecondary)
-            .frame(width: 24, height: 24)
           }
+          .menuStyle(.button)
+          .buttonStyle(TekmorIconButtonStyle())
           .menuIndicator(.hidden)
-          .menuStyle(.borderlessButton)
           .fixedSize()
         }
       }
@@ -1034,6 +1041,7 @@ private struct ProjectTerminalHeaderAccessory: View {
 private struct ProjectTerminalPane: View {
   let workspace: Workspace
   @Environment(\.l10n) private var l10n
+  @Environment(\.workbenchTextScale) private var textScale
 
   var body: some View {
     let session = workspace.terminalSession
@@ -1074,11 +1082,30 @@ private struct ProjectTerminalPane: View {
       } else {
         switch state {
         case .idle:
-          Button(
-            l10n.tr(.init("terminal.open", defaultValue: "Open Terminal")),
-            action: workspace.startTerminalSession
-          )
-          .controlSize(.small)
+          let abbreviatedPath =
+            (workspace.terminalDirectory.path as NSString).abbreviatingWithTildeInPath
+          let descriptionText =
+            workspace.terminalUsesManagedTools
+            ? l10n.tr(
+              .init(
+                "terminal.emptyManagedHint",
+                defaultValue: "\(abbreviatedPath) · Tekmor tools first in PATH"))
+            : abbreviatedPath
+          ContentUnavailableView {
+            Label(
+              ConsolePane.terminal.title(using: l10n),
+              systemImage: "terminal")
+          } description: {
+            Text(descriptionText)
+              .font(.system(size: 11.5 * textScale, design: .monospaced))
+          } actions: {
+            Button(
+              l10n.tr(.init("terminal.open", defaultValue: "Open Terminal")),
+              action: workspace.startTerminalSession
+            )
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+          }
           .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .failed(let message):
           ContentUnavailableView {

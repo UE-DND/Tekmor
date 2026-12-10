@@ -1,3 +1,4 @@
+import Accessibility
 import AppKit
 import Observation
 import SwiftUI
@@ -1644,7 +1645,7 @@ final class Workspace {
     }
   }
 
-  private var currentTarget: ChipConnection? {
+  var currentTarget: ChipConnection? {
     guard flashSelectionIssue == nil else { return nil }
     switch configuration.flash {
     case .uart: return selectedFlashSerial.map(ChipConnection.uart)
@@ -3410,6 +3411,7 @@ final class Workspace {
   private func flashNotice(_ message: String) {
     noticeTask?.cancel()
     copiedNotice = message
+    AccessibilityNotification.Announcement(message).post()
     noticeTask = Task { [weak self] in
       try? await Task.sleep(for: .seconds(2.0))
       guard !Task.isCancelled else { return }

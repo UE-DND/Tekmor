@@ -7,7 +7,6 @@ struct MainSplitView: View {
   @Bindable var workspace: Workspace
   @State private var columnVisibility: NavigationSplitViewVisibility = .all
   @Environment(\.l10n) private var l10n
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     let toolAlert = workspace.pendingToolConfirmation.map(toolConfirmationContent)
@@ -17,9 +16,7 @@ struct MainSplitView: View {
       .navigationSubtitle(windowSubtitle)
       .tint(TekmorColor.brand)
       .toolbar {
-        ToolbarItemGroup(placement: .primaryAction) {
-          contextualToolbarItems
-        }
+        contextualToolbarContent
       }
       .dropDestination(for: URL.self) { urls, _ in
         workspace.acceptDrop(urls)
@@ -65,18 +62,9 @@ struct MainSplitView: View {
     } detail: {
       // Reserve space for the status bar in the frame proposed to the AppKit-backed panes.
       VStack(spacing: 0) {
-        ZStack(alignment: .bottomTrailing) {
-          detailContent
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-          if let notice = workspace.copiedNotice {
-            toastNotice(notice)
-              .padding(14)
-              .transition(reduceMotion ? .identity : .move(edge: .bottom).combined(with: .opacity))
-          }
-        }
-        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: workspace.copiedNotice)
+        detailContent
+          .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+          .modifier(WorkspaceNoticeOverlay(message: detailNotice))
 
         HairlineDivider()
         StatusBarView(workspace: workspace)
@@ -129,22 +117,41 @@ struct MainSplitView: View {
     }
   }
 
-  @ViewBuilder
-  private var contextualToolbarItems: some View {
+  @ToolbarContentBuilder
+  private var contextualToolbarContent: some ToolbarContent {
     switch workspace.sidebarSelection {
     case .project, nil:
-      if workspace.project != nil {
-        if workspace.running {
-          Button(action: workspace.cancel) {
-            Label(
-              l10n.tr(
-                workspace.writing
-                  ? .init("action.writing", defaultValue: "Writing…")
-                  : .init("action.cancel", defaultValue: "Cancel")), systemImage: "stop.fill")
-          }
-          .disabled(!workspace.canCancelTask)
-          .help(l10n.tr(.init("help.cancelTask", defaultValue: "Cancel current task")))
-        } else {
+      projectToolbar
+    case .devices:
+      ToolbarItemGroup(placement: .primaryAction) {
+        Button(action: workspace.refreshDevices) {
+          Label(
+            l10n.tr(.init("action.refresh", defaultValue: "Refresh")),
+            systemImage: "arrow.clockwise")
+        }
+        .help(l10n.tr(.init("help.scanDevices", defaultValue: "Refresh connected devices")))
+        Menu {
+          TargetOperationButtons(workspace: workspace)
+        } label: {
+          Label(l10n.tr(.init("action.more", defaultValue: "More")), systemImage: "ellipsis.circle")
+        }
+      }
+    case .tools:
+      toolsToolbar
+    }
+  }
+
+  @ToolbarContentBuilder
+  private var projectToolbar: some ToolbarContent {
+    let hasProject = workspace.project != nil
+    let placement: ToolbarItemPlacement = hasProject ? .automatic : .primaryAction
+    if hasProject || workspace.hasConsoleContent {
+      if workspace.running {
+        ToolbarItem(placement: .primaryAction) {
+          cancelTaskButton
+        }
+      } else if hasProject {
+        ToolbarItem(placement: .primaryAction) {
           Button {
             workspace.start(.run)
           } label: {
@@ -163,72 +170,28 @@ struct MainSplitView: View {
                 .init(
                   "help.buildAndFlash",
                   defaultValue: "Build, flash, and reset target (⌘R)")))
+        }
 
+        if #available(macOS 26, *) {
+          ToolbarSpacer(.fixed)
+        }
+
+        ToolbarItem(placement: .automatic) {
           Button {
             workspace.start(.build)
           } label: {
             Label(l10n.tr(.init("action.build", defaultValue: "Build")), systemImage: "hammer")
+              .labelStyle(.titleAndIcon)
           }
           .disabled(!workspace.canBuildProject)
           .help(
             workspace.buildToolsIssue
               ?? l10n.tr(.init("help.buildOnly", defaultValue: "Build ELF only (⌘B)")))
-
         }
+      }
 
-        Menu {
-          Button(
-            l10n.tr(.init("action.flashFirmwareEllipsis", defaultValue: "Flash Firmware…")),
-            action: workspace.chooseFirmware
-          )
-          .disabled(!workspace.canChooseFirmware)
-          TargetOperationButtons(workspace: workspace)
-          Divider()
-          Button(l10n.tr(.init("action.reconfigureCMake", defaultValue: "Reconfigure CMake"))) {
-            workspace.start(.reconfigure)
-          }
-          .disabled(!workspace.canConfigureProject)
-          Button(
-            l10n.tr(.init("action.cleanProjectCache", defaultValue: "Clear Build Cache"))
-          ) {
-            workspace.start(.cleanProjectCache)
-          }
-          Divider()
-          Button(
-            l10n.tr(
-              .init(
-                "action.openInEditor",
-                defaultValue: "Open in \(workspace.externalEditor.title(using: l10n))"))
-          ) { workspace.openProjectInExternalEditor() }
-          Button(
-            l10n.tr(.init("action.revealProjectInFinder", defaultValue: "Reveal Project in Finder"))
-          ) { workspace.revealProject() }
-          if workspace.lastArtifact != nil {
-            Button(
-              l10n.tr(.init("action.revealELFInFinder", defaultValue: "Reveal ELF in Finder")),
-              action: workspace.revealArtifact)
-          }
-          Divider()
-          Button(
-            l10n.tr(.init("action.closeProject", defaultValue: "Close Project")),
-            action: workspace.closeProject)
-        } label: {
-          Label(l10n.tr(.init("action.more", defaultValue: "More")), systemImage: "ellipsis.circle")
-        }
-        .disabled(!workspace.canStartAction)
-
-        inspectorToggleToolbarButton
-      } else if workspace.hasConsoleContent {
-        if workspace.running {
-          Button(action: workspace.cancel) {
-            Label(
-              l10n.tr(
-                workspace.writing
-                  ? .init("action.writing", defaultValue: "Writing…")
-                  : .init("action.cancel", defaultValue: "Cancel")), systemImage: "stop.fill")
-          }
-          .disabled(!workspace.canCancelTask)
-        } else {
+      if hasProject || !workspace.running {
+        ToolbarItem(placement: placement) {
           Menu {
             Button(
               l10n.tr(.init("action.flashFirmwareEllipsis", defaultValue: "Flash Firmware…")),
@@ -236,15 +199,24 @@ struct MainSplitView: View {
             )
             .disabled(!workspace.canChooseFirmware)
             TargetOperationButtons(workspace: workspace)
+            if hasProject { projectMenuActions }
           } label: {
             Label(
               l10n.tr(.init("action.more", defaultValue: "More")), systemImage: "ellipsis.circle")
           }
           .disabled(!workspace.canStartAction)
         }
+      }
 
-        inspectorToggleToolbarButton
-      } else {
+      if #available(macOS 26, *) {
+        ToolbarSpacer(.fixed, placement: placement)
+      }
+
+      ToolbarItem(placement: placement) {
+        inspectorToggle
+      }
+    } else {
+      ToolbarItem(placement: .primaryAction) {
         Button(action: workspace.chooseFirmware) {
           Label(
             l10n.tr(.init("action.flashFirmware", defaultValue: "Flash Firmware")),
@@ -253,86 +225,109 @@ struct MainSplitView: View {
         .disabled(!workspace.canChooseFirmware)
         .help(
           workspace.programmerIssue
-            ?? l10n.tr(.init("help.flashFirmware", defaultValue: "Flash an ELF, HEX, or BIN file")))
+            ?? l10n.tr(
+              .init("help.flashFirmware", defaultValue: "Flash an ELF, HEX, or BIN file")))
       }
+    }
+  }
 
-    case .devices:
-      Button(action: workspace.refreshDevices) {
-        Label(
-          l10n.tr(.init("action.refresh", defaultValue: "Refresh")), systemImage: "arrow.clockwise")
-      }
-      .help(l10n.tr(.init("help.scanDevices", defaultValue: "Refresh connected devices")))
-      Menu {
-        TargetOperationButtons(workspace: workspace)
-      } label: {
-        Label(l10n.tr(.init("action.more", defaultValue: "More")), systemImage: "ellipsis.circle")
-      }
+  @ViewBuilder
+  private var projectMenuActions: some View {
+    Divider()
+    Button(l10n.tr(.init("action.reconfigureCMake", defaultValue: "Reconfigure CMake"))) {
+      workspace.start(.reconfigure)
+    }
+    .disabled(!workspace.canConfigureProject)
+    Button(l10n.tr(.init("action.cleanProjectCache", defaultValue: "Clear Build Cache"))) {
+      workspace.start(.cleanProjectCache)
+    }
+    Divider()
+    Button(
+      l10n.tr(
+        .init(
+          "action.openInEditor",
+          defaultValue: "Open in \(workspace.externalEditor.title(using: l10n))"))
+    ) { workspace.openProjectInExternalEditor() }
+    Button(l10n.tr(.init("action.revealProjectInFinder", defaultValue: "Reveal Project in Finder")))
+    {
+      workspace.revealProject()
+    }
+    if workspace.lastArtifact != nil {
+      Button(
+        l10n.tr(.init("action.revealELFInFinder", defaultValue: "Reveal ELF in Finder")),
+        action: workspace.revealArtifact)
+    }
+    Divider()
+    Button(
+      l10n.tr(.init("action.closeProject", defaultValue: "Close Project")),
+      action: workspace.closeProject)
+  }
 
-    case .tools:
+  @ToolbarContentBuilder
+  private var toolsToolbar: some ToolbarContent {
+    let showLog =
+      workspace.running ? workspace.isManagingTools : !workspace.output.toolLogLines.isEmpty
+    if showLog {
+      ToolbarItem(placement: .primaryAction) {
+        Button(action: workspace.showToolLog) {
+          Label(
+            l10n.tr(.init("action.viewLog", defaultValue: "View Log")), systemImage: "doc.plaintext"
+          )
+        }
+        .help(l10n.tr(.init("help.viewToolLog", defaultValue: "Show toolchain log")))
+      }
+    }
+
+    if workspace.running {
+      ToolbarItem(placement: .primaryAction) {
+        cancelTaskButton
+      }
+    } else {
+      let needsInstall = workspace.missingRequiredToolCount > 0
       let updates = workspace.updatableTargets
-      if workspace.running {
-        if workspace.isManagingTools {
-          Button(action: workspace.showToolLog) {
-            Label(
-              l10n.tr(.init("action.viewLog", defaultValue: "View Log")),
-              systemImage: "doc.plaintext")
+      if !workspace.loadingCube && (needsInstall || !updates.isEmpty) {
+        ToolbarItem(placement: .primaryAction) {
+          Group {
+            if needsInstall {
+              Button {
+                workspace.start(.prepareAllTools)
+              } label: {
+                Label(
+                  l10n.tr(.init("tools.action.installMissing", defaultValue: "Install Missing")),
+                  systemImage: "arrow.down.circle")
+              }
+              .help(
+                l10n.tr(
+                  .init(
+                    "help.installMissingTools",
+                    defaultValue: "Install STM32CubeCLI and missing components")))
+            } else {
+              Button {
+                workspace.requestToolUpdates(updates)
+              } label: {
+                Label(
+                  l10n.tr(.init("tools.action.updateAll", defaultValue: "Update All")),
+                  systemImage: "arrow.triangle.2.circlepath.circle")
+              }
+              .help(
+                l10n.tr(
+                  .init(
+                    "help.updateAllTools",
+                    defaultValue: "Install available managed component updates")))
+            }
           }
-          .help(l10n.tr(.init("help.viewToolLog", defaultValue: "Show toolchain log")))
-        }
-        Button(action: workspace.cancel) {
-          Label(l10n.tr(.init("action.cancel", defaultValue: "Cancel")), systemImage: "stop.fill")
-        }
-        .disabled(!workspace.canCancelTask)
-      } else {
-        if !workspace.output.toolLogLines.isEmpty {
-          Button(action: workspace.showToolLog) {
-            Label(
-              l10n.tr(.init("action.viewLog", defaultValue: "View Log")),
-              systemImage: "doc.plaintext")
-          }
-          .help(l10n.tr(.init("help.viewToolLog", defaultValue: "Show toolchain log")))
-        }
-        if workspace.hasCheckedCube && !workspace.loadingCube
-          && workspace.missingRequiredToolCount > 0
-        {
-          Button {
-            workspace.start(.prepareAllTools)
-          } label: {
-            Label(
-              l10n.tr(.init("tools.action.installMissing", defaultValue: "Install Missing")),
-              systemImage: "arrow.down.circle"
-            )
-            .labelStyle(.titleAndIcon)
-          }
+          .labelStyle(.titleAndIcon)
           .buttonStyle(.borderedProminent)
           .tint(TekmorColor.ctaBottom)
           .disabled(!workspace.canStartAction)
-          .help(
-            l10n.tr(
-              .init(
-                "help.installMissingTools",
-                defaultValue: "Install STM32CubeCLI and missing components")))
-        } else if workspace.hasCheckedCube && !workspace.loadingCube
-          && workspace.missingRequiredToolCount == 0 && !updates.isEmpty
-        {
-          Button {
-            workspace.requestToolUpdates(updates)
-          } label: {
-            Label(
-              l10n.tr(.init("tools.action.updateAll", defaultValue: "Update All")),
-              systemImage: "arrow.triangle.2.circlepath.circle"
-            )
-            .labelStyle(.titleAndIcon)
-          }
-          .buttonStyle(.borderedProminent)
-          .tint(TekmorColor.ctaBottom)
-          .disabled(!workspace.canStartAction)
-          .help(
-            l10n.tr(
-              .init(
-                "help.updateAllTools",
-                defaultValue: "Install available managed component updates")))
         }
+
+        if #available(macOS 26, *) {
+          ToolbarSpacer(.fixed, placement: .primaryAction)
+        }
+      }
+
+      ToolbarItem(placement: .primaryAction) {
         Button {
           Task { await workspace.refreshTools() }
         } label: {
@@ -346,10 +341,23 @@ struct MainSplitView: View {
         .help(
           l10n.tr(
             .init(
-              "help.refreshTools", defaultValue: "Check installed toolchains and look for updates"))
-        )
+              "help.refreshTools",
+              defaultValue: "Check installed toolchains and look for updates")))
       }
     }
+  }
+
+  private var cancelTaskButton: some View {
+    Button(action: workspace.cancel) {
+      Label(
+        l10n.tr(
+          workspace.writing
+            ? .init("action.writing", defaultValue: "Writing…")
+            : .init("action.cancel", defaultValue: "Cancel")),
+        systemImage: "stop.fill")
+    }
+    .disabled(!workspace.canCancelTask)
+    .help(l10n.tr(.init("help.cancelTask", defaultValue: "Cancel current task")))
   }
 
   private func toolConfirmationContent(_ confirmation: Workspace.ToolConfirmation)
@@ -406,12 +414,8 @@ struct MainSplitView: View {
     }
   }
 
-  private var inspectorToggleToolbarButton: some View {
-    Button {
-      withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) {
-        workspace.showInspector.toggle()
-      }
-    } label: {
+  private var inspectorToggle: some View {
+    Toggle(isOn: $workspace.showInspector) {
       Label(
         l10n.tr(.init("action.inspector", defaultValue: "Inspector")),
         systemImage: "sidebar.trailing")
@@ -447,7 +451,33 @@ struct MainSplitView: View {
     }
   }
 
-  // MARK: - Non-blocking Feedback
+  private var detailNotice: String? {
+    if workspace.canArrangeConsole && workspace.workbench.root.visiblePanes.contains(.serial) {
+      return nil
+    }
+    return workspace.copiedNotice
+  }
+}
+
+struct WorkspaceNoticeOverlay: ViewModifier {
+  let message: String?
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  func body(content: Content) -> some View {
+    content.overlay(alignment: .bottom) {
+      ZStack {
+        if let message {
+          toastNotice(message)
+            .padding(.horizontal, 14)
+            .padding(.bottom, 16)
+            .transition(reduceMotion ? .identity : .move(edge: .bottom).combined(with: .opacity))
+        }
+      }
+      .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: message)
+      .allowsHitTesting(false)
+      .accessibilityHidden(true)
+    }
+  }
 
   private func toastNotice(_ text: String) -> some View {
     HStack(spacing: 6) {

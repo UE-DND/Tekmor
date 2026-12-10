@@ -2766,13 +2766,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Devices (⌘3)"
+            "value" : "Devices (⌘4)"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "设备（⌘3）"
+            "value" : "设备（⌘4）"
           }
         }
       }
@@ -2830,13 +2830,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Toolchains (⌘4)"
+            "value" : "Toolchains (⌘5)"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "工具链（⌘4）"
+            "value" : "工具链（⌘5）"
           }
         }
       }
@@ -2923,6 +2923,86 @@
         }
       }
     },
+    "inspector.chipBootloader" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bootloader"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "引导程序"
+          }
+        }
+      }
+    },
+    "inspector.chipFlash" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flash Capacity"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flash 容量"
+          }
+        }
+      }
+    },
+    "inspector.chipID" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Device ID"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设备 ID"
+          }
+        }
+      }
+    },
+    "inspector.chipRevision" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revision"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "芯片版本"
+          }
+        }
+      }
+    },
+    "inspector.chipVoltage" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Voltage"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "供电电压"
+          }
+        }
+      }
+    },
     "inspector.firmwareData" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2986,6 +3066,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "加载地址"
+          }
+        }
+      }
+    },
+    "inspector.noTargetConnected" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect an ST-LINK, USB DFU, or serial device to inspect the chip."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接 ST-LINK、USB DFU 或串口设备后可读取芯片信息。"
           }
         }
       }
@@ -3066,6 +3162,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "RAM（.data + .bss）"
+          }
+        }
+      }
+    },
+    "inspector.targetHardware" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Target Hardware"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目标硬件"
           }
         }
       }
@@ -4319,6 +4431,22 @@
         }
       }
     },
+    "quickbar.serial.noDevice" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Serial Port"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未检测到串口"
+          }
+        }
+      }
+    },
     "quickbar.serial.none" : {
       "localizations" : {
         "en" : {
@@ -4367,18 +4495,18 @@
         }
       }
     },
-    "quickbar.serial.select" : {
+    "quickbar.serial.selectMonitor" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Select Port"
+            "value" : "Select Listen Port"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "选择串口"
+            "value" : "选择监听口"
           }
         }
       }
@@ -6032,38 +6160,6 @@
         }
       }
     },
-    "sidebar.projects.collapsed" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Collapsed"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已折叠"
-          }
-        }
-      }
-    },
-    "sidebar.projects.expanded" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Expanded"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已展开"
-          }
-        }
-      }
-    },
     "sidebar.section.hardwareAndEnv" : {
       "localizations" : {
         "en" : {
@@ -6948,6 +7044,22 @@
         }
       }
     },
+    "statusBar.guidance.connectSerial" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect Serial Port"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接串口设备"
+          }
+        }
+      }
+    },
     "statusBar.guidance.installBuildTools" : {
       "localizations" : {
         "en" : {
@@ -7110,6 +7222,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "无法在 %@ 打开终端。"
+          }
+        }
+      }
+    },
+    "terminal.emptyManagedHint" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Tekmor tools first in PATH"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · PATH 优先使用 Tekmor 托管工具链"
           }
         }
       }
@@ -8233,6 +8361,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "向上分屏"
+          }
+        }
+      }
+    },
+    "workbench.tabHelp" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ (%2$@)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@（%2$@）"
           }
         }
       }

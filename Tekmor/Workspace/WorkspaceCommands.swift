@@ -46,19 +46,20 @@ struct WorkspaceCommands: Commands {
       }
       .keyboardShortcut("2")
       .disabled(workspace == nil)
+      Button(ConsolePane.terminal.title(using: l10n)) { workspace?.showTerminal() }
+        .keyboardShortcut("3")
+        .disabled(workspace == nil)
+      Divider()
       Button(l10n.tr(.init("sidebar.devices", defaultValue: "Devices"))) {
         workspace?.selectSidebarItem(.devices)
       }
-      .keyboardShortcut("3")
+      .keyboardShortcut("4")
       .disabled(workspace == nil)
       Button(l10n.tr(.init("sidebar.tools", defaultValue: "Toolchains"))) {
         workspace?.selectSidebarItem(.tools)
       }
-      .keyboardShortcut("4")
+      .keyboardShortcut("5")
       .disabled(workspace == nil)
-      Button(ConsolePane.terminal.title(using: l10n)) { workspace?.showTerminal() }
-        .keyboardShortcut("5")
-        .disabled(workspace == nil)
       Divider()
       Button(
         l10n.tr(
