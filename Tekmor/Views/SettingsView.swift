@@ -316,7 +316,7 @@ private struct AboutSettingsTab: View {
             .frame(width: 28, height: 28)
           VStack(alignment: .leading, spacing: 1) {
             Text(
-              "Tekmor \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.2.1")"
+              "Tekmor \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.2.2")"
             )
             .font(.system(size: 12.5, weight: .semibold))
             Text(
