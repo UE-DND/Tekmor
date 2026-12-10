@@ -84,10 +84,7 @@ struct StatusBarView: View {
     HStack(spacing: 4) {
       errorTriggerButton(message, maxWidth: maxWidth)
 
-      if canViewErrorLog {
-        Button(l10n.tr(.init("action.viewLog", defaultValue: "View Log")), action: viewErrorLog)
-          .buttonStyle(TekmorFlatActionButtonStyle(tint: TekmorColor.brand, compact: true))
-      }
+      errorLogButton
 
       Button {
         showingErrorDetail = false
@@ -161,10 +158,7 @@ struct StatusBarView: View {
       .frame(maxHeight: 220)
 
       HStack(spacing: 6) {
-        if canViewErrorLog {
-          Button(l10n.tr(.init("action.viewLog", defaultValue: "View Log")), action: viewErrorLog)
-            .buttonStyle(TekmorFlatActionButtonStyle(tint: TekmorColor.brand, compact: true))
-        }
+        errorLogButton
         Spacer(minLength: 0)
         Button(l10n.tr(.init("action.copy", defaultValue: "Copy"))) {
           workspace.copyText(
@@ -199,26 +193,16 @@ struct StatusBarView: View {
     return lines.isEmpty ? message : lines.joined(separator: " · ")
   }
 
-  private var canViewErrorLog: Bool {
-    switch workspace.errorLogDestination {
-    case .tools:
-      !workspace.output.toolLogLines.isEmpty
-    case .build:
-      !workspace.isShowingProjectArea && !workspace.output.logLines.isEmpty
-    case nil:
-      false
-    }
-  }
-
-  private func viewErrorLog() {
-    showingErrorDetail = false
-    switch workspace.errorLogDestination {
-    case .tools:
-      workspace.showToolLog()
-    case .build:
-      workspace.showBuildLog()
-    case nil:
-      break
+  @ViewBuilder private var errorLogButton: some View {
+    if let destination = workspace.errorLogToReveal {
+      Button(l10n.tr(.init("action.viewLog", defaultValue: "View Log"))) {
+        showingErrorDetail = false
+        switch destination {
+        case .tools: workspace.showToolLog()
+        case .build: workspace.showBuildLog()
+        }
+      }
+      .buttonStyle(TekmorFlatActionButtonStyle(tint: TekmorColor.brand, compact: true))
     }
   }
 
@@ -369,7 +353,7 @@ struct StatusBarView: View {
 
   private var showsBackgroundSerialIndicator: Bool {
     (workspace.serialConnected || workspace.isWaitingSerialReconnect)
-      && !(workspace.canArrangeConsole && workspace.workbench.root.visiblePanes.contains(.serial))
+      && !workspace.isConsolePaneVisible(.serial)
   }
 
   private var hasTrailingContent: Bool {

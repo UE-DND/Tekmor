@@ -452,7 +452,7 @@ struct MainSplitView: View {
   }
 
   private var detailNotice: String? {
-    if workspace.canArrangeConsole && workspace.workbench.root.visiblePanes.contains(.serial) {
+    if workspace.isConsolePaneVisible(.serial) {
       return nil
     }
     return workspace.copiedNotice

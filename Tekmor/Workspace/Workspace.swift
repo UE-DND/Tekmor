@@ -534,7 +534,14 @@ final class Workspace {
   private(set) var choosingFile = false
   private(set) var toolActivity: ToolActivity?
   var showingToolLog = false
-  private(set) var errorLogDestination: LogDestination?
+  private var errorLogDestination: LogDestination?
+  var errorLogToReveal: LogDestination? {
+    switch errorLogDestination {
+    case .tools where !output.toolLogLines.isEmpty: .tools
+    case .build where !output.logLines.isEmpty && !isConsolePaneVisible(.buildLog): .build
+    default: nil
+    }
+  }
   var errorMessage: String? {
     didSet {
       if errorMessage == nil { errorLogDestination = nil }
@@ -746,6 +753,9 @@ final class Workspace {
     running && !writing && operation != nil && !(isManagingTools && statusState == .verifyingTools)
   }
   var canArrangeConsole: Bool { isShowingProjectArea && hasConsoleContent }
+  func isConsolePaneVisible(_ pane: ConsolePane) -> Bool {
+    canArrangeConsole && workbench.root.visiblePanes.contains(pane)
+  }
   var canConfigureProject: Bool {
     project != nil && canStartAction && buildToolsIssue == nil && !loadingCube
   }
@@ -1101,12 +1111,8 @@ final class Workspace {
       {
         nextConfiguration.cmake.configurePreset = suggestedPresets.first
       }
-      serialMonitor.cancelDeferredOpen()
-      setPendingAutoReconnect(nil)
-      postFlashMonitor = nil
-      serialMonitor.close()
+      resetProjectSession()
       restoringProjectPreferences = true
-      errorMessage = nil
       project = url
       preferences.set(url.path, forKey: "lastProject")
       configuration = nextConfiguration
@@ -1125,7 +1131,6 @@ final class Workspace {
       }
       let selectedPreset = nextConfiguration.cmake.configurePreset.map { [$0] } ?? []
       presets = CMakeBuild.sortedPresets(suggestedPresets + selectedPreset)
-      targets = []
       hardwareSelection.resetOverrides(preservingFlashMethod: saved?.configuration.flash)
       refreshDevices()
       restoringProjectPreferences = false
@@ -1137,15 +1142,6 @@ final class Workspace {
         projectFolders.append(ProjectFolder(path: url.path, tint: .automatic, lastOpenedAt: .now))
       }
       scheduleProjectAvailabilityRefresh()
-      output.clearLog()
-      output.clearSerial()
-      output.resetSearch()
-      statusState = .ready
-      lastArtifact = nil
-      clearArtifactDetails()
-      lastFirmwareUsage = nil
-      lastBuildDuration = nil
-      showsStandaloneConsole = false
       showProjectArea()
       if activePane == .terminal { openTerminalSession() }
       scheduleTargetDiscovery()
@@ -1160,11 +1156,7 @@ final class Workspace {
   }
 
   private func unloadProject() {
-    _ = cancelTargetDiscovery()
-    serialMonitor.cancelDeferredOpen()
-    setPendingAutoReconnect(nil)
-    postFlashMonitor = nil
-    serialMonitor.close()
+    resetProjectSession()
     if let project { terminals.remove(project) }
     restoringProjectPreferences = true
     project = nil
@@ -1179,18 +1171,27 @@ final class Workspace {
     hardwareSelection.resetOverrides()
     refreshDevices()
     restoringProjectPreferences = false
+    workbench.select(.buildLog)
+  }
+
+  private func resetProjectSession() {
+    _ = cancelTargetDiscovery()
+    serialMonitor.cancelDeferredOpen()
+    setPendingAutoReconnect(nil)
+    postFlashMonitor = nil
+    serialMonitor.close()
     presets = []
     targets = []
-    lastArtifact = nil
-    clearArtifactDetails()
-    lastFirmwareUsage = nil
-    lastBuildDuration = nil
     output.clearLog()
     output.clearSerial()
     output.resetSearch()
+    receive(.clearArtifact)
+    lastBuildDuration = nil
     showsStandaloneConsole = false
-    workbench.select(.buildLog)
-    statusState = .ready
+    if errorLogDestination != .tools {
+      errorMessage = nil
+      statusState = .ready
+    }
   }
 
   func removeProject(_ path: String) {
@@ -1704,7 +1705,7 @@ final class Workspace {
   }
 
   func activateTerminalPane() {
-    guard isShowingProjectArea, workbench.root.visiblePanes.contains(.terminal),
+    guard isConsolePaneVisible(.terminal),
       terminalSession?.hasKeyboardFocus == true
     else { return }
     workbench.select(.terminal)
@@ -1939,18 +1940,7 @@ final class Workspace {
       } catch {
         if !isTool { lastBuildDuration = nil }
         statusState = .failed
-        let errorLine =
-          "\n" + l10n.tr(.init("log.errorPrefix", defaultValue: "[Error]")) + " "
-          + error.localizedDescription + "\n"
-        if isTool {
-          output.flushToolLog()
-          output.appendToolLog(errorLine)
-          reportError(error.localizedDescription, logDestination: .tools)
-        } else {
-          output.flushLog()
-          output.appendLog(errorLine)
-          reportError(error.localizedDescription, logDestination: .build)
-        }
+        reportTaskError(error, logDestination: isTool ? .tools : .build)
       }
     }
   }
@@ -3219,6 +3209,21 @@ final class Workspace {
     errorMessage = message
   }
 
+  private func reportTaskError(_ error: any Error, logDestination: LogDestination) {
+    let message = error.localizedDescription
+    let prefix = l10n.tr(.init("log.errorPrefix", defaultValue: "[Error]"))
+    let line = "\n\(prefix) \(message)\n"
+    switch logDestination {
+    case .build:
+      output.flushLog()
+      output.appendLog(line)
+    case .tools:
+      output.flushToolLog()
+      output.appendToolLog(line)
+    }
+    reportError(message, logDestination: logDestination)
+  }
+
   private func logger(token: UUID) -> ToolLog {
     let inbox = output.logInbox
     return { [weak self] text in
@@ -3372,7 +3377,7 @@ final class Workspace {
         guard targetDiscoveryID == token else { return }
         // An unsuccessful configure cannot tell whether the saved target still exists.
         targets = []
-        reportError(error.localizedDescription, logDestination: .build)
+        reportTaskError(error, logDestination: .build)
       }
     }
   }

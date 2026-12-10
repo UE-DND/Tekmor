@@ -126,6 +126,60 @@ struct ToolchainUpdateWorkspaceTests {
     #expect(workspace.availableUpdate(for: cmake)?.version == Fixture.newCMake)
   }
 
+  @Test func configureFailureLinksToHiddenOutputAndClearsOnProjectClose() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let workspace = fixture.workspace
+    await workspace.refreshTools()
+    let project = try fixture.makeProject()
+    try Data(#"{"version":3,"configurePresets":[{"name":"Debug","generator":"Ninja"}]}"#.utf8)
+      .write(to: project.appending(path: "CMakePresets.json"))
+    try #require(workspace.acceptDrop([project]))
+    try await waitUntil { !workspace.discoveringTargets }
+    let message = try #require(workspace.errorMessage)
+    #expect(workspace.output.log.contains(message))
+
+    workspace.showSerialMonitor()
+    #expect(workspace.errorLogToReveal == .build)
+    workspace.toggleSplitConsole()
+    #expect(workspace.workbench.root.visiblePanes == [.buildLog, .serial])
+    #expect(workspace.errorLogToReveal == nil)
+    workspace.selectSidebarItem(.devices)
+    #expect(workspace.errorLogToReveal == .build)
+    workspace.showBuildLog()
+    workspace.start(.inspect)
+    try await waitUntil { !workspace.running }
+    #expect(workspace.statusState == .failed)
+    workspace.closeProject()
+    #expect(workspace.statusState == .ready)
+    #expect(workspace.output.log.isEmpty)
+    #expect(workspace.errorMessage == nil)
+  }
+
+  @Test func toolUpdateFailureKeepsItsLogWhenOpeningAndClosingAProject() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let workspace = fixture.workspace
+    await workspace.refreshTools()
+    let update = try #require(workspace.updatableTargets.first { $0.name == "cmake" })
+    try FileManager.default.removeItem(
+      at: fixture.directory.appending(path: "available/cmake/\(update.version)"))
+    workspace.requestToolUpdates([update])
+    try await waitUntil { !workspace.running }
+    let message = try #require(workspace.errorMessage)
+    let log = workspace.output.toolLog
+    #expect(log.contains(message))
+
+    try #require(workspace.acceptDrop([try fixture.makeProject()]))
+    #expect(workspace.errorMessage == message)
+    #expect(workspace.errorLogToReveal == .tools)
+    workspace.closeProject()
+    #expect(workspace.statusState == .failed)
+    #expect(workspace.errorMessage == message)
+    #expect(workspace.errorLogToReveal == .tools)
+    #expect(workspace.output.toolLog == log)
+  }
+
   private func waitUntil(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation)
     async throws
   {
@@ -175,6 +229,13 @@ struct ToolchainUpdateWorkspaceTests {
         "gnu-tools-for-stm32", version: Self.newGCC,
         executableNames: ["arm-none-eabi-gcc", "arm-none-eabi-g++"], in: "available")
       try publishCatalog(gccVersion: Self.newGCC)
+    }
+
+    func makeProject() throws -> URL {
+      let project = directory.appending(path: "Board", directoryHint: .isDirectory)
+      try FileManager.default.createDirectory(at: project, withIntermediateDirectories: false)
+      try Data("project(Board C)\n".utf8).write(to: project.appending(path: "CMakeLists.txt"))
+      return project
     }
 
     func publishCatalog(gccVersion: String) throws {
