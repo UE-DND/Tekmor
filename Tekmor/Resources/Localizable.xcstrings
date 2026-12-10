@@ -1,8 +1,11 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "%@ / %@" : {
+    "·" : {
       "shouldTranslate" : false
+    },
+    "%@" : {
+
     },
     "%@ · %@" : {
       "localizations" : {
@@ -13,6 +16,9 @@
           }
         }
       }
+    },
+    "%@ / %@" : {
+      "shouldTranslate" : false
     },
     "%lld bps" : {
       "shouldTranslate" : false
@@ -6784,23 +6790,6 @@
         }
       }
     },
-    "status.toolUpdated" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Updated %@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已更新 %@"
-          }
-        }
-      }
-    },
     "status.toolsReady" : {
       "localizations" : {
         "en" : {
@@ -6830,6 +6819,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "工具链已更新"
+          }
+        }
+      }
+    },
+    "status.toolUpdated" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Updated %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已更新 %@"
           }
         }
       }
@@ -8057,23 +8063,6 @@
         }
       }
     },
-    "tools.status.upToDate" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Up to date"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已是最新"
-          }
-        }
-      }
-    },
     "tools.status.updating" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -8087,6 +8076,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "更新中…"
+          }
+        }
+      }
+    },
+    "tools.status.upToDate" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Up to date"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已是最新"
           }
         }
       }
@@ -8378,9 +8384,6 @@
           }
         }
       }
-    },
-    "·" : {
-      "shouldTranslate" : false
     },
     "简体中文" : {
       "shouldTranslate" : false
