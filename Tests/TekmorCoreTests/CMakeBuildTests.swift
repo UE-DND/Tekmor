@@ -74,20 +74,34 @@ func cachedSelectionRefreshesWhenConfigureInputChanges(path: String) async throw
   let existingCache = initial.directory.appendingPathComponent("CMakeCache.txt")
   try "CMAKE_HOME_DIRECTORY:INTERNAL=\(fixture.project.resolvingSymlinksInPath().path)\n".write(
     to: existingCache, atomically: true, encoding: .utf8)
-  let attempts = try fixture.commands().split(separator: "\n").filter { $0.contains(" -B ") }
+  try Data().write(to: fixture.project.appendingPathComponent("multiple-targets"))
   let cached = try await maker.configure(
     project: fixture.project, options: options, cli: fixture.cube, preferCached: true)
   #expect(cached.directory == initial.directory)
   #expect(cached.targets == ["Blink"])
-  #expect(try fixture.commands().split(separator: "\n").filter { $0.contains(" -B ") } == attempts)
   let fresh = try await maker.configure(
     project: fixture.project, options: options, cli: fixture.cube, fresh: true)
   #expect(fresh.directory == initial.directory)
+  #expect(fresh.targets == ["Blink", "Other"])
   #expect((try fixture.commands()).contains("cmake --fresh "))
   let another = try await maker.configure(project: other.project, options: options, cli: other.cube)
   try maker.cleanCache(for: fixture.project)
   #expect(!FileManager.default.fileExists(atPath: initial.directory.path))
   #expect(FileManager.default.fileExists(atPath: another.directory.path))
+}
+
+@MainActor
+@Test func rejectingAnExternalToolchainPathLeavesTheBuildCacheUntouched() async throws {
+  let fixture = try WorkflowFixture()
+  defer { fixture.remove() }
+  let cache = fixture.project.appendingPathComponent("cache")
+  let builder = CMakeBuild(cache: cache)
+  await #expect(throws: TekmorError.self) {
+    try await builder.configure(
+      project: fixture.project, options: CMakeSettings(toolchainFile: "../external.cmake"),
+      cli: fixture.cube)
+  }
+  #expect(!FileManager.default.fileExists(atPath: cache.path))
 }
 
 @Test func nonPresetCMakeBuildUsesSelectedBuildTypeAndDistinctCacheDirectories() async throws {

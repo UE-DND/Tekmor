@@ -6,7 +6,8 @@ import Testing
 @Test func processGroupsCancelDescendantsHoldingLogPipes() async {
   let (messages, log) = AsyncStream<String>.makeStream()
   let task = Task {
-    try await CommandRunner().run(
+    defer { log.finish() }
+    return try await CommandRunner().run(
       URL(filePath: "/bin/sh"),
       [
         "-c", "trap '' TERM; /bin/sleep 30 & printf 'ready\\n'; wait",
@@ -17,7 +18,6 @@ import Testing
   }
   for await message in messages where message.contains("ready") {
     task.cancel()
-    log.finish()
     break
   }
 

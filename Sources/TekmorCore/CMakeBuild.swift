@@ -72,8 +72,24 @@ public struct CMakeBuild: Sendable {
   ) async throws -> BuildSelection {
     let files = FileManager.default
     let project = project.resolvingSymlinksInPath()
+    let toolchain: URL?
+    if options.configurePreset != nil {
+      toolchain = nil
+    } else {
+      guard let path = options.toolchainFile, ProjectConfiguration.isRelative(path) else {
+        throw TekmorError(
+          TekmorLocalization.core(
+            .init(
+              "core.cmake.missingPresetAndToolchain",
+              defaultValue:
+                "This project has no configure presets. Select a CMake toolchain file inside the project.",
+              bundle: .atURL(Bundle.module.bundleURL))))
+      }
+      toolchain = project.appendingPathComponent(path)
+    }
     let runtime = try await cli.buildRuntime()
-    let directory = try await buildDirectory(project: project, options: options, runtime: runtime)
+    let directory = try await buildDirectory(
+      project: project, options: options, toolchain: toolchain, runtime: runtime)
     try Task.checkCancellation()
     let reply = directory.appendingPathComponent(".cmake/api/v1/reply")
     let query = directory.appendingPathComponent(".cmake/api/v1/query")
@@ -92,15 +108,20 @@ public struct CMakeBuild: Sendable {
             defaultValue: "Tekmor’s build cache directory is invalid.",
             bundle: .atURL(Bundle.module.bundleURL))))
     }
-    if preferCached, !fresh, Self.cachedProjectPath(in: directory) == project.path,
-      let index = try? fileAPIIndex(in: reply),
-      let cachedStamp = try? Data(contentsOf: inputStamp),
-      let currentStamp = try? inputFingerprint(for: index, in: reply, project: project),
-      cachedStamp == currentStamp,
-      let selection = try? selection(
-        from: index.model, in: reply, project: project, directory: directory, runtime: runtime)
-    {
-      return selection
+    if preferCached, !fresh, try Self.cachedProjectPath(in: directory) == project.path {
+      do {
+        let cachedStamp = try Data(contentsOf: inputStamp)
+        if let index = try fileAPIIndex(in: reply),
+          try inputFingerprint(for: index, in: reply, project: project) == cachedStamp
+        {
+          return try selection(
+            from: index.model, in: reply, project: project, directory: directory, runtime: runtime)
+        }
+      } catch is DecodingError {
+        // CMake can regenerate a malformed cached reply.
+      } catch let error as NSError where Self.isMissingFile(error) {
+        // A cache file or a project input may have been removed since configure.
+      }
     }
     try Task.checkCancellation()
     try files.createDirectory(at: query, withIntermediateDirectories: true)
@@ -121,27 +142,9 @@ public struct CMakeBuild: Sendable {
     }
     if let preset = options.configurePreset {
       args.insert(contentsOf: ["--preset", preset], at: 0)
-    } else {
-      guard let toolchain = options.toolchainFile, ProjectConfiguration.isRelative(toolchain) else {
-        throw TekmorError(
-          TekmorLocalization.core(
-            .init(
-              "core.cmake.missingPresetAndToolchain",
-              defaultValue:
-                "This project has no configure presets. Select a CMake toolchain file inside the project.",
-              bundle: .atURL(Bundle.module.bundleURL))))
-      }
-      let toolchainURL = project.appendingPathComponent(toolchain)
-      guard files.fileExists(atPath: toolchainURL.path) else {
-        throw TekmorError(
-          TekmorLocalization.core(
-            .init(
-              "core.cmake.toolchainNotFound",
-              defaultValue: "CMake toolchain file “\(toolchain)” not found.",
-              bundle: .atURL(Bundle.module.bundleURL))))
-      }
+    } else if let toolchain {
       args += [
-        "-G", "Ninja", "--toolchain", toolchainURL.path,
+        "-G", "Ninja", "--toolchain", toolchain.path,
         "-DCMAKE_BUILD_TYPE=\(options.buildType.rawValue)",
       ]
     }
@@ -153,7 +156,7 @@ public struct CMakeBuild: Sendable {
         .init(
           "core.cmake.opConfigure", defaultValue: "Configuring CMake",
           bundle: .atURL(Bundle.module.bundleURL))))
-    var index = try fileAPIIndex(in: reply)
+    var index = try requireFileAPIIndex(in: reply)
     if index.model.cmake.generator.name == "Unix Makefiles" {
       try files.removeItem(at: reply)
       let configured = try await runtime.cli.run(
@@ -163,28 +166,33 @@ public struct CMakeBuild: Sendable {
           .init(
             "core.cmake.opConfigure", defaultValue: "Configuring CMake",
             bundle: .atURL(Bundle.module.bundleURL))))
-      index = try fileAPIIndex(in: reply)
+      index = try requireFileAPIIndex(in: reply)
     }
     let selection = try selection(
       from: index.model, in: reply, project: project, directory: directory, runtime: runtime)
     if isContained(reply, in: directory),
-      let stamp = try? inputFingerprint(
+      let stamp = try inputFingerprint(
         for: index, in: reply, project: project, unchangedSince: configureStarted)
     {
-      try? stamp.write(to: inputStamp, options: .atomic)
+      try stamp.write(to: inputStamp, options: .atomic)
     }
     try Task.checkCancellation()
     return selection
   }
 
-  private func fileAPIIndex(in reply: URL) throws -> (name: String, model: Index) {
+  private func fileAPIIndex(in reply: URL) throws -> (name: String, model: Index)? {
     let files = try FileManager.default.contentsOfDirectory(
       at: reply, includingPropertiesForKeys: nil)
     guard
       let name = files.map(\.lastPathComponent).sorted(by: >).first(where: {
         $0.hasPrefix("index-") && $0.hasSuffix(".json")
       })
-    else {
+    else { return nil }
+    return (name, try load(Index.self, at: jsonFile(name, in: reply)))
+  }
+
+  private func requireFileAPIIndex(in reply: URL) throws -> (name: String, model: Index) {
+    guard let index = try fileAPIIndex(in: reply) else {
       throw TekmorError(
         TekmorLocalization.core(
           .init(
@@ -192,7 +200,7 @@ public struct CMakeBuild: Sendable {
             defaultValue: "CMake did not generate a File API target index.",
             bundle: .atURL(Bundle.module.bundleURL))))
     }
-    return (name, try load(Index.self, at: jsonFile(name, in: reply)))
+    return index
   }
 
   private func inputFingerprint(
@@ -213,17 +221,22 @@ public struct CMakeBuild: Sendable {
       let url =
         input.path.hasPrefix("/") ? URL(filePath: input.path) : project.appending(path: input.path)
       let file = url.resolvingSymlinksInPath()
-      let values = try file.resourceValues(forKeys: [
-        .isRegularFileKey, .contentModificationDateKey,
-      ])
-      guard values.isRegularFile == true else { return nil }
-      if let unchangedSince, input.isGenerated != true {
-        guard let modified = values.contentModificationDate, modified <= unchangedSince else {
-          return nil
+      do {
+        let values = try file.resourceValues(forKeys: [
+          .isRegularFileKey, .contentModificationDateKey,
+        ])
+        guard values.isRegularFile == true else { return nil }
+        if let unchangedSince, input.isGenerated != true {
+          guard let modified = values.contentModificationDate, modified <= unchangedSince else {
+            return nil
+          }
         }
+        let digest = try CubeInstallation.digest(file)
+        fingerprint.update(data: Data("\0\(file.path)\0\(digest)".utf8))
+      } catch let error as NSError where Self.isMissingFile(error) {
+        // An input removed during configure makes the reply unsuitable for reuse.
+        return nil
       }
-      let digest = try CubeInstallation.digest(file)
-      fingerprint.update(data: Data("\0\(file.path)\0\(digest)".utf8))
     }
     return Data(fingerprint.finalize())
   }
@@ -260,7 +273,7 @@ public struct CMakeBuild: Sendable {
             defaultValue: "CMake did not return the selected compiler information.",
             bundle: .atURL(Bundle.module.bundleURL))))
     }
-    _ = try compilerBundle(
+    try validateCompilers(
       at: try jsonFile(toolchains.jsonFile, in: reply), bundles: runtime.bundles)
     guard let codemodel = index.reply["codemodel-v2"] else {
       throw TekmorError(
@@ -302,33 +315,49 @@ public struct CMakeBuild: Sendable {
 
   private static let ownershipFile = ".tekmor-project"
 
-  private static func cachedProjectPath(in directory: URL) -> String? {
+  private static func cachedProjectPath(in directory: URL) throws -> String? {
     let marker = directory.appendingPathComponent(ownershipFile)
-    if let path = try? String(contentsOf: marker, encoding: .utf8), !path.isEmpty {
-      return path
+    do {
+      let path = try String(contentsOf: marker, encoding: .utf8)
+      if !path.isEmpty { return path }
+    } catch let error as NSError where isMissingFile(error) {
+      // An interrupted configure may still have CMake's own ownership record.
     }
     let cache = directory.appendingPathComponent("CMakeCache.txt")
-    guard let contents = try? String(contentsOf: cache, encoding: .utf8) else { return nil }
-    let prefix = "CMAKE_HOME_DIRECTORY:INTERNAL="
-    return contents.split(whereSeparator: \.isNewline).first(where: { $0.hasPrefix(prefix) })
-      .map { String($0.dropFirst(prefix.count)) }
+    do {
+      let contents = try String(contentsOf: cache, encoding: .utf8)
+      let prefix = "CMAKE_HOME_DIRECTORY:INTERNAL="
+      return contents.split(whereSeparator: \.isNewline).first(where: { $0.hasPrefix(prefix) })
+        .map { String($0.dropFirst(prefix.count)) }
+    } catch let error as NSError where isMissingFile(error) {
+      return nil
+    }
+  }
+
+  private static func isMissingFile(_ error: NSError) -> Bool {
+    error.domain == NSCocoaErrorDomain
+      && [NSFileReadNoSuchFileError, NSFileNoSuchFileError].contains(error.code)
   }
 
   /// Removes identified build directories belonging to this project from Tekmor's cache.
   public func cleanCache(for project: URL) throws {
     let files = FileManager.default
     let root = cache.resolvingSymlinksInPath().standardizedFileURL
-    guard files.fileExists(atPath: root.path) else { return }
     let path = project.resolvingSymlinksInPath().standardizedFileURL.path
-    let directories = try files.contentsOfDirectory(
-      at: root, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+    let directories: [URL]
+    do {
+      directories = try files.contentsOfDirectory(
+        at: root, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+    } catch let error as NSError where Self.isMissingFile(error) {
+      return
+    }
     for directory in directories {
       try Task.checkCancellation()
+      guard directory.lastPathComponent.wholeMatch(of: /^[a-f0-9]{64}$/) != nil else { continue }
+      let values = try directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
       guard
-        directory.lastPathComponent.wholeMatch(of: /^[a-f0-9]{64}$/) != nil,
-        let values = try? directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
         values.isDirectory == true, values.isSymbolicLink != true,
-        Self.cachedProjectPath(in: directory) == path
+        try Self.cachedProjectPath(in: directory) == path
       else { continue }
       try files.removeItem(at: directory)
     }
@@ -357,22 +386,26 @@ public struct CMakeBuild: Sendable {
         .init(
           "core.cmake.opBuild", defaultValue: "Building \(target)",
           bundle: .atURL(Bundle.module.bundleURL))))
-    guard isContained(artifact, in: selection.directory),
-      (try? artifact.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
-    else {
-      throw TekmorError(
-        TekmorLocalization.core(
-          .init(
-            "core.cmake.artifactNotFound",
-            defaultValue: "ELF file for target “\(target)” not found.",
-            bundle: .atURL(Bundle.module.bundleURL))))
+    do {
+      if isContained(artifact, in: selection.directory),
+        try artifact.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
+      {
+        return artifact
+      }
+    } catch let error as NSError where Self.isMissingFile(error) {
+      // CMake can report success without producing the expected file.
     }
-    return artifact
+    throw TekmorError(
+      TekmorLocalization.core(
+        .init(
+          "core.cmake.artifactNotFound",
+          defaultValue: "ELF file for target “\(target)” not found.",
+          bundle: .atURL(Bundle.module.bundleURL))))
   }
 
-  private func buildDirectory(project: URL, options: CMakeSettings, runtime: CubeBuildRuntime)
-    async throws -> URL
-  {
+  private func buildDirectory(
+    project: URL, options: CMakeSettings, toolchain: URL?, runtime: CubeBuildRuntime
+  ) async throws -> URL {
     var identity = [
       project.path, options.configurePreset ?? "", options.toolchainFile ?? "",
       options.configurePreset == nil ? options.buildType.rawValue : "",
@@ -390,8 +423,18 @@ public struct CMakeBuild: Sendable {
         identity.append(try CubeInstallation.digest(file))
       }
     }
-    if let toolchain = options.toolchainFile {
-      identity.append(try CubeInstallation.digest(project.appendingPathComponent(toolchain)))
+    if let toolchain {
+      do {
+        identity.append(try CubeInstallation.digest(toolchain))
+      } catch let error as NSError where Self.isMissingFile(error) {
+        let path = options.toolchainFile ?? toolchain.lastPathComponent
+        throw TekmorError(
+          TekmorLocalization.core(
+            .init(
+              "core.cmake.toolchainNotFound",
+              defaultValue: "CMake toolchain file “\(path)” not found.",
+              bundle: .atURL(Bundle.module.bundleURL))))
+      }
     }
     let key = SHA256.hash(data: Data(identity.joined(separator: "\0").utf8)).map {
       String(format: "%02x", $0)
@@ -408,40 +451,38 @@ public struct CMakeBuild: Sendable {
         ? [URL(filePath: "/usr/bin/make")]
         : directories.map { URL(filePath: $0).appendingPathComponent(name) }
       guard
-        let executable = candidates.first(where: {
-          FileManager.default.isExecutableFile(atPath: $0.path)
-            && (try? $0.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey])
-              .isRegularFile) == true
+        let executable = try candidates.first(where: {
+          guard FileManager.default.isExecutableFile(atPath: $0.path) else { return false }
+          return try $0.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey])
+            .isRegularFile == true
         })
       else { continue }
-      let result = try? await CommandRunner().run(
+      let result = try await CommandRunner().run(
         executable, ["--version"], environment: environment, timeout: .seconds(10))
-      try Task.checkCancellation()
-      let version = result.flatMap { $0.succeeded ? $0.output : nil } ?? "unavailable"
-      identity += [name, executable.resolvingSymlinksInPath().path, version]
+      // The system Make shim can exist without the optional Command Line Tools.
+      if name == "make", !result.succeeded { continue }
+      try result.requireSuccess(name)
+      identity += [name, executable.resolvingSymlinksInPath().path, result.output]
     }
     return identity
   }
 
-  private func compilerBundle(at file: URL, bundles: [CubeBundle]) throws -> CubeBundle {
+  private func validateCompilers(at file: URL, bundles: [CubeBundle]) throws {
     let model = try load(Toolchains.self, at: file)
     let paths = model.toolchains.compactMap { $0.compiler?.path }
-    guard let first = paths.first else {
+    guard !paths.isEmpty else {
       throw TekmorError(
         TekmorLocalization.core(
           .init(
             "core.cmake.compilerMissing", defaultValue: "CMake did not select a C compiler.",
             bundle: .atURL(Bundle.module.bundleURL))))
     }
-    let selected = paths.map { path in
-      bundles.first { bundle in
-        guard let root = bundle.path else { return false }
-        return isContained(URL(filePath: path), in: root)
-      }
-    }
-    guard selected.allSatisfy({ $0 != nil }),
-      let bundle = bundles.first(where: {
-        $0.path.map { isContained(URL(filePath: first), in: $0) } ?? false
+    guard
+      paths.allSatisfy({ path in
+        bundles.contains { bundle in
+          guard let root = bundle.path else { return false }
+          return isContained(URL(filePath: path), in: root)
+        }
       })
     else {
       throw TekmorError(
@@ -452,7 +493,6 @@ public struct CMakeBuild: Sendable {
               "The project compiler is outside Tekmor’s managed toolchains. Check the preset and toolchain file.",
             bundle: .atURL(Bundle.module.bundleURL))))
     }
-    return bundle
   }
 
   private func isContained(_ url: URL, in directory: URL) -> Bool {

@@ -437,14 +437,9 @@ public struct CubeProgrammer: Sendable {
     _ connection: ChipConnection, options: FlashOptions = FlashOptions(),
     log: @escaping ToolLog = { _ in }
   ) async throws -> ChipInformation {
-    do {
-      return try await read(connection, options: options, log: log)
-    } catch {
-      try Task.checkCancellation()
-      guard case .uart = connection, isPresent(connection) else { throw error }
-      return try await read(
-        connection, confirmedSerial: nil, reuseUART: true, options: options, log: log)
-    }
+    try await read(
+      connection, confirmedSerial: nil, reuseUART: false, retrySyncedUART: true,
+      options: options, log: log)
   }
 
   func read(
@@ -461,15 +456,23 @@ public struct CubeProgrammer: Sendable {
 
   private func read(
     _ connection: ChipConnection, confirmedSerial: String?, reuseUART: Bool,
+    retrySyncedUART: Bool = false,
     options: FlashOptions, log: @escaping ToolLog
   ) async throws -> ChipInformation {
     let result = try await execute(
       connection, [], confirmedSerial: confirmedSerial, reuseUART: reuseUART, options: options,
       timeout: .seconds(12), log: log)
     let diagnostic = result.output + "\n" + result.errorOutput
-    if let problem = diagnostic.split(whereSeparator: \.isNewline).last(where: {
+    let problem = diagnostic.split(whereSeparator: \.isNewline).last(where: {
       $0.localizedCaseInsensitiveContains("error:")
-    }) {
+    })
+    if retrySyncedUART, problem != nil || !result.succeeded,
+      case .uart = connection, isPresent(connection)
+    {
+      return try await read(
+        connection, confirmedSerial: confirmedSerial, reuseUART: true, options: options, log: log)
+    }
+    if let problem {
       throw TekmorError(
         TekmorLocalization.core(
           .init(
@@ -486,7 +489,7 @@ public struct CubeProgrammer: Sendable {
     var info = try ChipInformation.parseProgrammer(diagnostic)
     if case .uart = connection {
       info.setMeasuredFlashBytes(
-        try? await measureUARTFlash(info.id, connection: connection, options: options, log: log))
+        try await measureUARTFlash(info.id, connection: connection, options: options, log: log))
     }
     try Task.checkCancellation()
     return info
@@ -511,9 +514,10 @@ public struct CubeProgrammer: Sendable {
     let result = try await execute(
       connection, ["--upload", address, "4", output.path], reuseUART: true, options: options,
       timeout: .seconds(10), log: log)
-    guard result.succeeded, !Self.reportsError(result.output + result.errorOutput),
-      let data = try? Data(contentsOf: output), data.count == 4
-    else { return nil }
+    // A bootloader can reject this optional register read while the chip remains identified.
+    guard result.succeeded, !Self.reportsError(result.diagnostic) else { return nil }
+    let data = try Data(contentsOf: output)
+    guard data.count == 4 else { return nil }
     let value = data.enumerated().reduce(UInt32(0)) { $0 | (UInt32($1.element) << ($1.offset * 8)) }
     return register.bytes(from: value)
   }
@@ -527,9 +531,16 @@ public struct CubeProgrammer: Sendable {
     let mask: UInt32
 
     static func definition(at file: URL) throws -> Self? {
-      guard let data = try? Data(contentsOf: file), data.count <= 8 * 1024 * 1024 else {
+      let data: Data
+      do {
+        data = try Data(contentsOf: file)
+      } catch let error as NSError
+        where error.domain == NSCocoaErrorDomain
+        && error.code == NSFileReadNoSuchFileError
+      {
         return nil
       }
+      guard data.count <= 8 * 1024 * 1024 else { return nil }
       let xml = try XMLDocument(data: data, options: [.nodeLoadExternalEntitiesNever])
       let nodes = try xml.nodes(
         forXPath:
@@ -718,9 +729,7 @@ public struct CubeProgrammer: Sendable {
       connection, ["--upload", startAddress, sizeHex, snapshot.path],
       confirmedSerial: confirmed.probeSerialNumber, reuseUART: true, options: options,
       timeout: deadline(connection.flashMethod, flashBytes), log: log)
-    guard result.succeeded, !Self.reportsError(result.diagnostic),
-      let data = try? Data(contentsOf: snapshot)
-    else {
+    guard result.succeeded, !Self.reportsError(result.diagnostic) else {
       throw TekmorError(
         TekmorLocalization.core(
           .init(
@@ -728,11 +737,12 @@ public struct CubeProgrammer: Sendable {
             defaultValue: "Reading internal Flash failed. Check read protection or see the log.",
             bundle: .atURL(Bundle.module.bundleURL))))
     }
+    let data = try Data(contentsOf: snapshot)
     let isComplete: Bool
     if ext == "hex" {
       let start = FirmwareImage.standardFlashStart
       let expectedRange = start..<(start + UInt64(flashBytes))
-      isComplete = (try? FirmwareImage(data: data, format: "hex"))?.ranges == [expectedRange]
+      isComplete = try FirmwareImage(data: data, format: "hex").ranges == [expectedRange]
     } else {
       isComplete = data.count == flashBytes
     }

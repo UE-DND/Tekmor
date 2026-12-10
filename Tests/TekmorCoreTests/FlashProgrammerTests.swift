@@ -410,10 +410,21 @@ private func expectFlashFailure(_ expected: FlashProgress, action: () async thro
   let logged = try String(contentsOf: directory.appendingPathComponent("commands"), encoding: .utf8)
   #expect(logged.contains("noinit=1 --upload 0x1FFFF7E0 4"))
   #expect(logged.split(whereSeparator: \.isNewline).filter { $0.contains(" -w ") }.count == 1)
-  try FileManager.default.removeItem(at: database.appendingPathComponent("STM32_Prog_DB_0x410.xml"))
+  let capacityDefinition = database.appendingPathComponent("STM32_Prog_DB_0x410.xml")
+  try FileManager.default.removeItem(at: capacityDefinition)
   let unknown = try await programmer.read(connection)
   #expect(unknown.flashBytes == nil)
   await #expect(throws: TekmorError.self) {
     try await programmer.write(fits, to: connection, confirmed: unknown)
+  }
+
+  try FileManager.default.createDirectory(
+    at: capacityDefinition, withIntermediateDirectories: false)
+  do {
+    _ = try await programmer.read(connection)
+    Issue.record("Expected STM32 database read failure")
+  } catch let error as NSError {
+    #expect(error.domain == NSCocoaErrorDomain)
+    #expect(error.userInfo[NSFilePathErrorKey] as? String == capacityDefinition.path)
   }
 }

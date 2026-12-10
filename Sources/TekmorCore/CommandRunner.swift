@@ -105,7 +105,12 @@ public struct CommandRunner: Sendable {
       case .deadlineReached:
         group.cancelAll()
         // Wait for termination and pipe drainage before using any partial diagnostics.
-        let completion = try? await group.next()
+        let completion: TimedResult?
+        do {
+          completion = try await group.next()
+        } catch is CancellationError {
+          completion = nil
+        }
         try Task.checkCancellation()
         if case .finished(let result) = completion { throw CommandTimeout(result: result) }
         throw CommandTimeout(result: nil)

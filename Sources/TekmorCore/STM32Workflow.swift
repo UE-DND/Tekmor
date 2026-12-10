@@ -106,8 +106,8 @@ public struct STM32Workflow {
       switch action {
       case .flash(let file, let address, let standalone):
         try await interaction.checkTools(build: false, programmer: true)
-        let target = try flashTarget(
-          standalone: standalone, context: context, interaction: interaction)
+        try context.configuration.flashOptions.validate()
+        let target = try flashTarget(context: context, interaction: interaction)
         try Task.checkCancellation()
         interaction.receive(.toolsReady)
         interaction.receive(.selectedImage(file, address: address, standalone: standalone))
@@ -148,7 +148,7 @@ public struct STM32Workflow {
     let cli = try requireCube(context)
     let target =
       needsProgrammer
-      ? try flashTarget(standalone: false, context: context, interaction: interaction) : nil
+      ? try flashTarget(context: context, interaction: interaction) : nil
     interaction.receive(.clearArtifact)
     try Task.checkCancellation()
     interaction.receive(.toolsReady)
@@ -204,10 +204,8 @@ public struct STM32Workflow {
   }
 
   private func flashTarget(
-    standalone: Bool, context: Context,
-    interaction: any Interaction
+    context: Context, interaction: any Interaction
   ) throws -> FlashTarget {
-    try context.configuration.flashOptions.validate()
     let method = context.configuration.flash
     let connection: ChipConnection
     if let target = context.targetConnection ?? context.confirmedTarget?.connection {
@@ -276,9 +274,9 @@ public struct STM32Workflow {
               target.connection, address: address, options: target.options, log: log)
           }
           interaction.receive(.applicationStarted)
-        } catch is CancellationError {
-          throw CancellationError()
-        } catch {
+        } catch let error where error is TekmorError || error is CommandTimeout {
+          // The firmware is already verified. The bootloader may decline or fail to confirm
+          // an optional request to start the application.
           log(error.localizedDescription + "\n")
         }
       }
@@ -290,7 +288,7 @@ public struct STM32Workflow {
   ) async throws -> Outcome {
     try await interaction.checkTools(build: false, programmer: true)
     try context.configuration.validate()
-    let target = try flashTarget(standalone: false, context: context, interaction: interaction)
+    let target = try flashTarget(context: context, interaction: interaction)
     let cube = cubeProgrammer(target.cube)
     try await interaction.prepareProgrammerConnection(target.connection)
     interaction.receive(.stage(.readingChip))
@@ -308,7 +306,7 @@ public struct STM32Workflow {
   ) async throws -> Outcome {
     try await interaction.checkTools(build: false, programmer: true)
     try context.configuration.validate()
-    let target = try flashTarget(standalone: false, context: context, interaction: interaction)
+    let target = try flashTarget(context: context, interaction: interaction)
     if !erase {
       guard case .swd = target.connection else {
         throw TekmorError(
