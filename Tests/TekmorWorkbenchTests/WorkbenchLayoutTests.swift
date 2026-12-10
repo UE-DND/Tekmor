@@ -36,7 +36,14 @@ struct WorkbenchLayoutTests {
     let serialGroup = try #require(layout.group(containing: .serial)?.id)
     layout.move(.terminal, to: .split(serialGroup, edge: .right))
     #expect(layout.root.minimumSize() == CGSize(width: 332, height: 96))
-    #expect(layout.root.minimumSize(dividerThickness: 2) == CGSize(width: 334, height: 96))
+    #expect(
+      layout.root.minimumSize(dividerThickness: 2, serialMinimumWidth: 200)
+        == CGSize(width: 424, height: 96))
+    layout.move(.serial, to: .tabs(original, before: .buildLog))
+    layout.select(.buildLog)
+    #expect(
+      layout.root.minimumSize(dividerThickness: 2, serialMinimumWidth: 200)
+        == CGSize(width: 222, height: 96))
   }
 
   @Test func movesTabsBetweenGroupsAndCollapsesEmptyBranches() throws {

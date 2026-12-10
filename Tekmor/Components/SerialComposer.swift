@@ -3,36 +3,63 @@ import SwiftUI
 import TekmorCore
 
 struct SerialComposer: View {
+  private static let spacing: CGFloat = 6
+  private static let horizontalInset: CGFloat = 10
+
   @Bindable var workspace: Workspace
   @State private var showingSnippets = false
+  @State private var showingSendOptions = false
   @Environment(\.l10n) private var l10n
   @Environment(\.workbenchTextScale) private var textScale
 
+  static func minimumWidth(at textScale: CGFloat) -> CGFloat {
+    inputWidth(at: textScale) + 2
+      * (TekmorIconButtonStyle.dimension(at: textScale) + spacing + horizontalInset)
+  }
+
+  private static func inputWidth(at textScale: CGFloat) -> CGFloat { 100 * textScale }
+
   var body: some View {
-    ViewThatFits(in: .horizontal) {
-      HStack(spacing: 6) {
-        sendFormat
-        lineEnding
-        snippetsButton
-        commandField
-        sendButton
-      }
-      VStack(spacing: 4) {
-        HStack(spacing: 6) {
+    HStack(spacing: Self.spacing) {
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: Self.spacing) {
           sendFormat
           lineEnding
-          Spacer(minLength: 0)
           snippetsButton
         }
-        HStack(spacing: 6) {
-          commandField
-          sendButton
-        }
+        .fixedSize()
+        sendOptionsButton
       }
+      commandField
+      sendButton
     }
-    .padding(.horizontal, 10)
+    .padding(.horizontal, Self.horizontalInset)
     .padding(.vertical, 6)
     .background(TekmorColor.workspaceBackground)
+  }
+
+  private var sendOptionsButton: some View {
+    let title = l10n.tr(.init("serial.sendOptions", defaultValue: "Send Options"))
+    return Button {
+      workspace.selectConsolePane(.serial)
+      showingSendOptions = true
+    } label: {
+      Label(title, systemImage: "slider.horizontal.3")
+    }
+    .labelStyle(.iconOnly)
+    .buttonStyle(TekmorIconButtonStyle(active: showingSendOptions))
+    .help(title)
+    .popover(isPresented: $showingSendOptions, arrowEdge: .top) {
+      VStack(alignment: .leading, spacing: 0) {
+        HStack(spacing: Self.spacing) {
+          sendFormat
+          lineEnding
+        }
+        .padding(12)
+        HairlineDivider()
+        SerialSnippetsPopover(workspace: workspace)
+      }
+    }
   }
 
   private var sendFormat: some View {
@@ -108,25 +135,28 @@ struct SerialComposer: View {
       onRecall: workspace.recallSerialCommand(previous:),
       onSend: workspace.sendSerialCommand
     )
-    .frame(minWidth: 100, minHeight: max(22, 16 * textScale + 6))
+    .frame(minWidth: Self.inputWidth(at: textScale), minHeight: max(22, 16 * textScale + 6))
   }
 
   private var sendButton: some View {
-    Button(action: workspace.sendSerialCommand) {
-      Label(
-        l10n.tr(.init("serial.send", defaultValue: "Send")),
-        systemImage: workspace.canSendSerial ? "paperplane.fill" : "paperplane")
+    let button = Button(
+      l10n.tr(.init("serial.send", defaultValue: "Send")),
+      systemImage: workspace.canSendSerial ? "paperplane.fill" : "paperplane",
+      action: workspace.sendSerialCommand)
+    return ViewThatFits(in: .horizontal) {
+      button
+        .buttonStyle(
+          TekmorFlatActionButtonStyle(
+            tint: TekmorColor.brand, active: workspace.canSendSerial, activeTint: TekmorColor.brand,
+            activeFill: TekmorColor.brandTintSubtle, compact: true)
+        )
+        .fixedSize()
+      button
+        .labelStyle(.iconOnly)
+        .buttonStyle(TekmorIconButtonStyle(tint: TekmorColor.brand))
+        .fixedSize()
     }
-    .buttonStyle(
-      TekmorFlatActionButtonStyle(
-        tint: TekmorColor.brand,
-        active: workspace.canSendSerial,
-        activeTint: TekmorColor.brand,
-        activeFill: TekmorColor.brandTintSubtle,
-        compact: true)
-    )
     .disabled(!workspace.canSendSerial)
-    .fixedSize()
     .help(sendHelp)
   }
 

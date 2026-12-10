@@ -131,6 +131,14 @@ private struct WorkbenchGroupView<HeaderAccessory: View, Content: View>: View {
               }
               .fixedSize(horizontal: true, vertical: false)
               tabPicker
+                .labelStyle(.titleOnly)
+                .fixedSize()
+              tabPicker
+                .labelStyle(.iconOnly)
+                .menuStyle(.button)
+                .buttonStyle(TekmorIconButtonStyle())
+                .menuIndicator(.hidden)
+                .fixedSize()
             }
             .layoutPriority(1)
 
@@ -217,6 +225,12 @@ private struct WorkbenchGroupView<HeaderAccessory: View, Content: View>: View {
 
   private var tabPicker: some View {
     let title = l10n.tr(.init("workbench.tabs", defaultValue: "Console Tabs"))
+    let symbol =
+      switch group.selected {
+      case .buildLog: "doc.plaintext"
+      case .serial: "cable.connector"
+      case .terminal: "terminal"
+      }
     return Menu {
       Picker(title, selection: Binding(get: { group.selected }, set: workspace.selectConsolePane)) {
         ForEach(group.tabs) { pane in
@@ -225,12 +239,13 @@ private struct WorkbenchGroupView<HeaderAccessory: View, Content: View>: View {
       }
       .pickerStyle(.inline)
     } label: {
-      Text(group.selected.title(using: l10n))
+      Label(group.selected.title(using: l10n), systemImage: symbol)
         .font(.system(size: 12 * textScale, weight: .semibold))
         .lineLimit(1)
     }
     .accessibilityLabel(title)
     .accessibilityValue(group.selected.title(using: l10n))
+    .help(group.selected.title(using: l10n))
   }
 
   private var layoutMenu: some View {
@@ -608,7 +623,7 @@ private struct NativeWorkbenchSplit<First: View, Second: View>: NSViewController
       item.canCollapse = false
       controller.addSplitViewItem(item)
     }
-    controller.setLayout(split)
+    controller.setLayout(split, serialMinimumWidth: SerialComposer.minimumWidth(at: textScale))
     return controller
   }
 
@@ -621,7 +636,7 @@ private struct NativeWorkbenchSplit<First: View, Second: View>: NSViewController
       [weak workspace, id = split.id] fraction in
       workspace?.resizeConsoleSplit(id, fraction: fraction)
     }
-    controller.setLayout(split)
+    controller.setLayout(split, serialMinimumWidth: SerialComposer.minimumWidth(at: textScale))
   }
 
   private struct Hosted<Content: View>: View {
@@ -659,9 +674,10 @@ private final class WorkbenchSplitController: NSSplitViewController {
   private var minimumSizes: [CGSize] = []
   private var appliedExtent: CGFloat?
 
-  func setLayout(_ split: WorkbenchLayout.Split) {
+  func setLayout(_ split: WorkbenchLayout.Split, serialMinimumWidth: CGFloat) {
     let sizes = [split.first, split.second].map {
-      $0.minimumSize(dividerThickness: splitView.dividerThickness)
+      $0.minimumSize(
+        dividerThickness: splitView.dividerThickness, serialMinimumWidth: serialMinimumWidth)
     }
     guard fraction != split.fraction || minimumSizes != sizes else { return }
     fraction = split.fraction

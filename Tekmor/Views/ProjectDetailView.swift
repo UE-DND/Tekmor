@@ -33,40 +33,40 @@ struct ProjectDetailView: View {
 
   private var workbenchArea: some View {
     GeometryReader { geometry in
-      let resolvedInspectorWidth = clampedInspectorWidth(for: geometry.size.width)
+      let size = geometry.size
+      let dockLimit = min(Self.maxInspectorWidth, size.width - minimumWorkbenchWidth - 1)
+      let canDock = dockLimit >= Self.minInspectorWidth
+      let widthLimit = canDock ? dockLimit : min(Self.maxInspectorWidth, max(0, size.width - 1))
+      let resolvedInspectorWidth = min(CGFloat(workspace.inspectorWidth), widthLimit)
       let visibleInspectorWidth = showsInspector ? resolvedInspectorWidth + 1 : 0
-      let contentWidth = max(0, geometry.size.width - visibleInspectorWidth)
+      let contentWidth = canDock ? size.width - visibleInspectorWidth : size.width
 
       ZStack(alignment: .leading) {
-        HStack(spacing: 0) {
-          Group {
-            if workspace.hasConsoleContent {
-              consoleContent
-            } else {
-              emptyState
-            }
-          }
-          .frame(width: contentWidth, height: geometry.size.height)
-
-          HStack(spacing: 0) {
-            Rectangle()
-              .fill(TekmorColor.separator)
-              .frame(width: 1, height: geometry.size.height)
-            ProjectInspectorView(workspace: workspace)
-              .frame(width: resolvedInspectorWidth, height: geometry.size.height)
-          }
-          .frame(width: visibleInspectorWidth, height: geometry.size.height, alignment: .leading)
-          .clipped()
-          .disabled(!showsInspector)
-          .allowsHitTesting(showsInspector)
-          .accessibilityHidden(!showsInspector)
+        Group {
+          if workspace.hasConsoleContent { consoleContent } else { emptyState }
         }
-        .frame(width: geometry.size.width, height: geometry.size.height, alignment: .leading)
+        .frame(width: contentWidth, height: size.height)
 
-        if showsInspector {
+        if showsInspector && !canDock {
+          Color.black.opacity(0.08)
+            .onTapGesture { workspace.showInspector = false }
+            .accessibilityHidden(true)
+        }
+        HStack(spacing: 0) {
+          Rectangle().fill(TekmorColor.separator).frame(width: 1)
+          ProjectInspectorView(workspace: workspace)
+            .frame(width: resolvedInspectorWidth)
+        }
+        .frame(width: visibleInspectorWidth, height: size.height, alignment: .leading)
+        .clipped()
+        .disabled(!showsInspector)
+        .allowsHitTesting(showsInspector)
+        .accessibilityHidden(!showsInspector)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+
+        if showsInspector && canDock {
           inspectorResizeHandle(
-            availableWidth: geometry.size.width,
-            height: geometry.size.height
+            width: resolvedInspectorWidth, upper: dockLimit, height: size.height
           )
           .offset(x: max(0, contentWidth - 3))
         }
@@ -75,24 +75,20 @@ struct ProjectDetailView: View {
     }
   }
 
-  private func inspectorResizeHandle(availableWidth: CGFloat, height: CGFloat) -> some View {
-    let upper = maxInspectorWidth(for: availableWidth)
-    let lower = min(Self.minInspectorWidth, upper)
-
-    return Color.clear
+  private func inspectorResizeHandle(width: CGFloat, upper: CGFloat, height: CGFloat) -> some View {
+    Color.clear
       .frame(width: 7, height: height)
       .contentShape(Rectangle())
       .pointerStyle(.columnResize)
       .gesture(
         DragGesture(minimumDistance: 1, coordinateSpace: .global)
           .onChanged { value in
-            let startWidth =
-              inspectorDragStartWidth ?? clampedInspectorWidth(for: availableWidth)
+            let startWidth = inspectorDragStartWidth ?? width
             if inspectorDragStartWidth == nil {
               inspectorDragStartWidth = startWidth
             }
             let proposed = startWidth - value.translation.width
-            workspace.inspectorWidth = Double(min(max(proposed, lower), upper))
+            workspace.inspectorWidth = Double(min(max(proposed, Self.minInspectorWidth), upper))
           }
           .onEnded { _ in
             inspectorDragStartWidth = nil
@@ -104,15 +100,11 @@ struct ProjectDetailView: View {
       .accessibilityHidden(true)
   }
 
-  private func maxInspectorWidth(for availableWidth: CGFloat) -> CGFloat {
-    let workbenchWidth = max(Self.minWorkbenchWidth, workspace.workbench.root.minimumSize().width)
-    return min(Self.maxInspectorWidth, max(0, availableWidth - workbenchWidth - 1))
-  }
-
-  private func clampedInspectorWidth(for availableWidth: CGFloat) -> CGFloat {
-    let upper = maxInspectorWidth(for: availableWidth)
-    let lower = min(Self.minInspectorWidth, upper)
-    return min(max(CGFloat(workspace.inspectorWidth), lower), upper)
+  private var minimumWorkbenchWidth: CGFloat {
+    let serialMinimum = SerialComposer.minimumWidth(at: CGFloat(workspace.workbenchTextScale))
+    return max(
+      Self.minWorkbenchWidth,
+      workspace.workbench.root.minimumSize(serialMinimumWidth: serialMinimum).width)
   }
 
   private var emptyState: some View {

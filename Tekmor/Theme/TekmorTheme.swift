@@ -116,6 +116,8 @@ struct VerticalHairline: View {
 
 /// Borderless icon action button (e.g. copy, export, clear, reveal) with subtle hover surface only.
 struct TekmorIconButtonStyle: ButtonStyle {
+  static func dimension(at textScale: CGFloat) -> CGFloat { max(24, 16 * textScale + 8) }
+
   var tint: Color = TekmorColor.textSecondary
   var active: Bool = false
   @Environment(\.isEnabled) private var isEnabled
@@ -123,7 +125,7 @@ struct TekmorIconButtonStyle: ButtonStyle {
   @State private var hovered = false
 
   func makeBody(configuration: Configuration) -> some View {
-    let dimension = max(24, 16 * textScale + 8)
+    let dimension = Self.dimension(at: textScale)
     configuration.label
       .font(.system(size: 12 * textScale, weight: .medium))
       .foregroundStyle(

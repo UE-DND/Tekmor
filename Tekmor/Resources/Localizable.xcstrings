@@ -4917,6 +4917,22 @@
         }
       }
     },
+    "serial.sendOptions" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Send Options"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "发送选项"
+          }
+        }
+      }
+    },
     "serial.settings" : {
       "localizations" : {
         "en" : {

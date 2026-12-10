@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import TekmorCore
 import Testing
 
@@ -63,6 +64,22 @@ struct SerialMonitorWorkspaceTests {
     try "cmake_minimum_required(VERSION 3.22)\nproject(Demo C)\n".write(
       to: directory.appendingPathComponent("CMakeLists.txt"), atomically: true, encoding: .utf8)
     return directory
+  }
+
+  @Test(arguments: [AppLanguage.english, .zhHans], [1.0, 2.0])
+  func serialSendControlsFitAtTheMinimumSplitWidth(language: AppLanguage, scale: CGFloat) throws {
+    let (defaults, name) = try makeIsolatedDefaults()
+    defer { defaults.removePersistentDomain(forName: name) }
+    let workspace = try makeWorkspace(defaults: defaults)
+    workspace.serialCommand = SerialCommand(
+      input: String(repeating: "AB ", count: 100), format: .hex, lineEnding: .crlf)
+    let l10n = AppL10n(language: language)
+    let composer = NSHostingController(
+      rootView: SerialComposer(workspace: workspace)
+        .environment(\.l10n, l10n).environment(\.locale, l10n.locale)
+        .environment(\.workbenchTextScale, scale))
+    let width = SerialComposer.minimumWidth(at: scale)
+    #expect(composer.sizeThatFits(in: CGSize(width: width, height: 200)).width <= width)
   }
 
   @Test func workspaceOutputParsesANSIStripsEscapesCountsTXAndFiltersSerialLines() {

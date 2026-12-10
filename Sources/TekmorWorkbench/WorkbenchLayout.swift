@@ -71,13 +71,19 @@ public struct WorkbenchLayout: Codable, Equatable {
 
     public var visiblePanes: [ConsolePane] { groups.map(\.selected) }
 
-    public func minimumSize(dividerThickness: CGFloat = 1) -> CGSize {
+    /// Combines the visible panes' minimum sizes, including space for the serial input controls.
+    public func minimumSize(dividerThickness: CGFloat = 1, serialMinimumWidth: CGFloat = 110)
+      -> CGSize
+    {
       switch self {
-      case .group:
-        return CGSize(width: 110, height: 96)
+      case .group(let group):
+        return CGSize(
+          width: group.selected == .serial ? max(110, serialMinimumWidth) : 110, height: 96)
       case .split(let split):
-        let first = split.first.minimumSize(dividerThickness: dividerThickness)
-        let second = split.second.minimumSize(dividerThickness: dividerThickness)
+        let first = split.first.minimumSize(
+          dividerThickness: dividerThickness, serialMinimumWidth: serialMinimumWidth)
+        let second = split.second.minimumSize(
+          dividerThickness: dividerThickness, serialMinimumWidth: serialMinimumWidth)
         switch split.axis {
         case .horizontal:
           return CGSize(
