@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import TekmorCore
 import TekmorWorkbench
 
 /// Project controls and the dockable workbench.
@@ -275,6 +276,7 @@ private struct ProjectOutputHeaderAccessory: View {
   let pane: ConsolePane
   @FocusState private var focusedControl: Control?
   @Environment(\.l10n) private var l10n
+  @Environment(\.workbenchTextScale) private var textScale
 
   private var isSerial: Bool { pane == .serial }
 
@@ -323,53 +325,78 @@ private struct ProjectOutputHeaderAccessory: View {
   private var serialHeader: some View {
     ViewThatFits(in: .horizontal) {
       HStack(spacing: 4) {
-        SerialDeviceInlineMenu(workspace: workspace, maxValueWidth: 148)
-          .disabled(!workspace.canSelectMonitorPort)
-          .focused($focusedControl, equals: .port)
-        SerialFramingInlineMenu(workspace: workspace)
-          .disabled(!workspace.canSelectMonitorPort)
+        serialPortMenu(maxValueWidth: 148)
+        serialFramingMenu
           .focused($focusedControl, equals: .framing)
         serialConnectButton()
         VerticalHairline(height: 12)
-        timestampsButton
+        if workspace.output.serialFormat == .hex {
+          serialHexModeIndicator
+        }
         searchButton
-        consoleIconActions
+        clearOutputButton
+        serialOptionsMenu(includesSearchAndClear: false)
       }
       .fixedSize(horizontal: true, vertical: false)
 
       HStack(spacing: 4) {
-        SerialDeviceInlineMenu(workspace: workspace, maxValueWidth: 132)
-          .disabled(!workspace.canSelectMonitorPort)
-          .focused($focusedControl, equals: .port)
-        SerialFramingInlineMenu(workspace: workspace)
-          .disabled(!workspace.canSelectMonitorPort)
+        serialPortMenu()
+        serialFramingMenu
           .focused($focusedControl, equals: .framing)
         serialConnectButton()
-        VerticalHairline(height: 12)
-        timestampsButton
-        searchButton
-        secondaryOutputMenu
+        serialOptionsMenu()
       }
       .fixedSize(horizontal: true, vertical: false)
 
       HStack(spacing: 4) {
-        SerialDeviceInlineMenu(workspace: workspace, maxValueWidth: 120)
-          .disabled(!workspace.canSelectMonitorPort)
-          .focused($focusedControl, equals: .port)
+        serialPortMenu()
         serialConnectButton()
-        outputMenu
+        serialOptionsMenu(includesFraming: true)
       }
       .fixedSize(horizontal: true, vertical: false)
 
       HStack(spacing: 3) {
-        SerialDeviceInlineMenu(workspace: workspace, compact: true)
-          .disabled(!workspace.canSelectMonitorPort)
-          .focused($focusedControl, equals: .port)
+        serialPortMenu(compact: true)
         serialConnectButton(compact: true)
-        outputMenu
+        serialOptionsMenu(includesFraming: true)
       }
       .fixedSize()
     }
+  }
+
+  private func serialPortMenu(maxValueWidth: CGFloat = 120, compact: Bool = false) -> some View {
+    SerialDeviceInlineMenu(workspace: workspace, compact: compact, maxValueWidth: maxValueWidth)
+      .disabled(!workspace.canSelectMonitorPort)
+      .focused($focusedControl, equals: .port)
+  }
+
+  private var serialFramingMenu: some View {
+    SerialFramingInlineMenu(workspace: workspace)
+      .disabled(!workspace.canSelectMonitorPort)
+  }
+
+  private var serialHexModeIndicator: some View {
+    let title = l10n.tr(.init("serial.receiveFormat", defaultValue: "Receive Format"))
+    return Menu {
+      serialReceiveFormatPicker
+        .pickerStyle(.inline)
+    } label: {
+      Text(verbatim: "RX HEX")
+        .font(.system(size: 11 * textScale, weight: .semibold, design: .monospaced))
+        .foregroundStyle(TekmorColor.brand)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
+        .background(
+          TekmorColor.brandTintSubtle,
+          in: RoundedRectangle(cornerRadius: TekmorRadius.control, style: .continuous))
+    }
+    .menuStyle(.button)
+    .buttonStyle(.plain)
+    .menuIndicator(.hidden)
+    .fixedSize()
+    .help(title)
+    .accessibilityLabel(title)
+    .accessibilityValue(Text(verbatim: "HEX"))
   }
 
   @ViewBuilder
@@ -405,20 +432,16 @@ private struct ProjectOutputHeaderAccessory: View {
     }
   }
 
-  private var timestampsButton: some View {
-    Button {
-      filterBinding.wrappedValue.toggle()
-    } label: {
-      Image(systemName: "clock")
-    }
-    .buttonStyle(TekmorIconButtonStyle(active: workspace.showTimestamps))
-    .accessibilityRepresentation {
-      Toggle(
-        l10n.tr(.init("accessibility.showTimestamps", defaultValue: "Show timestamps")),
-        isOn: filterBinding)
-    }
-    .focused($focusedControl, equals: .filter)
-    .help(l10n.tr(.init("help.showTimestamps", defaultValue: "Show or hide serial timestamps")))
+  private var clearOutputButton: some View {
+    Button(
+      l10n.tr(.init("action.clearActiveConsole", defaultValue: "Clear Output")),
+      systemImage: "trash", action: clearOutput
+    )
+    .labelStyle(.iconOnly)
+    .buttonStyle(TekmorIconButtonStyle())
+    .help(l10n.tr(.init("help.clearOutput", defaultValue: "Clear output (⌘K)")))
+    .focused($focusedControl, equals: .clear)
+    .disabled(!workspace.canClearConsole(pane))
   }
 
   private func serialConnectButton(compact: Bool = false) -> some View {
@@ -523,81 +546,118 @@ private struct ProjectOutputHeaderAccessory: View {
       .focused($focusedControl, equals: .export)
       .disabled(outputIsEmpty)
 
-      Button(
-        l10n.tr(.init("action.clearActiveConsole", defaultValue: "Clear Output")),
-        systemImage: "trash", action: clearOutput
-      )
-      .labelStyle(.iconOnly)
-      .buttonStyle(TekmorIconButtonStyle())
-      .help(l10n.tr(.init("help.clearOutput", defaultValue: "Clear output (⌘K)")))
-      .focused($focusedControl, equals: .clear)
-      .disabled(!workspace.canClearConsole(pane))
+      clearOutputButton
     }
+  }
+
+  private var serialReceiveFormatPicker: some View {
+    let title = l10n.tr(.init("serial.receiveFormat", defaultValue: "Receive Format"))
+    return Picker(
+      title,
+      selection: Binding(
+        get: { workspace.output.serialFormat },
+        set: {
+          activate()
+          workspace.setSerialReceiveFormat($0)
+        }
+      )
+    ) {
+      Text(l10n.tr(.init("serial.format.text", defaultValue: "Text"))).tag(SerialFormat.text)
+      Text(verbatim: "HEX").tag(SerialFormat.hex)
+    }
+  }
+
+  private func serialOptionsMenu(
+    includesFraming: Bool = false, includesSearchAndClear: Bool = true
+  ) -> some View {
+    let title = l10n.tr(.init("serial.viewOptions", defaultValue: "Serial Options"))
+    return Menu {
+      if includesFraming {
+        serialFramingMenu
+        Divider()
+      }
+      serialReceiveFormatPicker
+        .pickerStyle(.menu)
+      Divider()
+      Toggle(
+        l10n.tr(.init("accessibility.showTimestamps", defaultValue: "Show timestamps")),
+        isOn: filterBinding)
+      Toggle(
+        l10n.tr(.init("serial.localEcho", defaultValue: "Echo Sent Commands")),
+        isOn: $workspace.showSerialLocalEcho)
+      if includesSearchAndClear {
+        Divider()
+        Button(
+          l10n.tr(.init("action.searchActiveConsole", defaultValue: "Find in Output")),
+          action: toggleSearch)
+      }
+      Divider()
+      outputTransferButtons(includesClear: includesSearchAndClear)
+    } label: {
+      overflowMenuLabel(title: title)
+    }
+    .menuStyle(.button)
+    .buttonStyle(TekmorIconButtonStyle())
+    .menuIndicator(.hidden)
+    .fixedSize()
+    .help(title)
+    .focused($focusedControl, equals: .menu)
   }
 
   private var secondaryOutputMenu: some View {
     Menu {
-      outputTransferButtons
+      outputTransferButtons()
     } label: {
-      overflowMenuLabel
+      overflowMenuLabel()
     }
+    .menuStyle(.button)
+    .buttonStyle(TekmorIconButtonStyle())
     .menuIndicator(.hidden)
-    .menuStyle(.borderlessButton)
     .fixedSize()
     .focused($focusedControl, equals: .menu)
   }
 
   private var outputMenu: some View {
     Menu {
-      if isSerial {
-        SerialFramingInlineMenu(workspace: workspace)
-          .disabled(!workspace.canSelectMonitorPort)
-        Toggle(
-          l10n.tr(.init("accessibility.showTimestamps", defaultValue: "Show timestamps")),
-          isOn: filterBinding)
-        Toggle(
-          l10n.tr(.init("serial.localEcho", defaultValue: "Echo Sent Commands")),
-          isOn: $workspace.showSerialLocalEcho)
-      } else {
-        Toggle(
-          l10n.tr(.init("help.onlyIssues", defaultValue: "Show only warnings and errors")),
-          isOn: filterBinding)
-      }
+      Toggle(
+        l10n.tr(.init("help.onlyIssues", defaultValue: "Show only warnings and errors")),
+        isOn: filterBinding)
       Button(
         l10n.tr(.init("action.searchActiveConsole", defaultValue: "Find in Output")),
         action: toggleSearch)
       Divider()
-      outputTransferButtons
+      outputTransferButtons()
     } label: {
-      overflowMenuLabel
+      overflowMenuLabel()
     }
+    .menuStyle(.button)
+    .buttonStyle(TekmorIconButtonStyle())
     .menuIndicator(.hidden)
-    .menuStyle(.borderlessButton)
     .fixedSize()
     .focused($focusedControl, equals: .menu)
   }
 
   @ViewBuilder
-  private var outputTransferButtons: some View {
+  private func outputTransferButtons(includesClear: Bool = true) -> some View {
     Button(l10n.tr(.init("console.copyAll", defaultValue: "Copy All Output")), action: copyOutput)
       .disabled(outputIsEmpty)
     Button(
-      l10n.tr(.init("help.exportLog", defaultValue: "Export log file")), action: exportOutput
+      l10n.tr(.init("console.export", defaultValue: "Export Log…")), action: exportOutput
     ).disabled(outputIsEmpty)
-    Button(
-      l10n.tr(.init("action.clearActiveConsole", defaultValue: "Clear Output")),
-      action: clearOutput
-    ).disabled(!workspace.canClearConsole(pane))
+    if includesClear {
+      Button(
+        l10n.tr(.init("action.clearActiveConsole", defaultValue: "Clear Output")),
+        action: clearOutput
+      ).disabled(!workspace.canClearConsole(pane))
+    }
   }
 
-  private var overflowMenuLabel: some View {
+  private func overflowMenuLabel(title: String? = nil) -> some View {
     Label(
-      l10n.tr(.init("console.outputActions", defaultValue: "Output Actions")),
+      title ?? l10n.tr(.init("console.outputActions", defaultValue: "Output Actions")),
       systemImage: "ellipsis.circle"
     )
     .labelStyle(.iconOnly)
-    .foregroundStyle(TekmorColor.textSecondary)
-    .frame(width: 24, height: 24)
   }
 
   private func activate() { workspace.selectConsolePane(pane) }
@@ -800,9 +860,16 @@ private struct ProjectOutputPane: View {
   }
 
   private func serialViewport(results: ConsoleSearchResults) -> some View {
+    let noPorts = workspace.devices.isEmpty
+    let canRefreshPorts = !workspace.serialConnected && noPorts
     let emptyAction: (title: String, action: () -> Void)? =
       if workspace.serialConnected {
         nil
+      } else if canRefreshPorts {
+        (
+          l10n.tr(.init("action.refreshDevices", defaultValue: "Refresh Devices")),
+          { workspace.refreshDevices() }
+        )
       } else if workspace.selectedSerial == nil {
         (
           l10n.tr(.init("action.viewDevices", defaultValue: "View Devices")),
@@ -812,6 +879,16 @@ private struct ProjectOutputPane: View {
         (
           l10n.tr(.init("action.connect", defaultValue: "Listen")),
           { workspace.toggleSerial() }
+        )
+      } else {
+        nil
+      }
+
+    let emptySecondaryAction: (title: String, action: () -> Void)? =
+      if canRefreshPorts {
+        (
+          l10n.tr(.init("action.viewDevices", defaultValue: "View Devices")),
+          { workspace.selectSidebarItem(.devices) }
         )
       } else {
         nil
@@ -828,7 +905,9 @@ private struct ProjectOutputPane: View {
       isFilteringLines: workspace.output.isSerialFiltering,
       onClearFilter: { workspace.output.serialFilterEnabled = false },
       showTimestamps: workspace.showTimestamps,
-      emptyIcon: workspace.serialConnected ? "waveform.path.ecg" : "cable.connector",
+      emptyIcon: workspace.serialConnected
+        ? "waveform.path.ecg"
+        : (noPorts ? "cable.connector.slash" : "cable.connector"),
       emptyTitle: l10n.tr(
         workspace.serialConnected
           ? .init("console.serial.emptyTitleConnected", defaultValue: "Waiting for Serial Data…")
@@ -850,6 +929,8 @@ private struct ProjectOutputPane: View {
               defaultValue: "Click “Listen” to start receiving output."))),
       emptyActionTitle: emptyAction?.title,
       emptyAction: emptyAction?.action,
+      emptySecondaryActionTitle: emptySecondaryAction?.title,
+      emptySecondaryAction: emptySecondaryAction?.action,
       onCopyAll: {
         workspace.copyText(
           workspace.output.transcript,

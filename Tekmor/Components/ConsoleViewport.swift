@@ -25,6 +25,8 @@ struct ConsoleViewport: View {
   var emptySubtitle: String
   var emptyActionTitle: String? = nil
   var emptyAction: (() -> Void)? = nil
+  var emptySecondaryActionTitle: String? = nil
+  var emptySecondaryAction: (() -> Void)? = nil
   var onCopyAll: () -> Void
   var onCopyLine: (String) -> Void
   var onResolveLocation: ((String) -> BuildDiagnosticLocation?)? = nil
@@ -67,9 +69,21 @@ struct ConsoleViewport: View {
           .buttonStyle(.bordered)
           .controlSize(.small)
         } else if !isFilteringIssues && !isFilteringSearch, let emptyActionTitle, let emptyAction {
-          Button(emptyActionTitle, action: emptyAction)
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+          let actions = Group {
+            Button(emptyActionTitle, action: emptyAction)
+              .buttonStyle(.bordered)
+              .controlSize(.small)
+            if let emptySecondaryActionTitle, let emptySecondaryAction {
+              Button(emptySecondaryActionTitle, action: emptySecondaryAction)
+                .buttonStyle(
+                  TekmorFlatActionButtonStyle(tint: TekmorColor.textSecondary, compact: true))
+            }
+          }
+          ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { actions }
+              .fixedSize(horizontal: true, vertical: false)
+            VStack(spacing: 8) { actions }
+          }
         }
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)

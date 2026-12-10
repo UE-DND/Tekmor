@@ -6,11 +6,11 @@ struct SerialComposer: View {
   @Bindable var workspace: Workspace
   @State private var showingSnippets = false
   @Environment(\.l10n) private var l10n
+  @Environment(\.workbenchTextScale) private var textScale
 
   var body: some View {
     ViewThatFits(in: .horizontal) {
       HStack(spacing: 6) {
-        receiveFormat
         sendFormat
         lineEnding
         snippetsButton
@@ -19,11 +19,10 @@ struct SerialComposer: View {
       }
       VStack(spacing: 4) {
         HStack(spacing: 6) {
-          receiveFormat
-          snippetsButton
-          Spacer(minLength: 0)
           sendFormat
           lineEnding
+          Spacer(minLength: 0)
+          snippetsButton
         }
         HStack(spacing: 6) {
           commandField
@@ -31,64 +30,54 @@ struct SerialComposer: View {
         }
       }
     }
-    .controlSize(.small)
-    .padding(.horizontal, 8)
-    .padding(.vertical, 5)
-    .background(TekmorColor.chromeBackground)
-  }
-
-  private var receiveFormat: some View {
-    let title = l10n.tr(.init("serial.receiveFormat", defaultValue: "Receive Format"))
-    return Menu {
-      Picker(
-        title,
-        selection: Binding(
-          get: { workspace.output.serialFormat },
-          set: {
-            workspace.selectConsolePane(.serial)
-            workspace.setSerialReceiveFormat($0)
-          }
-        )
-      ) {
-        formatOptions
-      }
-    } label: {
-      Text(verbatim: workspace.output.serialFormat == .hex ? "RX HEX" : "RX")
-    }
-    .fixedSize()
-    .help(title)
-    .accessibilityLabel(title)
+    .padding(.horizontal, 10)
+    .padding(.vertical, 6)
+    .background(TekmorColor.workspaceBackground)
   }
 
   private var sendFormat: some View {
     let title = l10n.tr(.init("serial.sendFormat", defaultValue: "Send Format"))
-    return Picker(title, selection: $workspace.serialCommand.format) {
-      formatOptions
-    }
-    .labelsHidden()
-    .fixedSize()
-    .help(title)
-  }
-
-  private var formatOptions: some View {
-    Group {
-      Text(l10n.tr(.init("serial.format.text", defaultValue: "Text"))).tag(SerialFormat.text)
-      Text(verbatim: "HEX").tag(SerialFormat.hex)
-    }
+    let format = workspace.serialCommand.format
+    return SerialOptionMenu(
+      title: title,
+      options: SerialFormat.allCases,
+      selection: format,
+      optionTitle: { $0.title(using: l10n) },
+      onSelect: {
+        workspace.selectConsolePane(.serial)
+        workspace.serialCommand.format = $0
+      },
+      trigger: InlineMenuTrigger(
+        label: l10n.tr(.init("serial.sendFormatLabel", defaultValue: "TX")),
+        value: format.title(using: l10n),
+        valueColor: TekmorColor.textPrimary,
+        monospaced: format == .hex,
+        accessibilityTitle: title
+      )
+    )
   }
 
   private var lineEnding: some View {
     let title = l10n.tr(.init("serial.lineEnding", defaultValue: "Line Ending"))
-    return Picker(title, selection: $workspace.serialCommand.lineEnding) {
-      Text(l10n.tr(.init("serial.lineEnding.none", defaultValue: "None"))).tag(
-        SerialLineEnding.none)
-      Text(SerialLineEnding.lf.rawValue).tag(SerialLineEnding.lf)
-      Text(SerialLineEnding.cr.rawValue).tag(SerialLineEnding.cr)
-      Text(SerialLineEnding.crlf.rawValue).tag(SerialLineEnding.crlf)
-    }
-    .labelsHidden()
-    .fixedSize()
-    .help(title)
+    let ending = workspace.serialCommand.lineEnding
+    return SerialOptionMenu(
+      title: title,
+      options: SerialLineEnding.allCases,
+      selection: ending,
+      optionTitle: { $0.title(using: l10n) },
+      onSelect: {
+        workspace.selectConsolePane(.serial)
+        workspace.serialCommand.lineEnding = $0
+      },
+      trigger: InlineMenuTrigger(
+        label: nil,
+        value: ending.title(using: l10n),
+        valueColor: TekmorColor.textPrimary,
+        leadingIcon: "return",
+        monospaced: ending != .none,
+        accessibilityTitle: title
+      )
+    )
   }
 
   private var snippetsButton: some View {
@@ -114,18 +103,28 @@ struct SerialComposer: View {
         workspace.serialCommand.format == .hex
           ? .init("serial.command.hex", defaultValue: "HEX bytes, e.g. 01 02 FF")
           : .init("serial.command.text", defaultValue: "Enter a serial command")),
+      textScale: textScale,
       onFocus: { workspace.selectConsolePane(.serial) },
       onRecall: workspace.recallSerialCommand(previous:),
       onSend: workspace.sendSerialCommand
     )
-    .frame(minWidth: 100, minHeight: 22)
+    .frame(minWidth: 100, minHeight: max(22, 16 * textScale + 6))
   }
 
   private var sendButton: some View {
     Button(action: workspace.sendSerialCommand) {
       Label(
-        l10n.tr(.init("serial.send", defaultValue: "Send")), systemImage: "paperplane")
+        l10n.tr(.init("serial.send", defaultValue: "Send")),
+        systemImage: workspace.canSendSerial ? "paperplane.fill" : "paperplane")
     }
+    .buttonStyle(
+      TekmorFlatActionButtonStyle(
+        tint: TekmorColor.brand,
+        active: workspace.canSendSerial,
+        activeTint: TekmorColor.brand,
+        activeFill: TekmorColor.brandTintSubtle,
+        compact: true)
+    )
     .disabled(!workspace.canSendSerial)
     .fixedSize()
     .help(sendHelp)
@@ -142,6 +141,82 @@ struct SerialComposer: View {
           "serial.sendHelpEmpty", defaultValue: "Enter a command or select a line ending to send"))
     }
     return l10n.tr(.init("serial.sendHelpReady", defaultValue: "Send command (Return)"))
+  }
+}
+
+private struct SerialOptionMenu<Option: Equatable>: View {
+  let title: String
+  let options: [Option]
+  let selection: Option
+  let optionTitle: (Option) -> String
+  let onSelect: (Option) -> Void
+  let trigger: InlineMenuTrigger
+  @State private var anchor = Anchor()
+
+  var body: some View {
+    Button {
+      showMenu()
+    } label: {
+      trigger
+    }
+    .buttonStyle(.plain)
+    .fixedSize()
+    .background { AnchorView(anchor: anchor).allowsHitTesting(false) }
+    .accessibilityLabel(title)
+    .accessibilityValue(optionTitle(selection))
+    .help(title)
+  }
+
+  private func showMenu() {
+    guard let view = anchor.view, view.window != nil else { return }
+    let menu = NSMenu(title: title)
+    menu.addItem(.sectionHeader(title: title))
+    let target = SelectionAction { onSelect(options[$0]) }
+    for (index, option) in options.enumerated() {
+      let item = NSMenuItem(
+        title: optionTitle(option), action: #selector(SelectionAction.select(_:)), keyEquivalent: ""
+      )
+      item.target = target
+      item.tag = index
+      item.state = option == selection ? .on : .off
+      menu.addItem(item)
+    }
+
+    // AppKit anchors the top of the menu, so offset it by the menu's height.
+    let height = menu.size.height
+    let top = view.isFlipped ? view.bounds.minY - height : view.bounds.maxY + height
+    _ = withExtendedLifetime(target) {
+      menu.popUp(positioning: nil, at: NSPoint(x: view.bounds.minX, y: top), in: view)
+    }
+  }
+
+  private final class Anchor {
+    weak var view: NSView?
+  }
+
+  private struct AnchorView: NSViewRepresentable {
+    let anchor: Anchor
+
+    func makeNSView(context: Context) -> NSView {
+      let view = NSView()
+      anchor.view = view
+      return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {}
+  }
+}
+
+@MainActor
+private final class SelectionAction: NSObject {
+  private let onSelect: (Int) -> Void
+
+  init(onSelect: @escaping (Int) -> Void) {
+    self.onSelect = onSelect
+  }
+
+  @objc func select(_ item: NSMenuItem) {
+    onSelect(item.tag)
   }
 }
 
@@ -204,8 +279,9 @@ private struct SerialSnippetsPopover: View {
             l10n.tr(.init("serial.sendFormat", defaultValue: "Send Format")),
             selection: $command.format
           ) {
-            Text(l10n.tr(.init("serial.format.text", defaultValue: "Text"))).tag(SerialFormat.text)
-            Text(verbatim: "HEX").tag(SerialFormat.hex)
+            ForEach(SerialFormat.allCases) { option in
+              Text(option.title(using: l10n)).tag(option)
+            }
           }
           .labelsHidden()
           .fixedSize()
@@ -214,11 +290,9 @@ private struct SerialSnippetsPopover: View {
             l10n.tr(.init("serial.lineEnding", defaultValue: "Line Ending")),
             selection: $command.lineEnding
           ) {
-            Text(l10n.tr(.init("serial.lineEnding.none", defaultValue: "None"))).tag(
-              SerialLineEnding.none)
-            Text(SerialLineEnding.lf.rawValue).tag(SerialLineEnding.lf)
-            Text(SerialLineEnding.cr.rawValue).tag(SerialLineEnding.cr)
-            Text(SerialLineEnding.crlf.rawValue).tag(SerialLineEnding.crlf)
+            ForEach(SerialLineEnding.allCases) { option in
+              Text(option.title(using: l10n)).tag(option)
+            }
           }
           .labelsHidden()
           .fixedSize()
@@ -317,15 +391,20 @@ private struct SerialSnippetsPopover: View {
 private struct SerialCommandField: NSViewRepresentable {
   @Binding var input: String
   let placeholder: String
+  let textScale: CGFloat
   let onFocus: () -> Void
   let onRecall: (Bool) -> Void
   let onSend: () -> Void
+
+  private var font: NSFont {
+    .monospacedSystemFont(ofSize: 11.5 * textScale, weight: .regular)
+  }
 
   func makeNSView(context: Context) -> NSTextField {
     let field = NSTextField(string: input)
     field.delegate = context.coordinator
     field.controlSize = .small
-    field.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+    field.font = font
     field.usesSingleLineMode = true
     field.lineBreakMode = .byClipping
     field.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -336,6 +415,8 @@ private struct SerialCommandField: NSViewRepresentable {
     context.coordinator.parent = self
     field.placeholderString = placeholder
     field.setAccessibilityLabel(placeholder)
+    let font = self.font
+    if field.font != font { field.font = font }
     if let editor = field.currentEditor() {
       if editor.string != input {
         editor.string = input
@@ -377,5 +458,20 @@ private struct SerialCommandField: NSViewRepresentable {
       }
       return true
     }
+  }
+}
+
+extension SerialFormat {
+  fileprivate func title(using l10n: AppL10n) -> String {
+    switch self {
+    case .text: l10n.tr(.init("serial.format.text", defaultValue: "Text"))
+    case .hex: "HEX"
+    }
+  }
+}
+
+extension SerialLineEnding {
+  fileprivate func title(using l10n: AppL10n) -> String {
+    self == .none ? l10n.tr(.init("serial.lineEnding.none", defaultValue: "None")) : rawValue
   }
 }

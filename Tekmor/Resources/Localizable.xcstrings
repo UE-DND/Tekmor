@@ -2809,22 +2809,6 @@
         }
       }
     },
-    "help.showTimestamps" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Show or hide serial timestamps"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "显示或隐藏串口接收时间戳"
-          }
-        }
-      }
-    },
     "help.showTools" : {
       "localizations" : {
         "en" : {
@@ -4863,6 +4847,22 @@
         }
       }
     },
+    "serial.sendFormatLabel" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TX"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TX"
+          }
+        }
+      }
+    },
     "serial.sendHelpDisconnected" : {
       "localizations" : {
         "en" : {
@@ -5051,6 +5051,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "查看 HEX"
+          }
+        }
+      }
+    },
+    "serial.viewOptions" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Serial Options"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "串口选项"
           }
         }
       }
