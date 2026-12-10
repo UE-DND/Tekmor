@@ -11,6 +11,20 @@ struct IconSpec {
   let pixels: Int
 }
 
+enum IconRenderError: LocalizedError {
+  case context(Int)
+  case image(Int)
+  case encoding
+
+  var errorDescription: String? {
+    switch self {
+    case .context(let pixels): "Failed to create the \(pixels) px icon bitmap context"
+    case .image(let pixels): "Failed to render the \(pixels) px icon bitmap"
+    case .encoding: "Failed to encode PNG"
+    }
+  }
+}
+
 let specs: [IconSpec] = [
   IconSpec(filename: "Icon-16@1x.png", pixels: 16),
   IconSpec(filename: "Icon-16@2x.png", pixels: 32),
@@ -24,11 +38,20 @@ let specs: [IconSpec] = [
   IconSpec(filename: "Icon-512@2x.png", pixels: 1024),
 ]
 
+// macOS supplies the standard sRGB color space.
+let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+
 func srgb(_ hex: UInt32, alpha: CGFloat = 1.0) -> CGColor {
   let r = CGFloat((hex >> 16) & 0xFF) / 255.0
   let g = CGFloat((hex >> 8) & 0xFF) / 255.0
   let b = CGFloat(hex & 0xFF) / 255.0
-  return CGColor(colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!, components: [r, g, b, alpha])!
+  // sRGB takes exactly three color components and an alpha component.
+  return CGColor(colorSpace: sRGB, components: [r, g, b, alpha])!
+}
+
+func gradient(from first: CGColor, to second: CGColor) -> CGGradient {
+  // Both colors are created in sRGB and the two stops span the full range.
+  CGGradient(colorsSpace: sRGB, colors: [first, second] as CFArray, locations: [0.0, 1.0])!
 }
 
 /// Draws an Apple HIG-proportioned macOS icon squircle inside `rect`.
@@ -76,18 +99,19 @@ func point(_ x: CGFloat, _ y: CGFloat, in tile: CGRect) -> CGPoint {
   )
 }
 
-func renderIcon(pixels: Int) -> CGImage {
+func renderIcon(pixels: Int) throws -> CGImage {
   let size = CGFloat(pixels)
-  let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
-  let context = CGContext(
-    data: nil,
-    width: pixels,
-    height: pixels,
-    bitsPerComponent: 8,
-    bytesPerRow: 0,
-    space: colorSpace,
-    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-  )!
+  guard
+    let context = CGContext(
+      data: nil,
+      width: pixels,
+      height: pixels,
+      bitsPerComponent: 8,
+      bytesPerRow: 0,
+      space: sRGB,
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    )
+  else { throw IconRenderError.context(pixels) }
 
   context.setAllowsAntialiasing(true)
   context.setShouldAntialias(true)
@@ -115,13 +139,8 @@ func renderIcon(pixels: Int) -> CGImage {
   context.saveGState()
   context.addPath(squircle)
   context.clip()
-  let backgroundGradient = CGGradient(
-    colorsSpace: colorSpace,
-    colors: [srgb(0xFFFFFF), srgb(0xF3F7FC)] as CFArray,
-    locations: [0.0, 1.0]
-  )!
   context.drawLinearGradient(
-    backgroundGradient,
+    gradient(from: srgb(0xFFFFFF), to: srgb(0xF3F7FC)),
     start: CGPoint(x: tile.midX, y: tile.maxY),
     end: CGPoint(x: tile.midX, y: tile.minY),
     options: []
@@ -269,13 +288,8 @@ func renderIcon(pixels: Int) -> CGImage {
   )
   context.addPath(strokedLower)
   context.clip()
-  let lowerGradient = CGGradient(
-    colorsSpace: colorSpace,
-    colors: [cyan, azure] as CFArray,
-    locations: [0.0, 1.0]
-  )!
   context.drawLinearGradient(
-    lowerGradient,
+    gradient(from: cyan, to: azure),
     start: point(minC, 56.0, in: tile),
     end: point(66.0, maxC, in: tile),
     options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
@@ -310,28 +324,23 @@ func renderIcon(pixels: Int) -> CGImage {
   )
   context.addPath(strokedPulse)
   context.clip()
-  let pulseGradient = CGGradient(
-    colorsSpace: colorSpace,
-    colors: [deepBlue, azure] as CFArray,
-    locations: [0.0, 1.0]
-  )!
   context.drawLinearGradient(
-    pulseGradient,
+    gradient(from: deepBlue, to: azure),
     start: point(39.5, 55.0, in: tile),
     end: point(68.5, 55.0, in: tile),
     options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
   )
   context.restoreGState()
 
-  return context.makeImage()!
+  guard let image = context.makeImage() else { throw IconRenderError.image(pixels) }
+  return image
 }
 
 func savePNG(_ image: CGImage, to url: URL) throws {
   let rep = NSBitmapImageRep(cgImage: image)
   rep.size = NSSize(width: image.width, height: image.height)
   guard let data = rep.representation(using: .png, properties: [:]) else {
-    throw NSError(
-      domain: "TekmorIcon", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to encode PNG"])
+    throw IconRenderError.encoding
   }
   try data.write(to: url, options: .atomic)
 }
@@ -343,7 +352,7 @@ let iconsetDir = repoRoot.appendingPathComponent(
   "Tekmor/Assets.xcassets/AppIcon.appiconset", isDirectory: true)
 
 for spec in specs {
-  let image = renderIcon(pixels: spec.pixels)
+  let image = try renderIcon(pixels: spec.pixels)
   let destination = iconsetDir.appendingPathComponent(spec.filename)
   try savePNG(image, to: destination)
   print("Wrote \(spec.filename) (\(spec.pixels)x\(spec.pixels))")
