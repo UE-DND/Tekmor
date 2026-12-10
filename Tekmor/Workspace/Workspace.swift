@@ -3343,7 +3343,7 @@ final class Workspace {
     let previous = cancelTargetDiscovery()
     guard !loadingCube, !running, buildToolsIssue == nil else { return }
     let token = targetDiscoveryID
-    let options = configuration.cmake
+    let projectConfiguration = configuration
     discoveringTargets = true
     targetDiscovery = Task { [weak self] in
       guard let self else { return }
@@ -3357,27 +3357,17 @@ final class Workspace {
       do {
         try Task.checkCancellation()
         let cli = try requireCube()
-        let builder = CMakeBuild()
-        let presets = CMakeBuild.selectPreset(
-          from: try await builder.presets(in: project, cli: cli), options: options,
-          chooseDefault: chooseDefaultPreset)
-        var current = options
-        current.configurePreset = presets.selected
-        guard targetDiscoveryID == token else { return }
-        self.presets = presets.names
-        configuration.cmake.configurePreset = presets.selected
-        try current.validateConfigurePreset(in: presets.names)
-        guard current.configurePreset != nil || current.toolchainFile != nil else {
-          receive(.targets([], selected: nil))
-          return
-        }
-        let selection = try await builder.configure(
-          project: project, options: current, cli: cli, preferCached: true)
-        guard targetDiscoveryID == token, !Task.isCancelled else { return }
+        let selection = try await CMakeBuild().discoverTargets(
+          in: project, configuration: projectConfiguration, cli: cli, mode: .preferCached,
+          chooseDefaultPreset: chooseDefaultPreset,
+          didListPresets: { receive(.presets($0, selected: $1)) })
+        try Task.checkCancellation()
+        let names = selection?.targets ?? []
         let selected = CMakeBuild.selectTarget(
-          configuration.cmake.target, from: selection.targets, replaceMissing: true)
-        receive(.targets(selection.targets, selected: selected))
+          configuration.cmake.target, from: names, replaceMissing: true)
+        receive(.targets(names, selected: selected))
       } catch is CancellationError {
+        return
       } catch {
         guard targetDiscoveryID == token else { return }
         // An unsuccessful configure cannot tell whether the saved target still exists.

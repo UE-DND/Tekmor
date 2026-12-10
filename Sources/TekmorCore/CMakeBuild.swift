@@ -10,9 +10,29 @@ public struct BuildSelection: Sendable {
 }
 
 public struct CMakeBuild: Sendable {
+  /// How a target scan uses the project's cached CMake configuration.
+  public enum ConfigureMode: Sendable {
+    /// Use an up-to-date file API reply when available.
+    case preferCached
+    /// Run CMake configure before reading the file API reply.
+    case normal
+    /// Run CMake with `--fresh` before reading the file API reply.
+    case fresh
+  }
+
   public static let defaultCache = URL.cachesDirectory.appendingPathComponent(
     "Tekmor/Builds", isDirectory: true)
   private static let presetFilenames = ["CMakePresets.json", "CMakeUserPresets.json"]
+  static var missingToolchain: TekmorError {
+    TekmorError(
+      TekmorLocalization.core(
+        .init(
+          "core.cmake.missingPresetAndToolchain",
+          defaultValue:
+            "This project has no configure presets. Select a CMake toolchain file inside the project.",
+          bundle: .atURL(Bundle.module.bundleURL))))
+  }
+
   private let cache: URL
 
   public init(cache: URL = Self.defaultCache) {
@@ -46,6 +66,33 @@ public struct CMakeBuild: Sendable {
     return targets.first
   }
 
+  /// Lists presets, validates the resolved project configuration and discovers its executable targets.
+  /// Publishes the choices on the caller's actor before reporting an unavailable saved preset.
+  /// Returns nil when the project still needs a preset or toolchain file.
+  public func discoverTargets(
+    in project: URL, configuration: ProjectConfiguration, cli: CubeCLI, mode: ConfigureMode,
+    chooseDefaultPreset: Bool = true, log: @escaping ToolLog = { _ in },
+    isolation: isolated (any Actor)? = #isolation,
+    didListPresets: ([String], String?) -> Void, willConfigure: () -> Void = {}
+  ) async throws -> BuildSelection? {
+    let names = try await presets(in: project, cli: cli)
+    try Task.checkCancellation()
+    let presets = Self.selectPreset(
+      from: names, options: configuration.cmake, chooseDefault: chooseDefaultPreset)
+    didListPresets(presets.names, presets.selected)
+    var resolved = configuration
+    resolved.cmake.configurePreset = presets.selected
+    try resolved.cmake.validateConfigurePreset(in: presets.names)
+    try resolved.validate()
+    guard resolved.cmake.configurePreset != nil || resolved.cmake.toolchainFile != nil else {
+      return nil
+    }
+    willConfigure()
+    return try await configure(
+      project: project, options: resolved.cmake, cli: cli, fresh: mode == .fresh,
+      preferCached: mode == .preferCached, log: log)
+  }
+
   public func presets(in project: URL, cli: CubeCLI) async throws -> [String] {
     let manager = FileManager.default
     guard
@@ -77,13 +124,7 @@ public struct CMakeBuild: Sendable {
       toolchain = nil
     } else {
       guard let path = options.toolchainFile, ProjectConfiguration.isRelative(path) else {
-        throw TekmorError(
-          TekmorLocalization.core(
-            .init(
-              "core.cmake.missingPresetAndToolchain",
-              defaultValue:
-                "This project has no configure presets. Select a CMake toolchain file inside the project.",
-              bundle: .atURL(Bundle.module.bundleURL))))
+        throw Self.missingToolchain
       }
       toolchain = project.appendingPathComponent(path)
     }

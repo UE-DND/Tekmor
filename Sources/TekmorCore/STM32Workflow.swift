@@ -141,7 +141,6 @@ public struct STM32Workflow {
             "core.workflow.openProjectFirst", defaultValue: "Open a CMake project first.",
             bundle: .atURL(Bundle.module.bundleURL))))
     }
-    var configuration = context.configuration
     let needsProgrammer: Bool
     if case .run = action { needsProgrammer = true } else { needsProgrammer = false }
     try await interaction.checkTools(build: true, programmer: needsProgrammer)
@@ -154,24 +153,21 @@ public struct STM32Workflow {
     interaction.receive(.toolsReady)
 
     interaction.receive(.stage(.listingPresets))
-    let presets = CMakeBuild.selectPreset(
-      from: try await builder.presets(in: project, cli: cli), options: configuration.cmake,
-      chooseDefault: true)
-    configuration.cmake.configurePreset = presets.selected
-    interaction.receive(.presets(presets.names, selected: presets.selected))
-    try configuration.cmake.validateConfigurePreset(in: presets.names)
-    try configuration.validate()
-    interaction.receive(.stage(.configuring))
-    let fresh = if case .reconfigure = action { true } else { false }
-    let selection = try await builder.configure(
-      project: project, options: configuration.cmake, cli: cli, fresh: fresh, log: log)
+    let mode: CMakeBuild.ConfigureMode = if case .reconfigure = action { .fresh } else { .normal }
+    guard
+      let selection = try await builder.discoverTargets(
+        in: project, configuration: context.configuration, cli: cli, mode: mode, log: log,
+        didListPresets: { interaction.receive(.presets($0, selected: $1)) },
+        willConfigure: { interaction.receive(.stage(.configuring)) }
+      )
+    else { throw CMakeBuild.missingToolchain }
     let inspecting =
       switch action {
       case .inspect, .reconfigure: true
       default: false
       }
     let selectedTarget = CMakeBuild.selectTarget(
-      configuration.cmake.target, from: selection.targets, replaceMissing: inspecting)
+      context.configuration.cmake.target, from: selection.targets, replaceMissing: inspecting)
     interaction.receive(.targets(selection.targets, selected: selectedTarget))
 
     if inspecting { return .inspected(selection.targets.count) }

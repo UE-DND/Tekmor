@@ -75,12 +75,17 @@ func cachedSelectionRefreshesWhenConfigureInputChanges(path: String) async throw
   try "CMAKE_HOME_DIRECTORY:INTERNAL=\(fixture.project.resolvingSymlinksInPath().path)\n".write(
     to: existingCache, atomically: true, encoding: .utf8)
   try Data().write(to: fixture.project.appendingPathComponent("multiple-targets"))
-  let cached = try await maker.configure(
-    project: fixture.project, options: options, cli: fixture.cube, preferCached: true)
+  let configuration = ProjectConfiguration()
+  let cached = try #require(
+    try await maker.discoverTargets(
+      in: fixture.project, configuration: configuration, cli: fixture.cube, mode: .preferCached,
+      didListPresets: { _, _ in }))
   #expect(cached.directory == initial.directory)
   #expect(cached.targets == ["Blink"])
-  let fresh = try await maker.configure(
-    project: fixture.project, options: options, cli: fixture.cube, fresh: true)
+  let fresh = try #require(
+    try await maker.discoverTargets(
+      in: fixture.project, configuration: configuration, cli: fixture.cube, mode: .fresh,
+      didListPresets: { _, _ in }))
   #expect(fresh.directory == initial.directory)
   #expect(fresh.targets == ["Blink", "Other"])
   #expect((try fixture.commands()).contains("cmake --fresh "))
