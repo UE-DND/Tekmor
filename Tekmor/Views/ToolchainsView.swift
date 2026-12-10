@@ -61,9 +61,8 @@ struct ToolchainsView: View {
         iconColor: installing || checking
           ? TekmorColor.brand : (installed ? TekmorColor.success : TekmorColor.textTertiary),
         title: "STM32CubeCLI",
-        version: workspace.cubeDisplayVersion,
-        status: status,
-        path: installed ? workspace.cubeExecutablePath : nil
+        version: workspace.cubeDisplayVersion.map(ToolRowVersion.current),
+        status: status
       ) {
         if installed {
           Button {
@@ -270,23 +269,15 @@ struct ToolchainsView: View {
         TekmorColor.textTertiary
       }
 
-    let displayVersion: String? =
+    let displayVersion: ToolRowVersion? =
       if bundle.installed && !bundle.version.isEmpty {
         if let update {
-          if let size = update.packedSize {
-            l10n.tr(
-              .init(
-                "tools.bundle.updateVersionWithSize",
-                defaultValue:
-                  "\(bundle.version) → \(update.version) (\(workspace.formatBytes64(size)))"))
-          } else {
-            l10n.tr(
-              .init(
-                "tools.bundle.updateVersion", defaultValue: "\(bundle.version) → \(update.version)")
-            )
-          }
+          .update(
+            current: bundle.version,
+            next: update.version,
+            size: update.packedSize.map(workspace.formatBytes64))
         } else {
-          bundle.version
+          .current(bundle.version)
         }
       } else {
         nil
@@ -297,10 +288,9 @@ struct ToolchainsView: View {
       iconColor: iconColor,
       title: name,
       version: displayVersion,
-      status: status,
-      path: bundle.path?.path
+      status: status
     ) {
-      HStack(spacing: 6) {
+      HStack(spacing: 8) {
         if bundle.installed {
           if let update {
             Button(l10n.tr(.init("tools.action.update", defaultValue: "Update"))) {
@@ -383,20 +373,32 @@ struct ToolchainsView: View {
   }
 }
 
+private enum ToolRowVersion {
+  case current(String)
+  case update(current: String, next: String, size: String?)
+}
+
 private enum ToolRowStatus {
   case installed(String)
   case pending(String)
   case spinning(String)
+
+  var accessibilityText: String {
+    switch self {
+    case .installed(let text), .pending(let text), .spinning(let text):
+      text
+    }
+  }
 }
 
 private struct FlatToolRow<Trailing: View>: View {
   let icon: String
   let iconColor: Color
   let title: String
-  let version: String?
+  let version: ToolRowVersion?
   let status: ToolRowStatus?
-  let path: String?
   @ViewBuilder let trailing: () -> Trailing
+  @Environment(\.l10n) private var l10n
   @State private var hovered = false
 
   var body: some View {
@@ -405,32 +407,16 @@ private struct FlatToolRow<Trailing: View>: View {
         .font(.system(size: 14, weight: .medium))
         .foregroundStyle(iconColor)
         .frame(width: 20, alignment: .center)
+        .accessibilityLabel(status?.accessibilityText ?? "")
 
-      VStack(alignment: .leading, spacing: 2) {
-        HStack(spacing: 10) {
-          Text(title)
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(TekmorColor.textInk)
-            .lineLimit(1)
-            .layoutPriority(1)
+      VStack(alignment: .leading, spacing: 3) {
+        Text(title)
+          .font(.system(size: 13, weight: .semibold))
+          .foregroundStyle(TekmorColor.textInk)
+          .lineLimit(1)
 
-          if let version {
-            Text(version)
-              .font(.system(size: 11.5, design: .monospaced))
-              .foregroundStyle(TekmorColor.textSecondary)
-              .lineLimit(1)
-              .help(version)
-          }
-        }
-
-        if let path {
-          Text((path as NSString).abbreviatingWithTildeInPath)
-            .font(.system(size: 11, design: .monospaced))
-            .foregroundStyle(TekmorColor.textMuted)
-            .lineLimit(1)
-            .truncationMode(.middle)
-            .textSelection(.enabled)
-            .help(path)
+        if let version {
+          versionBadge(for: version)
         }
       }
 
@@ -445,7 +431,7 @@ private struct FlatToolRow<Trailing: View>: View {
       .fixedSize(horizontal: true, vertical: false)
     }
     .padding(.horizontal, 6)
-    .padding(.vertical, 10)
+    .padding(.vertical, 11)
     .background(
       hovered ? TekmorColor.hoverFill : .clear,
       in: RoundedRectangle(cornerRadius: TekmorRadius.control, style: .continuous)
@@ -454,14 +440,53 @@ private struct FlatToolRow<Trailing: View>: View {
   }
 
   @ViewBuilder
+  private func versionBadge(for version: ToolRowVersion) -> some View {
+    switch version {
+    case .current(let value):
+      Text(value)
+        .font(.system(size: 11.5, design: .monospaced))
+        .foregroundStyle(TekmorColor.textSecondary)
+        .lineLimit(1)
+        .help(value)
+    case .update(let current, let next, let size):
+      let summary =
+        if let size {
+          l10n.tr(
+            .init(
+              "tools.bundle.updateVersionWithSize", defaultValue: "\(current) → \(next) (\(size))"))
+        } else {
+          l10n.tr(.init("tools.bundle.updateVersion", defaultValue: "\(current) → \(next)"))
+        }
+      HStack(spacing: 5) {
+        Text(current)
+          .foregroundStyle(TekmorColor.textTertiary)
+        Image(systemName: "arrow.right")
+          .font(.system(size: 9, weight: .semibold))
+          .foregroundStyle(TekmorColor.textMuted)
+          .accessibilityHidden(true)
+        Text(next)
+          .fontWeight(.medium)
+          .foregroundStyle(TekmorColor.textPrimary)
+        if let size {
+          Text("·")
+            .foregroundStyle(TekmorColor.textMuted)
+          Text(size)
+            .foregroundStyle(TekmorColor.textMuted)
+        }
+      }
+      .font(.system(size: 11.5, design: .monospaced))
+      .lineLimit(1)
+      .help(summary)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(summary)
+    }
+  }
+
+  @ViewBuilder
   private func statusIndicator(for status: ToolRowStatus) -> some View {
     switch status {
-    case .installed(let text):
-      Image(systemName: "checkmark.circle.fill")
-        .font(.system(size: 13, weight: .medium))
-        .foregroundStyle(TekmorColor.success)
-        .help(text)
-        .accessibilityLabel(text)
+    case .installed:
+      EmptyView()
     case .pending(let text):
       InlineStatusIndicator(
         text: text, color: TekmorColor.textTertiary, textColor: TekmorColor.textTertiary)
