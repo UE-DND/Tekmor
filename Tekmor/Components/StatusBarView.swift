@@ -323,29 +323,22 @@ struct StatusBarView: View {
     return nil
   }
 
-  @ViewBuilder
   private func readinessGuidanceControl(_ guidance: ReadinessGuidance) -> some View {
-    if let action = guidance.action {
-      Button(action: action) {
-        HStack(spacing: 6) {
-          Circle()
-            .fill(TekmorColor.warning)
-            .frame(width: 6, height: 6)
-          Text(guidance.text)
-            .font(.system(size: 12 * textScale, weight: .medium))
-            .lineLimit(1)
+    let indicator = InlineStatusIndicator(
+      text: guidance.text, color: TekmorColor.warning, textColor: nil)
+    return Group {
+      if let action = guidance.action {
+        Button(action: action) {
+          indicator
         }
+        .buttonStyle(TekmorFlatActionButtonStyle(tint: TekmorColor.warning, compact: true))
+      } else {
+        indicator
+          .foregroundStyle(TekmorColor.warning)
+          .padding(TekmorFlatActionButtonStyle.compactInsets)
       }
-      .buttonStyle(TekmorFlatActionButtonStyle(tint: TekmorColor.warning, compact: true))
-      .help(guidance.help)
-    } else {
-      InlineStatusIndicator(
-        text: guidance.text,
-        color: TekmorColor.warning,
-        textColor: TekmorColor.warning
-      )
-      .help(guidance.help)
     }
+    .help(guidance.help)
   }
 
   private var statusLeading: some View {
@@ -362,6 +355,7 @@ struct StatusBarView: View {
         textColor: workspace.running ? TekmorColor.textInk : TekmorColor.textSecondary,
         spinning: workspace.running
       )
+      .padding(TekmorFlatActionButtonStyle.compactInsets)
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)

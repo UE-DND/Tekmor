@@ -146,6 +146,9 @@ struct TekmorIconButtonStyle: ButtonStyle {
 
 /// Borderless quiet text/label action button with subtle hover highlight.
 struct TekmorFlatActionButtonStyle: ButtonStyle {
+  /// Insets shared with unstyled status labels to align their content with compact buttons.
+  static let compactInsets = EdgeInsets(top: 3.5, leading: 7, bottom: 3.5, trailing: 7)
+
   var tint: Color = TekmorColor.textSecondary
   var active: Bool = false
   var activeTint: Color? = nil
@@ -158,15 +161,16 @@ struct TekmorFlatActionButtonStyle: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
     let resolvedActiveTint = activeTint ?? TekmorColor.brand
     let resolvedActiveFill = activeFill ?? TekmorColor.brandTintSubtle
-    configuration.label
+    let insets =
+      compact ? Self.compactInsets : EdgeInsets(top: 4.5, leading: 8.5, bottom: 4.5, trailing: 8.5)
+    return configuration.label
       .font(.system(size: (compact ? 12 : 13) * textScale, weight: active ? .semibold : .medium))
       .foregroundStyle(
         active
           ? resolvedActiveTint
           : (hovered ? TekmorColor.textInk : tint)
       )
-      .padding(.horizontal, compact ? 7 : 8.5)
-      .padding(.vertical, compact ? 3.5 : 4.5)
+      .padding(insets)
       .background(
         configuration.isPressed
           ? TekmorColor.pressedFill
@@ -210,7 +214,8 @@ struct MiniActivitySpinner: View {
 struct InlineStatusIndicator: View {
   let text: String
   var color: Color = TekmorColor.textSecondary
-  var textColor: Color = TekmorColor.textSecondary
+  /// Pass nil to use the surrounding foreground style.
+  var textColor: Color? = TekmorColor.textSecondary
   var icon: String? = nil
   var spinning: Bool = false
   var monospaced: Bool = false
@@ -230,14 +235,18 @@ struct InlineStatusIndicator: View {
           .frame(width: 6, height: 6)
       }
 
-      Text(text)
+      let label = Text(text)
         .font(
           monospaced
             ? .system(size: 12 * textScale, weight: .medium, design: .monospaced)
             : .system(size: 12 * textScale, weight: .medium)
         )
-        .foregroundStyle(textColor)
         .lineLimit(1)
+      if let textColor {
+        label.foregroundStyle(textColor)
+      } else {
+        label
+      }
     }
   }
 }
