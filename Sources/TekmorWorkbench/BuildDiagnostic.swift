@@ -28,10 +28,8 @@ public struct BuildDiagnosticLocation: Equatable, Hashable, Sendable {
     return parseCompilerOrLinker(trimmed)
   }
 
-  /// Resolves the parsed path against `projectRoot` and verifies an existing regular file on disk.
-  public func resolveURL(
-    relativeTo projectRoot: URL?, fileManager: FileManager = .default
-  ) -> URL? {
+  /// Resolves the parsed path against `projectRoot` for opening an accessible regular file.
+  public func resolveURL(relativeTo projectRoot: URL?) -> URL? {
     let candidate: URL
     if path.hasPrefix("/") {
       candidate = URL(filePath: path).standardizedFileURL
@@ -41,7 +39,7 @@ public struct BuildDiagnosticLocation: Equatable, Hashable, Sendable {
       return nil
     }
 
-    guard fileManager.fileExists(atPath: candidate.path),
+    guard
       (try? candidate.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey])
         .isRegularFile) == true
     else {
