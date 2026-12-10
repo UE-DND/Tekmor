@@ -22,7 +22,7 @@ struct SerialMonitorSessionTests {
     #expect(monitor.deferredDevice == device)
     #expect(completedRequests.isEmpty)
     await fixture.closeGate.release()
-    await waitFor { !completedRequests.isEmpty }
+    try await waitFor { !completedRequests.isEmpty }
 
     #expect(completedRequests == [2])
     #expect(monitor.deferredDevice == nil)
@@ -42,7 +42,7 @@ struct SerialMonitorSessionTests {
       completed = true
       return paused
     }
-    await waitFor { monitor.isClosing(fixture.device) }
+    try await waitFor { monitor.isClosing(fixture.device) }
 
     #expect(!completed)
     #expect(!monitor.isConnected)
@@ -78,7 +78,7 @@ struct SerialMonitorSessionTests {
     oldReceive(Data([1]))
     oldDisconnect("Disconnected")
     replacementReceive(Data([2]))
-    await waitFor { replacementReceives == 1 }
+    try await waitFor { replacementReceives == 1 }
 
     #expect(oldReceives == 0)
     #expect(oldDisconnects == 0)
@@ -96,10 +96,10 @@ struct SerialMonitorSessionTests {
 
   private func waitFor(
     _ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation
-  ) async {
+  ) async throws {
     let deadline = ContinuousClock.now + .seconds(2)
     while !condition(), .now < deadline {
-      try? await Task.sleep(for: .milliseconds(10))
+      try await Task.sleep(for: .milliseconds(10))
     }
     if !condition() {
       Issue.record(
@@ -107,6 +107,7 @@ struct SerialMonitorSessionTests {
     }
   }
 
+  @MainActor
   private final class Fixture {
     let device = SerialDevice(id: "/dev/cu.test", label: "Test", registryID: 1)
     let closeGate = CloseGate()
@@ -119,16 +120,8 @@ struct SerialMonitorSessionTests {
     ) -> any WorkspaceSerialConnection {
       self.receive = receive
       disconnect = disconnected
-      return Connection(device: device, closeGate: closeGate)
+      return SerialMonitorTestConnection { [closeGate] in await closeGate.wait() }
     }
-  }
-
-  private struct Connection: WorkspaceSerialConnection {
-    let device: SerialDevice
-    let closeGate: CloseGate
-
-    func send(_ bytes: Data) async throws {}
-    func close() async { await closeGate.wait() }
   }
 
   private actor CloseGate {
@@ -146,4 +139,15 @@ struct SerialMonitorSessionTests {
       waiters.removeAll()
     }
   }
+}
+
+struct SerialMonitorTestConnection: WorkspaceSerialConnection {
+  let onClose: @Sendable () async -> Void
+
+  init(onClose: @escaping @Sendable () async -> Void = {}) {
+    self.onClose = onClose
+  }
+
+  func send(_ bytes: Data) async throws {}
+  func close() async { await onClose() }
 }

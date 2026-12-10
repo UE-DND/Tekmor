@@ -24,37 +24,31 @@ struct SerialMonitorWorkspaceTests {
 
   @MainActor
   private final class SerialFixture {
-    struct Connection: WorkspaceSerialConnection {
-      let device: SerialDevice
-      func send(_ bytes: Data) async throws {}
-      func close() async {}
-    }
-
     var devices: [SerialDevice] = []
-    var attempts: [SerialDevice] = []
+    private(set) var openedDevice: SerialDevice?
     var disconnect: ToolLog?
-    var failNextOpen = false
+    var nextOpenError: NSError?
 
     func connect(
       _ device: SerialDevice, _ settings: SerialSettings,
       _ receive: @escaping @Sendable (Data) -> Void, _ disconnected: @escaping ToolLog
     ) throws -> any WorkspaceSerialConnection {
-      attempts.append(device)
-      if failNextOpen {
-        failNextOpen = false
-        throw TekmorError("Port busy")
+      if let nextOpenError {
+        self.nextOpenError = nil
+        throw nextOpenError
       }
+      openedDevice = device
       disconnect = disconnected
-      return Connection(device: device)
+      return SerialMonitorTestConnection()
     }
   }
 
   private func waitFor(
     _ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation
-  ) async {
+  ) async throws {
     let deadline = ContinuousClock.now + .seconds(2)
     while !condition(), .now < deadline {
-      try? await Task.sleep(for: .milliseconds(10))
+      try await Task.sleep(for: .milliseconds(10))
     }
     if !condition() {
       Issue.record(
@@ -260,6 +254,12 @@ struct SerialMonitorWorkspaceTests {
       })
   }
 
+  private func serialOpenError(_ code: Int32, message: String) -> NSError {
+    NSError(
+      domain: NSPOSIXErrorDomain, code: Int(code),
+      userInfo: [NSLocalizedDescriptionKey: message])
+  }
+
   @Test func matchingReconnectDeviceRequiresTheSameServiceOrUniqueUSBIdentity() {
     let original = usbPort(14201, registryID: 1, serialNumber: "A")
     let reenumerated = usbPort(14203, registryID: 2, serialNumber: "A")
@@ -302,16 +302,16 @@ struct SerialMonitorWorkspaceTests {
     fixture.devices = [replacement]
     let disconnect = try #require(fixture.disconnect)
     disconnect("Disconnected")
-    await waitFor { workspace.isWaitingSerialReconnect }
+    try await waitFor { workspace.isWaitingSerialReconnect }
     #expect(workspace.isWaitingSerialReconnect)
     #expect(!workspace.serialConnected)
-    #expect(fixture.attempts == [original])
+    #expect(fixture.openedDevice == original)
 
     workspace.selectDeviceAndMonitor(replacement)
-    await waitFor { workspace.serialConnected }
+    try await waitFor { workspace.serialConnected }
     #expect(workspace.serialConnected)
     #expect(!workspace.isWaitingSerialReconnect)
-    #expect(fixture.attempts == [original, replacement])
+    #expect(fixture.openedDevice == replacement)
   }
 
   @Test func automaticReconnectionFindsTheOriginalDeviceAtItsNewPath() async throws {
@@ -331,16 +331,56 @@ struct SerialMonitorWorkspaceTests {
     fixture.devices = [bystander]
     let disconnect = try #require(fixture.disconnect)
     disconnect("Disconnected")
-    await waitFor { workspace.isWaitingSerialReconnect }
+    try await waitFor { workspace.isWaitingSerialReconnect }
     #expect(workspace.serialPath == original.id)
-    #expect(fixture.attempts == [original])
+    #expect(!workspace.serialConnected)
+    #expect(fixture.openedDevice == original)
 
     fixture.devices = [bystander, reenumerated]
     workspace.refreshDevices()
     #expect(workspace.serialConnected)
     #expect(!workspace.isWaitingSerialReconnect)
     #expect(workspace.serialPath == reenumerated.id)
-    #expect(fixture.attempts == [original, reenumerated])
+    #expect(fixture.openedDevice == reenumerated)
+  }
+
+  @Test(arguments: [EBUSY, ENODEV])
+  func reconnectionWaitsForTransientPortErrorsAndStopsOnAccessDenied(_ transient: Int32)
+    async throws
+  {
+    let (defaults, suite) = try makeIsolatedDefaults()
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let fixture = SerialFixture()
+    let original = usbPort(14201, registryID: 1, serialNumber: "A")
+    let reenumerated = usbPort(14203, registryID: 2, serialNumber: "A")
+    fixture.devices = [original]
+    let workspace = Workspace(
+      preferences: defaults, discoverSerial: { fixture.devices }, discoverProbes: { [] },
+      serialConnector: fixture.connect)
+    workspace.refreshDevices()
+    workspace.toggleSerial()
+    try #require(workspace.serialConnected)
+
+    fixture.devices = []
+    let disconnect = try #require(fixture.disconnect)
+    disconnect("Disconnected")
+    try await waitFor { workspace.isWaitingSerialReconnect }
+
+    fixture.devices = [reenumerated]
+    fixture.nextOpenError = serialOpenError(transient, message: "Port is not ready")
+    workspace.refreshDevices()
+    #expect(workspace.isWaitingSerialReconnect)
+    #expect(!workspace.serialConnected)
+    #expect(workspace.errorMessage == nil)
+
+    let denied = serialOpenError(EACCES, message: "Permission to open port was denied")
+    fixture.nextOpenError = denied
+    workspace.refreshDevices()
+    #expect(!workspace.isWaitingSerialReconnect)
+    #expect(workspace.errorMessage == denied.localizedDescription)
+    workspace.refreshDevices()
+    #expect(!workspace.serialConnected)
+    #expect(fixture.openedDevice == original)
   }
 
   @Test func postFlashMonitorWaitsForEnumerationAndRetriesABusyPort() throws {
@@ -354,18 +394,17 @@ struct SerialMonitorWorkspaceTests {
     workspace.refreshDevices()
     workspace.autoReconnectSerial = false
     workspace.schedulePostFlashMonitor(resuming: nil)
-    #expect(fixture.attempts.isEmpty)
+    #expect(!workspace.serialConnected)
 
     fixture.devices = [device]
-    fixture.failNextOpen = true
+    fixture.nextOpenError = serialOpenError(EBUSY, message: "Port busy")
     workspace.refreshDevices()
     #expect(!workspace.serialConnected)
-    #expect(fixture.attempts == [device])
 
     workspace.refreshDevices()
     #expect(workspace.serialConnected)
     #expect(workspace.activePane == .serial)
-    #expect(fixture.attempts == [device, device])
+    #expect(fixture.openedDevice == device)
   }
 
   @Test func postFlashMonitorRetriesWithoutAnotherHardwareNotification() async throws {
@@ -378,12 +417,29 @@ struct SerialMonitorWorkspaceTests {
       preferences: defaults, discoverSerial: { fixture.devices }, discoverProbes: { [] },
       serialConnector: fixture.connect)
     workspace.refreshDevices()
-    fixture.failNextOpen = true
+    fixture.nextOpenError = serialOpenError(EBUSY, message: "Port busy")
     workspace.schedulePostFlashMonitor(resuming: nil)
-    #expect(fixture.attempts == [device])
+    #expect(!workspace.serialConnected)
 
-    await waitFor { workspace.serialConnected }
+    try await waitFor { workspace.serialConnected }
     #expect(workspace.serialConnected)
-    #expect(fixture.attempts == [device, device])
+    #expect(fixture.openedDevice == device)
+  }
+
+  @Test func postFlashMonitorReportsAccessDeniedAndStopsRetrying() throws {
+    let (defaults, suite) = try makeIsolatedDefaults()
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let fixture = SerialFixture()
+    fixture.devices = [usbPort(14201, registryID: 1)]
+    let workspace = Workspace(
+      preferences: defaults, discoverSerial: { fixture.devices }, discoverProbes: { [] },
+      serialConnector: fixture.connect)
+    workspace.refreshDevices()
+    let denied = serialOpenError(EACCES, message: "Permission to open port was denied")
+    fixture.nextOpenError = denied
+    workspace.schedulePostFlashMonitor(resuming: nil)
+    #expect(workspace.errorMessage == denied.localizedDescription)
+    workspace.refreshDevices()
+    #expect(!workspace.serialConnected)
   }
 }

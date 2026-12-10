@@ -2147,8 +2147,11 @@ final class Workspace {
           .init("log.serialReconnected", defaultValue: "Reconnected to \(device.label).")),
         timestamp: currentSerialTimestamp(),
         showTimestamp: showTimestamps)
+    } catch let error where Self.canRetrySerialOpen(error) {
+      // Device discovery and the availability of its serial node can briefly differ.
     } catch {
-      // Keep waiting; macOS USB serial drivers may briefly return EBUSY right after enumeration.
+      setPendingAutoReconnect(nil)
+      reportError(error.localizedDescription)
     }
   }
 
@@ -2791,8 +2794,11 @@ final class Workspace {
       if serialPath != device.id { serialPath = device.id }
       postFlashMonitor = nil
       revealConsoleOutput(.serial)
+    } catch let error where Self.canRetrySerialOpen(error) {
+      // Retry after the driver finishes reenumerating the port.
     } catch {
-      // A newly enumerated device may need another scan before its port can be opened.
+      postFlashMonitor = nil
+      reportError(error.localizedDescription, logDestination: .build)
     }
   }
 
@@ -2804,6 +2810,15 @@ final class Workspace {
       return false
     }
     return !serialMonitor.isClosing(device)
+  }
+
+  private static func canRetrySerialOpen(_ error: any Error) -> Bool {
+    let failure = error as NSError
+    guard failure.domain == NSPOSIXErrorDomain else { return false }
+    switch failure.code {
+    case Int(EBUSY), Int(ENODEV), Int(ENOENT), Int(ENXIO): return true
+    default: return false
+    }
   }
 
   private func resumeUARTMonitor(_ paused: SerialMonitor?) {
@@ -3211,7 +3226,13 @@ extension Workspace: STM32Workflow.Interaction {
       if autoMonitorAfterFlash, pendingAutoReconnect == nil, !serialConnected,
         let device = selectedSerial, isSerialPortAvailable(device)
       {
-        try? connectSerial(device)
+        do {
+          try connectSerial(device)
+        } catch {
+          output.appendSerialNotice(
+            error.localizedDescription, timestamp: currentSerialTimestamp(),
+            showTimestamp: showTimestamps)
+        }
       }
     case .startingApplication:
       statusState = .startingApplication

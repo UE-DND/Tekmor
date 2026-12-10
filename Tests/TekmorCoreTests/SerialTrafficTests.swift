@@ -57,6 +57,19 @@ import Testing
   #expect(overrun.newlineCount == 200_000)
 }
 
+@Test func serialConnectionRejectsADisappearedIOKitServiceWithADeviceError() throws {
+  let missing = SerialDevice(
+    id: "/dev/cu.tekmor-\(UUID())", label: "Removed port", registryID: 0)
+  do {
+    _ = try SerialConnection(
+      device: missing, settings: SerialSettings(), receive: { _ in }, disconnected: { _ in })
+    Issue.record("Expected the port to be rejected without its IOKit service.")
+  } catch let failure as NSError {
+    #expect(failure.domain == NSPOSIXErrorDomain)
+    #expect(failure.code == Int(ENODEV))
+  }
+}
+
 @Test func serialConnectionTransfersBothWaysAndRejectsWritesAfterClose() async throws {
   var master: Int32 = -1
   var slave: Int32 = -1

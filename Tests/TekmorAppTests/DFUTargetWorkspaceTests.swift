@@ -54,7 +54,10 @@ struct DFUTargetWorkspaceTests {
     devices = [second]
     workspace.refreshDevices()
     #expect(workspace.flashDFU == nil)
-    #expect(workspace.dfuIssue != nil)
+    #expect(
+      workspace.dfuIssue
+        == workspace.l10n.tr(
+          .init("issue.selectDFU", defaultValue: "Select a USB DFU device for flashing")))
 
     devices = [reconnected, second]
     let relaunched = fixture.workspace(discoverDFU: { devices })
@@ -114,7 +117,7 @@ struct DFUTargetWorkspaceTests {
     let workspace = Workspace(
       preferences: fixture.defaults, discoverSerial: { [port] }, discoverProbes: { [] },
       discoverDFU: { [] },
-      serialConnector: { device, _, _, _ in TestSerialConnection(device: device) })
+      serialConnector: { _, _, _, _ in SerialMonitorTestConnection() })
 
     await workspace.refreshTools()
     try #require(workspace.acceptDrop([firstProject]))
@@ -138,13 +141,6 @@ struct DFUTargetWorkspaceTests {
 
     workspace.toggleSerial()
     #expect(workspace.serialConnected)
-  }
-
-  private struct TestSerialConnection: WorkspaceSerialConnection {
-    let device: SerialDevice
-
-    func send(_ bytes: Data) async throws {}
-    func close() async {}
   }
 
   @MainActor

@@ -369,12 +369,7 @@ public final class SerialConnection: Sendable {
   ) throws {
     try settings.validate()
     guard DeviceDiscovery.serial().contains(device) else {
-      throw TekmorError(
-        TekmorLocalization.core(
-          .init(
-            "core.hardware.serialDisconnected",
-            defaultValue: "Serial port disconnected. Reconnect it and select the port again.",
-            bundle: .atURL(Bundle.module.bundleURL))))
+      throw Self.serialError(ENODEV, device: device)
     }
     let fd = open(device.id, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC)
     guard fd >= 0 else { throw Self.serialError(errno, device: device) }
@@ -464,7 +459,7 @@ public final class SerialConnection: Sendable {
           } else if code == EINTR || code == EAGAIN || code == EWOULDBLOCK {
             continuation.resume(returning: 0)
           } else {
-            continuation.resume(throwing: Self.sendError(device))
+            continuation.resume(throwing: Self.sendError(device, code: code))
           }
         }
       }
@@ -512,33 +507,46 @@ public final class SerialConnection: Sendable {
     }
   }
 
-  private static func sendError(_ device: SerialDevice) -> TekmorError {
-    TekmorError(
-      TekmorLocalization.core(
-        .init(
-          "core.hardware.serialSendFailed",
-          defaultValue:
-            "Could not finish sending to \(device.label). Some bytes may have been sent.",
-          bundle: .atURL(Bundle.module.bundleURL))))
+  private static func sendError(_ device: SerialDevice, code: Int32? = nil) -> any Error {
+    let message = TekmorLocalization.core(
+      .init(
+        "core.hardware.serialSendFailed",
+        defaultValue:
+          "Could not finish sending to \(device.label). Some bytes may have been sent.",
+        bundle: .atURL(Bundle.module.bundleURL)))
+    if let code {
+      return NSError(
+        domain: NSPOSIXErrorDomain, code: Int(code), userInfo: [NSLocalizedDescriptionKey: message])
+    }
+    return TekmorError(message)
   }
 
-  private static func serialError(_ code: Int32, device: SerialDevice) -> TekmorError {
-    if code == EBUSY || code == EACCES {
-      return TekmorError(
+  private static func serialError(_ code: Int32, device: SerialDevice) -> NSError {
+    let message =
+      switch code {
+      case EBUSY, EACCES:
         TekmorLocalization.core(
           .init(
             "core.hardware.serialOpenFailed",
             defaultValue:
               "Cannot open serial port \(device.label). Close any program using it and check access permissions.",
-            bundle: .atURL(Bundle.module.bundleURL))))
-    }
-    return TekmorError(
-      TekmorLocalization.core(
-        .init(
-          "core.hardware.serialConfigFailed",
-          defaultValue:
-            "Cannot configure serial port \(device.label) (\(String(cString: strerror(code)))). Check the USB connection.",
-          bundle: .atURL(Bundle.module.bundleURL))))
+            bundle: .atURL(Bundle.module.bundleURL)))
+      case ENODEV, ENOENT, ENXIO:
+        TekmorLocalization.core(
+          .init(
+            "core.hardware.serialDisconnected",
+            defaultValue: "Serial port disconnected. Reconnect it and select the port again.",
+            bundle: .atURL(Bundle.module.bundleURL)))
+      default:
+        TekmorLocalization.core(
+          .init(
+            "core.hardware.serialConfigFailed",
+            defaultValue:
+              "Cannot configure serial port \(device.label) (\(String(cString: strerror(code)))). Check the USB connection.",
+            bundle: .atURL(Bundle.module.bundleURL)))
+      }
+    return NSError(
+      domain: NSPOSIXErrorDomain, code: Int(code), userInfo: [NSLocalizedDescriptionKey: message])
   }
 }
 

@@ -42,15 +42,16 @@ struct OptionBytesWorkspaceTests {
       id: "/dev/cu.option-bytes", label: "Test UART", registryID: 4, isUSB: true)
     let serialClose = AsyncStream<Void>.makeStream()
     defer { serialClose.continuation.finish() }
-    var openedPorts: [SerialDevice] = []
     let workspace = Workspace(
       preferences: defaults,
       discoverSerial: { [serial] },
       discoverProbes: { [] },
       discoverDFU: { [dfuA, dfuB] },
-      serialConnector: { device, _, _, _ in
-        openedPorts.append(device)
-        return ClosingSerialConnection(device: device, closeGate: serialClose.stream)
+      serialConnector: { _, _, _, _ in
+        SerialMonitorTestConnection {
+          var iterator = serialClose.stream.makeAsyncIterator()
+          _ = await iterator.next()
+        }
       })
     await workspace.refreshTools()
     try #require(workspace.programmerIssue == nil)
@@ -83,7 +84,7 @@ struct OptionBytesWorkspaceTests {
     #expect(!workspace.canSelectMonitorPort)
     workspace.openOptionBytes(for: .uart(serial))
     #expect(workspace.optionBytesSession == nil)
-    #expect(openedPorts == [serial])
+    #expect(!workspace.serialConnected)
 
     serialClose.continuation.finish()
     let deadline = ContinuousClock.now + .seconds(2)
@@ -93,19 +94,7 @@ struct OptionBytesWorkspaceTests {
     #expect(workspace.canStartAction)
     #expect(workspace.canSelectMonitorPort)
     #expect(workspace.serialConnected)
+    #expect(workspace.selectedSerial == serial)
     #expect(workspace.optionBytesSession == nil)
-    #expect(openedPorts == [serial, serial])
-  }
-
-  private struct ClosingSerialConnection: WorkspaceSerialConnection {
-    let device: SerialDevice
-    let closeGate: AsyncStream<Void>
-
-    func send(_ bytes: Data) async throws {}
-
-    func close() async {
-      var iterator = closeGate.makeAsyncIterator()
-      _ = await iterator.next()
-    }
   }
 }

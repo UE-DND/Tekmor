@@ -3,7 +3,6 @@ import Observation
 import TekmorCore
 
 protocol WorkspaceSerialConnection: Sendable {
-  var device: SerialDevice { get }
   func send(_ bytes: Data) async throws
   func close() async
 }
@@ -14,7 +13,7 @@ extension SerialConnection: WorkspaceSerialConnection {}
 @MainActor @Observable
 final class SerialMonitorSession {
   typealias Connector =
-    (SerialDevice, SerialSettings, @escaping @Sendable (Data) -> Void, @escaping ToolLog)
+    @MainActor (SerialDevice, SerialSettings, @escaping @Sendable (Data) -> Void, @escaping ToolLog)
     throws -> any WorkspaceSerialConnection
 
   enum Event {
@@ -26,6 +25,7 @@ final class SerialMonitorSession {
 
   private struct ActiveConnection {
     let id: UUID
+    let device: SerialDevice
     let connection: any WorkspaceSerialConnection
     let settings: SerialSettings
     let onEvent: @MainActor (Event) -> Void
@@ -48,7 +48,7 @@ final class SerialMonitorSession {
   private var deferred: DeferredOpen?
   private var sendTask: Task<Void, Never>?
 
-  var device: SerialDevice? { active?.connection.device }
+  var device: SerialDevice? { active?.device }
   var isConnected: Bool { active != nil }
   var isSending: Bool { sendTask != nil }
   var deferredDevice: SerialDevice? { deferred?.device }
@@ -67,7 +67,11 @@ final class SerialMonitorSession {
     let receive: @Sendable (Data) -> Void = { [weak self] bytes in
       guard inbox.append(bytes) else { return }
       Task { @MainActor in
-        try? await Task.sleep(for: .milliseconds(24))
+        do {
+          try await Task.sleep(for: .milliseconds(24))
+        } catch {
+          return
+        }
         guard let self, let active = self.active, active.id == id else { return }
         active.onEvent(.received)
       }
@@ -80,7 +84,8 @@ final class SerialMonitorSession {
       }
     }
     let connection = try connector(device, settings, receive, disconnected)
-    active = ActiveConnection(id: id, connection: connection, settings: settings, onEvent: onEvent)
+    active = ActiveConnection(
+      id: id, device: device, connection: connection, settings: settings, onEvent: onEvent)
     cancelDeferredOpen()
     onEvent(.opened(inbox))
   }
@@ -97,7 +102,7 @@ final class SerialMonitorSession {
       await connection.close()
       self?.closing.removeValue(forKey: id)
     }
-    closing[id] = ClosingConnection(device: connection.device, task: task)
+    closing[id] = ClosingConnection(device: active.device, task: task)
     active.onEvent(.closed)
   }
 
@@ -116,8 +121,8 @@ final class SerialMonitorSession {
   )? {
     if deferredDevice?.isSamePort(as: device) == true { cancelDeferredOpen() }
     let paused: (device: SerialDevice, settings: SerialSettings)?
-    if let active, active.connection.device.isSamePort(as: device) {
-      paused = (active.connection.device, active.settings)
+    if let active, active.device.isSamePort(as: device) {
+      paused = (active.device, active.settings)
       close()
     } else {
       paused = nil
