@@ -7452,23 +7452,6 @@
         }
       }
     },
-    "tools.action.checkUpdates" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Check for Updates"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "检查更新"
-          }
-        }
-      }
-    },
     "tools.action.install" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7584,23 +7567,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "全部更新"
-          }
-        }
-      }
-    },
-    "tools.action.updateAllCount" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Update All (%lld)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "全部更新（%lld）"
           }
         }
       }

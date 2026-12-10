@@ -96,8 +96,8 @@ struct ToolchainsView: View {
     let installedCount = bundles.filter(\.installed).count
     let hasMissing = workspace.missingRequiredToolCount > 0
     let issue = workspace.toolchainValidationIssue
-    let canBatchAction = workspace.cubeVersion != nil && (hasMissing || issue != nil)
-    let canCheckUpdates = workspace.cubeVersion != nil && !hasMissing && issue == nil
+    let canRepair = workspace.cubeVersion != nil && !hasMissing && issue != nil
+    let canShowUpdateStatus = workspace.cubeVersion != nil && !hasMissing && issue == nil
     let updates = workspace.updatableTargets
     let obsoleteBundles = workspace.obsoleteBundles
 
@@ -131,68 +131,49 @@ struct ToolchainsView: View {
 
         Spacer()
 
-        if canBatchAction {
-          Button(
-            l10n.tr(
-              issue != nil && !hasMissing
-                ? .init("tools.action.repair", defaultValue: "Repair")
-                : .init("tools.action.installMissing", defaultValue: "Install Missing"))
-          ) {
+        if canRepair {
+          Button(l10n.tr(.init("tools.action.repair", defaultValue: "Repair"))) {
             workspace.start(.prepareAllTools)
           }
           .buttonStyle(TekmorFlatActionButtonStyle(tint: TekmorColor.brand, compact: true))
           .disabled(!workspace.canStartAction || workspace.loadingCube)
-        } else if canCheckUpdates {
-          HStack(spacing: 10) {
-            if case .updatingToolProgress = workspace.statusState {
-              InlineStatusIndicator(
-                text: workspace.status,
-                color: TekmorColor.brand,
-                textColor: TekmorColor.textSecondary,
-                spinning: true)
-            } else if !updates.isEmpty {
-              Button(
-                l10n.tr(
-                  .init(
-                    "tools.action.updateAllCount",
-                    defaultValue: "Update All (\(updates.count))"))
-              ) {
-                workspace.requestToolUpdates(updates)
-              }
-              .buttonStyle(TekmorFlatActionButtonStyle(tint: TekmorColor.brand, compact: true))
-              .disabled(!workspace.canStartAction || workspace.loadingCube)
-            } else if workspace.hasCheckedToolUpdates && !workspace.checkingToolUpdates
-              && workspace.toolUpdateCheckError == nil
-            {
-              InlineStatusIndicator(
-                text: l10n.tr(.init("tools.status.upToDate", defaultValue: "Up to date")),
-                color: TekmorColor.success,
-                textColor: TekmorColor.textSecondary,
-                icon: "checkmark.circle.fill")
-            }
-
-            if workspace.checkingToolUpdates {
-              InlineStatusIndicator(
-                text: l10n.tr(
-                  .init("tools.status.checkingUpdates", defaultValue: "Checking for Updates…")),
-                color: TekmorColor.brand,
-                textColor: TekmorColor.textSecondary,
-                spinning: true)
-            } else {
-              Button(
-                l10n.tr(.init("tools.action.checkUpdates", defaultValue: "Check for Updates"))
-              ) {
-                Task { await workspace.checkToolUpdates() }
-              }
-              .buttonStyle(
-                TekmorFlatActionButtonStyle(tint: TekmorColor.textSecondary, compact: true)
-              )
-              .disabled(!workspace.canStartAction || workspace.loadingCube)
-            }
+        } else if canShowUpdateStatus {
+          if case .updatingToolProgress = workspace.statusState {
+            InlineStatusIndicator(
+              text: workspace.status,
+              color: TekmorColor.brand,
+              textColor: TekmorColor.textSecondary,
+              spinning: true)
+          } else if workspace.checkingToolUpdates {
+            InlineStatusIndicator(
+              text: l10n.tr(
+                .init("tools.status.checkingUpdates", defaultValue: "Checking for Updates…")),
+              color: TekmorColor.brand,
+              textColor: TekmorColor.textSecondary,
+              spinning: true)
+          } else if !updates.isEmpty {
+            let countText = l10n.tr(
+              .init("sidebar.tools.updateCount", defaultValue: "\(updates.count) updates"))
+            let totalBytes = updates.compactMap(\.packedSize).reduce(Int64(0), +)
+            let summary =
+              totalBytes > 0
+              ? "\(countText) · \(workspace.formatBytes64(totalBytes))"
+              : countText
+            Text(summary)
+              .font(.system(size: 11.5).monospacedDigit())
+              .foregroundStyle(TekmorColor.textSecondary)
+              .lineLimit(1)
+          } else if workspace.hasCheckedToolUpdates && workspace.toolUpdateCheckError == nil {
+            InlineStatusIndicator(
+              text: l10n.tr(.init("tools.status.upToDate", defaultValue: "Up to date")),
+              color: TekmorColor.success,
+              textColor: TekmorColor.textSecondary,
+              icon: "checkmark.circle.fill")
           }
         }
       }
-      .padding(.bottom, 8)
+      .frame(minHeight: 22)
+      .padding(.bottom, 6)
 
       HairlineDivider()
 
@@ -397,7 +378,8 @@ struct ToolchainsView: View {
         .foregroundStyle(TekmorColor.textSecondary)
       Spacer()
     }
-    .padding(.bottom, 8)
+    .frame(minHeight: 22)
+    .padding(.bottom, 6)
   }
 }
 
