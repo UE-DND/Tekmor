@@ -72,7 +72,7 @@ public struct CommandRunner: Sendable {
     return try await withTaskCancellationHandler {
       try Task.checkCancellation()
       return try await withCheckedThrowingContinuation { continuation in
-        DispatchQueue.global(qos: .userInitiated).async {
+        Thread.detachNewThread {
           continuation.resume(
             with: Result {
               try child.call(executable, arguments, directory, environment, log)
@@ -208,26 +208,48 @@ private final class ChildProcess: Sendable {
       close(descriptor)
     }
     parentWriters.removeAll()
-
-    let readers = DispatchGroup()
-    let output = Capture()
-    let errors = Capture()
-    for (fd, capture) in [(stdout[0], output), (stderr[0], errors)] {
-      readers.enter()
-      DispatchQueue.global(qos: .userInitiated).async {
-        capture.read(from: fd, log: log)
-        readers.leave()
+    for descriptor in [stdout[0], stderr[0]] {
+      let flags = fcntl(descriptor, F_GETFL)
+      if flags < 0 || fcntl(descriptor, F_SETFL, flags | O_NONBLOCK) < 0 {
+        let failure = errno
+        cancel()
+        try check(failure)
       }
+    }
+
+    var output = PipeCapture()
+    var errors = PipeCapture()
+    var active = [(fd: stdout[0], isError: false), (fd: stderr[0], isError: true)]
+    while !active.isEmpty {
+      var pollFDs = active.map { pollfd(fd: $0.fd, events: Int16(POLLIN), revents: 0) }
+      let ready = Darwin.poll(&pollFDs, nfds_t(pollFDs.count), -1)
+      if ready < 0 {
+        if errno == EINTR { continue }
+        let failure = errno
+        cancel()
+        try check(failure)
+      }
+      var remaining: [(fd: Int32, isError: Bool)] = []
+      for (entry, pollFD) in zip(active, pollFDs) {
+        if pollFD.revents == 0 {
+          remaining.append(entry)
+          continue
+        }
+        let keepOpen =
+          entry.isError
+          ? errors.drain(from: entry.fd, log: log)
+          : output.drain(from: entry.fd, log: log)
+        if keepOpen { remaining.append(entry) }
+      }
+      active = remaining
     }
     var status: Int32 = 0
     while waitpid(childPID, &status, 0) < 0 {
       if errno == EINTR { continue }
       let failure = errno
       cancel()
-      readers.wait()
       try check(failure)
     }
-    readers.wait()
     let signal = status & 0x7f
     return CommandResult(
       status: signal == 0 ? (status >> 8) & 0xff : 128 + signal,
@@ -269,19 +291,27 @@ private final class ChildProcess: Sendable {
   }
 }
 
-private final class Capture: Sendable {
-  private let captured = Mutex("")
-  var text: String { captured.withLock { $0 } }
+private struct PipeCapture {
+  private var data = Data()
+  private var pending = Data()
+  private let captureLimit = 4 * 1024 * 1024
 
-  func read(from fd: Int32, log: ToolLog) {
-    var data = Data()
+  var text: String { String(decoding: data, as: UTF8.self) }
+
+  mutating func drain(from fd: Int32, log: ToolLog) -> Bool {
     var buffer = [UInt8](repeating: 0, count: 8192)
-    var pending = Data()
-    let captureLimit = 4 * 1024 * 1024
     while true {
       let count = Darwin.read(fd, &buffer, buffer.count)
-      if count < 0 && errno == EINTR { continue }
-      if count <= 0 { break }
+      if count < 0 {
+        if errno == EINTR { continue }
+        if errno == EAGAIN || errno == EWOULDBLOCK { return true }
+        finish(log: log)
+        return false
+      }
+      if count == 0 {
+        finish(log: log)
+        return false
+      }
       data.append(contentsOf: buffer.prefix(count))
       if data.count > captureLimit { data.removeFirst(data.count - captureLimit) }
       pending.append(contentsOf: buffer.prefix(count))
@@ -293,8 +323,12 @@ private final class Capture: Sendable {
         pending.removeAll(keepingCapacity: true)
       }
     }
-    if !pending.isEmpty { log(String(decoding: pending, as: UTF8.self)) }
-    let text = String(decoding: data, as: UTF8.self)
-    captured.withLock { $0 = text }
+  }
+
+  private mutating func finish(log: ToolLog) {
+    if !pending.isEmpty {
+      log(String(decoding: pending, as: UTF8.self))
+      pending.removeAll(keepingCapacity: false)
+    }
   }
 }
