@@ -7,9 +7,14 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{
-    ActiveTheme, Disableable as _, Selectable as _, Sizable as _, TitleBar, h_flex, v_flex,
+    ActiveTheme, Disableable as _, InteractiveElementExt as _, Selectable as _, Sizable as _,
+    h_flex, v_flex,
 };
-use gpui_kit::{App, Entity, FontWeight, IntoElement, Window, div, prelude::*, px};
+use gpui_kit::{
+    App, Entity, FontWeight, IntoElement, MouseButton, TestSupportExt, Window, WindowControlArea,
+    div, prelude::*, px,
+};
+use std::{cell::Cell, rc::Rc};
 use tekmor_core::l10n;
 use tekmor_core::stm32_workflow::{WorkflowAction, WorkflowStage};
 
@@ -17,10 +22,7 @@ pub const TITLE_BAR_HEIGHT: f32 = 52.;
 
 pub fn render_title_bar(
     ws: &Workspace,
-    window: &Window,
     ws_entity: &Entity<Workspace>,
-    sidebar_width: f32,
-    on_toggle_sidebar: impl Fn(&mut Window, &mut App) + 'static,
     cx: &App,
 ) -> impl IntoElement {
     let mut title = match &ws.active_section {
@@ -301,46 +303,52 @@ pub fn render_title_bar(
         );
     }
 
-    let leading_inset = if cfg!(target_os = "macos") && !window.is_fullscreen() {
-        80.
-    } else {
-        12.
-    };
-
-    TitleBar::new()
+    let should_move = Rc::new(Cell::new(false));
+    let move_state = should_move.clone();
+    let up_state = should_move.clone();
+    div()
+        .id("tekmor-title-bar")
         .h(px(TITLE_BAR_HEIGHT))
-        .bg(cx.theme().title_bar.opacity(0.))
-        .border_b_0()
-        .child(
-            h_flex()
-                .w(px((sidebar_width - leading_inset - 8.).max(36.)))
-                .flex_shrink_0()
-                .items_center()
-                .justify_end()
-                .child(
-                    ui::icon_button(
-                        "toggle-sidebar-btn",
-                        IconName::PanelLeft,
-                        l10n::tr("sidebar.projects"),
-                    )
-                    .size(px(34.))
-                    .on_click(move |_, w, cx| on_toggle_sidebar(w, cx)),
-                ),
-        )
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_between()
+        .bg(if devices {
+            cx.theme().background
+        } else {
+            cx.theme().title_bar
+        })
+        .border_b_1()
+        .border_color(cx.theme().title_bar_border)
+        .on_mouse_down(MouseButton::Left, move |_, window, _| {
+            move_state.set(!window.default_prevented());
+        })
+        .on_mouse_up(MouseButton::Left, move |_, _, _| {
+            up_state.set(false);
+        })
+        .on_mouse_move(move |event: &gpui_kit::MouseMoveEvent, window, _| {
+            if event.pressed_button == Some(MouseButton::Left) && should_move.replace(false) {
+                window.start_window_move();
+            }
+        })
+        .on_double_click(|_, window, _| window.titlebar_double_click())
+        .test_support()
         .child(
             v_flex()
                 .flex_1()
                 .overflow_hidden()
-                .px(px(26.))
+                .px(px(18.))
                 .justify_center()
                 .child(
                     div()
+                        .id("detail-title")
+                        .test_support()
                         .text_size(if devices {
                             type_scale::HEADING
                         } else {
                             type_scale::BODY
                         })
-                        .font_weight(FontWeight::BOLD)
+                        .font_weight(FontWeight::SEMIBOLD)
                         .truncate()
                         .child(title),
                 )
@@ -355,4 +363,82 @@ pub fn render_title_bar(
                 }),
         )
         .child(div().pr(px(12.)).child(actions))
+}
+
+pub fn render_window_controls(window: &Window, cx: &App) -> impl IntoElement {
+    let controls = window.window_controls();
+    let mut buttons = h_flex().h_full().flex_shrink_0();
+    if controls.minimize {
+        buttons = buttons.child(
+            div()
+                .id("window-minimize")
+                .window_control_area(WindowControlArea::Min)
+                .flex()
+                .w(px(46.))
+                .h_full()
+                .items_center()
+                .justify_center()
+                .text_color(cx.theme().foreground)
+                .hover(|style| style.bg(cx.theme().secondary_hover))
+                .child(icon(IconName::WindowMinimize)),
+        );
+    }
+    if controls.maximize {
+        buttons = buttons.child(
+            div()
+                .id("window-maximize")
+                .window_control_area(WindowControlArea::Max)
+                .flex()
+                .w(px(46.))
+                .h_full()
+                .items_center()
+                .justify_center()
+                .text_color(cx.theme().foreground)
+                .hover(|style| style.bg(cx.theme().secondary_hover))
+                .child(icon(if window.is_maximized() {
+                    IconName::WindowRestore
+                } else {
+                    IconName::WindowMaximize
+                })),
+        );
+    }
+    buttons = buttons.child(
+        div()
+            .id("window-close")
+            .window_control_area(WindowControlArea::Close)
+            .flex()
+            .w(px(46.))
+            .h_full()
+            .items_center()
+            .justify_center()
+            .text_color(cx.theme().foreground)
+            .hover(|style| {
+                style
+                    .bg(cx.theme().danger)
+                    .text_color(cx.theme().danger_foreground)
+            })
+            .child(icon(IconName::WindowClose)),
+    );
+
+    h_flex()
+        .id("window-controls-bar")
+        .w_full()
+        .h(px(34.))
+        .flex_shrink_0()
+        .bg(cx.theme().title_bar)
+        .border_b_1()
+        .border_color(cx.theme().title_bar_border)
+        .child(
+            div()
+                .window_control_area(WindowControlArea::Drag)
+                .flex_1()
+                .h_full()
+                .flex()
+                .items_center()
+                .px(px(12.))
+                .text_size(type_scale::CAPTION)
+                .text_color(cx.theme().muted_foreground)
+                .child(l10n::tr("Tekmor")),
+        )
+        .child(buttons)
 }

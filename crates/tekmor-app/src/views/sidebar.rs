@@ -2,6 +2,7 @@ use crate::preferences::{ProjectSort, SidebarSection};
 use crate::theme::type_scale;
 use crate::theme::{flat_section_header, icon, inline_status_dot};
 use crate::ui;
+use crate::views::title_bar::TITLE_BAR_HEIGHT;
 use crate::workspace::Workspace;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
@@ -14,7 +15,12 @@ use gpui_kit::{
 use tekmor_core::l10n;
 use tekmor_core::updater::UpdateAvailability;
 
-pub fn render_sidebar(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App) -> impl IntoElement {
+pub fn render_sidebar(
+    ws: &Workspace,
+    ws_entity: &Entity<Workspace>,
+    window: &Window,
+    cx: &App,
+) -> impl IntoElement {
     let active = ws.active_section.clone();
     let prefs = ws.store.data();
     let current_sort = prefs.project_sort;
@@ -49,11 +55,17 @@ pub fn render_sidebar(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App) -
             h_flex()
                 .items_center()
                 .justify_between()
+                .h(px(TITLE_BAR_HEIGHT))
+                .flex_shrink_0()
                 .px(px(10.))
-                .pt(px(3.))
-                .pb(px(2.))
+                // Leave room for the native traffic lights in a windowed Mac app.
+                .when(
+                    cfg!(target_os = "macos") && !window.is_fullscreen(),
+                    |row| row.pl(px(80.)),
+                )
                 .child(
                     div()
+                        .truncate()
                         .text_size(type_scale::CONTROL)
                         .font_semibold()
                         .text_color(cx.theme().muted_foreground)
@@ -325,11 +337,7 @@ fn sidebar_row(
                         .flex_1()
                         .truncate()
                         .text_size(type_scale::BODY)
-                        .font_weight(if selected {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::MEDIUM
-                        })
+                        .font_weight(FontWeight::NORMAL)
                         .child(label),
                 ),
         )

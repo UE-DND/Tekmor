@@ -1,4 +1,3 @@
-use super::PanelAnimation;
 use crate::preferences::{PreferencesStore, SidebarSection};
 use crate::theme::type_scale;
 use crate::theme::{self, CalloutKind, ui_font_family};
@@ -13,7 +12,7 @@ use gpui_kit::component::dialog::{DialogFooter, DialogId};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::separator::Separator;
 use gpui_kit::component::{
-    ActiveTheme, ResizableState, Sizable as _, WindowExt as _, h_resizable, resizable_panel, v_flex,
+    ActiveTheme, Sizable as _, WindowExt as _, h_resizable, resizable_panel, v_flex,
 };
 use gpui_kit::{
     AnyElement, App, Context, Div, Entity, FocusHandle, IntoElement, Render, Subscription,
@@ -27,9 +26,6 @@ struct WorkspaceNotice;
 
 pub struct MainSplitView {
     pub workspace: Entity<Workspace>,
-    sidebar_state: Entity<ResizableState>,
-    sidebar_visible: bool,
-    sidebar_animation: PanelAnimation,
     detail_views: Vec<(Uuid, Entity<ProjectDetailView>)>,
     tool_log_view: Entity<ToolLogView>,
     settings_view: Entity<SettingsView>,
@@ -59,14 +55,8 @@ fn sync_dialog<T>(
 }
 
 impl MainSplitView {
-    fn toggle_sidebar(&mut self, cx: &mut Context<'_, Self>) {
-        self.sidebar_visible = !self.sidebar_visible;
-        cx.notify();
-    }
-
     pub fn new(store: PreferencesStore, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let workspace = cx.new(|cx| Workspace::initialize(store, cx));
-        let sidebar_state = cx.new(|_| ResizableState::default());
         let tool_log_view = cx.new(|cx| ToolLogView::new(workspace.clone(), window, cx));
         let settings_view = cx.new(|cx| SettingsView::new(workspace.clone(), window, cx));
         let focus_handle = cx.focus_handle();
@@ -91,9 +81,6 @@ impl MainSplitView {
 
         Self {
             workspace,
-            sidebar_state,
-            sidebar_visible: true,
-            sidebar_animation: PanelAnimation::new(true),
             detail_views: Vec::new(),
             tool_log_view,
             settings_view,
@@ -309,9 +296,6 @@ impl MainSplitView {
         .on_action(cx.listener(|v, _: &commands::StopWorkflow, _, cx| {
             v.workspace.update(cx, Workspace::stop_active_task);
         }))
-        .on_action(cx.listener(|v, _: &commands::ToggleSidebar, _, cx| {
-            v.toggle_sidebar(cx);
-        }))
         .on_action(cx.listener(|v, _: &commands::ToggleInspector, _, cx| {
             v.workspace.update(cx, Workspace::toggle_inspector);
         }))
@@ -471,7 +455,6 @@ impl Render for MainSplitView {
         };
 
         let ws_entity = self.workspace.clone();
-        let this_entity = cx.entity();
         let content: AnyElement = match section {
             SidebarSection::Settings => self.settings_view.clone().into_any_element(),
             SidebarSection::Project(pid) => {
@@ -486,28 +469,19 @@ impl Render for MainSplitView {
             SidebarSection::ToolLog => self.tool_log_view.clone().into_any_element(),
         };
 
-        let fraction = self
-            .sidebar_animation
-            .fraction(self.sidebar_visible, window, cx);
-        let width = self
-            .sidebar_state
-            .read(cx)
-            .sizes()
-            .first()
-            .copied()
-            .map(f32::from)
-            .filter(|w| *w > 0.)
-            .unwrap_or(260.)
-            .clamp(204., 340.);
-        let sidebar_width = width * fraction;
         let ws = self.workspace.read(cx);
         let content = v_flex()
-            .id("main-detail")
-            .test_support()
             .size_full()
-            .child(div().flex_1().overflow_hidden().child(content))
-            .child(status_bar::render_status_bar(ws, &ws_entity, cx))
-            .into_any_element();
+            .child(title_bar::render_title_bar(ws, &ws_entity, cx))
+            .child(
+                div()
+                    .id("main-detail")
+                    .test_support()
+                    .flex_1()
+                    .overflow_hidden()
+                    .child(content),
+            )
+            .child(status_bar::render_status_bar(ws, &ws_entity, cx));
         let root = v_flex()
             .track_focus(&self.focus_handle)
             .size_full()
@@ -515,87 +489,21 @@ impl Render for MainSplitView {
             .text_size(type_scale::BODY)
             .bg(cx.theme().sidebar)
             .text_color(cx.theme().foreground)
+            .when(cfg!(target_os = "windows"), |root| {
+                root.child(title_bar::render_window_controls(window, cx))
+            })
             .child(
-                div()
-                    .relative()
-                    .w_full()
-                    .h(px(title_bar::TITLE_BAR_HEIGHT))
-                    .flex_shrink_0()
-                    .child(
-                        div()
-                            .id("detail-title-background")
-                            .test_support()
-                            .absolute()
-                            .left(px(sidebar_width))
-                            .border_b_1()
-                            .when(sidebar_width > 0., Styled::border_l_1)
-                            .border_color(cx.theme().title_bar_border)
-                            .right_0()
-                            .h_full()
-                            .bg(if ws.active_section == SidebarSection::Devices {
-                                cx.theme().background
-                            } else {
-                                cx.theme().title_bar
-                            }),
-                    )
-                    .child(title_bar::render_title_bar(
-                        ws,
-                        window,
-                        &ws_entity,
-                        sidebar_width,
-                        move |_, cx| {
-                            this_entity.update(cx, |v, cx| {
-                                v.toggle_sidebar(cx);
-                            });
-                        },
-                        cx,
-                    )),
-            )
-            .child(div().flex_1().overflow_hidden().child(
-                if self.sidebar_animation.transition.is_some() {
-                    gpui_kit::component::h_flex()
-                        .size_full()
-                        .child(
-                            div()
-                                .h_full()
-                                .w(px(sidebar_width))
-                                .flex_shrink_0()
-                                .overflow_hidden()
-                                .child(
-                                    div()
-                                        .size_full()
-                                        .w(px(width))
-                                        .ml(px(sidebar_width - width))
-                                        .child(sidebar::render_sidebar(ws, &ws_entity, cx)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .h_full()
-                                .overflow_hidden()
-                                .when(sidebar_width > 0., |d| {
-                                    d.border_l_1().border_color(cx.theme().sidebar_border)
-                                })
-                                .child(content),
-                        )
-                        .into_any_element()
-                } else if self.sidebar_visible {
+                div().flex_1().overflow_hidden().child(
                     h_resizable("main-split-layout")
-                        .with_state(&self.sidebar_state)
-                        .on_resize(cx.listener(|_, _, _, cx| cx.notify()))
                         .child(
                             resizable_panel()
-                                .size(px(width))
+                                .size(px(260.))
                                 .size_range(px(204.)..px(340.))
-                                .child(sidebar::render_sidebar(ws, &ws_entity, cx)),
+                                .child(sidebar::render_sidebar(ws, &ws_entity, window, cx)),
                         )
-                        .child(resizable_panel().child(content))
-                        .into_any_element()
-                } else {
-                    content
-                },
-            ));
+                        .child(resizable_panel().child(content)),
+                ),
+            );
 
         Self::bind_actions(root, cx)
     }
@@ -657,11 +565,16 @@ mod tests {
         }
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
-            let title = window.find("detail-title-background").bounds();
+            let title = window.find("tekmor-title-bar").bounds();
+            let name = window.find("detail-title").bounds();
+            let add = window.find("add-project-control").bounds();
             let detail = window.find("main-detail").bounds();
             assert_eq!(title.left(), detail.left());
             assert_eq!(title.bottom(), detail.top());
             assert_eq!(title.right(), detail.right());
+            assert!(name.left() > detail.left() && name.right() <= detail.right());
+            assert!(add.right() <= title.left());
+            assert!(add.top() >= title.top() && add.bottom() <= title.bottom());
             let p = owner.read(cx).visible_project().unwrap();
             assert_eq!(
                 p.prefs.configuration.cmake.configure_preset.as_deref(),
