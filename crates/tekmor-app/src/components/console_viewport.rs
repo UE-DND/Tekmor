@@ -5,9 +5,7 @@ use crate::ui;
 use crate::workspace::Workspace;
 use crate::workspace::output::ConsoleKind;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    ActiveTheme, StyledExt as _, VirtualListScrollHandle, h_flex, v_flex, v_virtual_list,
-};
+use gpui_kit::component::{ActiveTheme, VirtualListScrollHandle, h_flex, v_flex, v_virtual_list};
 use gpui_kit::{
     App, Context, Entity, FocusHandle, FontWeight, HighlightStyle, Hsla, IntoElement, Render,
     ScrollStrategy, Size, StyledText, Subscription, Window, combine_highlights, div, prelude::*,
@@ -51,7 +49,6 @@ impl ConsoleViewport {
                     .px(px(10.))
                     .py(px(3.))
                     .text_size(type_scale::CAPTION)
-                    .font_medium()
                     .text_color(cx.theme().secondary_foreground)
                     .when(refresh, |d| {
                         d.text_color(cx.theme().primary)
@@ -346,7 +343,6 @@ impl Render for ConsoleViewport {
                             )
                             .child(
                                 div()
-                                    .font_semibold()
                                     .text_size(type_scale::HEADING)
                                     .child(empty_msg),
                             )

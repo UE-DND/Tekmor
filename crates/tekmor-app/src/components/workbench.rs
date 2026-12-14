@@ -47,7 +47,6 @@ impl Render for DraggedTabPreview {
             .border_color(cx.theme().drag_border)
             .bg(cx.theme().background)
             .text_size(type_scale::CONTROL)
-            .font_medium()
             .text_color(cx.theme().foreground)
             .child(icon(icon_name).size(px(14.)).text_color(cx.theme().primary))
             .child(title)
@@ -525,13 +524,13 @@ impl WorkbenchView {
                 .cursor_pointer()
                 .whitespace_nowrap()
                 .text_size(type_scale::CONTROL)
-                .font_semibold()
                 .text_color(cx.theme().secondary_foreground)
                 .when(selected, |d| {
                     d.bg(cx
                         .theme()
                         .primary
                         .opacity(if focused_tab { 0.13 } else { 0.07 }))
+                        .font_semibold()
                         .text_color(cx.theme().foreground)
                 })
                 .when(!selected, |d| {

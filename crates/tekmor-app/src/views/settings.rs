@@ -441,7 +441,7 @@ fn setting_row(
                 .child(
                     div()
                         .text_size(type_scale::BODY)
-                        .font_weight(FontWeight::MEDIUM)
+                        .font_weight(FontWeight::NORMAL)
                         .text_color(cx.theme().foreground)
                         .child(title.into()),
                 )

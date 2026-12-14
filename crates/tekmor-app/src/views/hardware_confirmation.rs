@@ -7,7 +7,7 @@ use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::separator::Separator;
 use gpui_kit::component::{
-    ActiveTheme, Disableable as _, Sizable as _, StyledExt as _, WindowExt as _, h_flex, v_flex,
+    ActiveTheme, Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
 };
 use gpui_kit::{Context, Entity, IntoElement, Render, Subscription, Window, div, prelude::*, px};
 use tekmor_core::cube_cli::ChipConnection;
@@ -182,7 +182,6 @@ impl Render for HardwareConfirmationModal {
                                 .child(
                                     div()
                                         .text_size(type_scale::CAPTION)
-                                        .font_medium()
                                         .child(l10n::tr("inspector.loadAddresses")),
                                 )
                                 .child(

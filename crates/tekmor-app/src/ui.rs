@@ -91,7 +91,6 @@ pub fn compact_dropdown_button(id: impl Into<ElementId>, label: impl Into<Shared
         .label(label)
         .dropdown_caret(true)
         .max_w(px(194.))
-        .font_semibold()
 }
 
 pub fn outline_tag(tag: Tag, label: impl Into<SharedString>) -> Tag {
@@ -156,7 +155,7 @@ pub fn group_title(title: impl Into<SharedString>, count: Option<String>, cx: &A
         .child(
             div()
                 .text_size(type_scale::HEADING)
-                .font_semibold()
+                .font_weight(gpui_kit::FontWeight::NORMAL)
                 .text_color(cx.theme().foreground)
                 .child(title.into()),
         )
@@ -228,7 +227,6 @@ pub fn titled_row(
                         .child(
                             div()
                                 .text_size(type_scale::BODY)
-                                .font_medium()
                                 .text_color(cx.theme().foreground)
                                 .child(title.into()),
                         )

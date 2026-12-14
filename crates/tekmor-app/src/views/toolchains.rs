@@ -6,7 +6,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::tag::Tag;
-use gpui_kit::component::{ActiveTheme, Disableable as _, Sizable as _, StyledExt as _, h_flex};
+use gpui_kit::component::{ActiveTheme, Disableable as _, Sizable as _, h_flex};
 use gpui_kit::{AnyElement, App, Div, Entity, div, prelude::*, px};
 use tekmor_core::cube_bundles::{CubeBundle, CubeToolStatus};
 use tekmor_core::cube_cli::CubeCLI;
@@ -188,7 +188,6 @@ fn render_status_sections(
             .child(
                 div()
                     .text_size(type_scale::BODY)
-                    .font_medium()
                     .text_color(cx.theme().foreground)
                     .child(status.system_make.name.clone()),
             )
