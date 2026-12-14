@@ -5,7 +5,11 @@ use crate::ui;
 use crate::workspace::Workspace;
 use crate::workspace::output::ConsoleKind;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{ActiveTheme, VirtualListScrollHandle, h_flex, v_flex, v_virtual_list};
+use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui_kit::component::{
+    ActiveTheme, Disableable as _, Sizable as _, VirtualListScrollHandle, h_flex, v_flex,
+    v_virtual_list,
+};
 use gpui_kit::{
     App, Context, Entity, FocusHandle, FontWeight, HighlightStyle, Hsla, IntoElement, Render,
     ScrollStrategy, Size, StyledText, Subscription, Window, combine_highlights, div, prelude::*,
@@ -35,37 +39,33 @@ pub struct ConsoleViewport {
 
 impl ConsoleViewport {
     fn serial_actions(&self, cx: &App) -> gpui_kit::Div {
-        let mut actions = h_flex().gap(px(6.)).mt(px(10.));
-        for (id, key) in [
-            ("refresh-devices", "action.refreshDevices"),
-            ("view-devices", "action.viewDevices"),
-        ] {
-            let refresh = id == "refresh-devices";
-            actions = actions.child(
-                div()
-                    .id(id)
-                    .cursor_pointer()
-                    .rounded(px(5.))
-                    .px(px(10.))
-                    .py(px(3.))
-                    .text_size(type_scale::CAPTION)
-                    .text_color(cx.theme().secondary_foreground)
-                    .when(refresh, |d| {
-                        d.text_color(cx.theme().primary)
-                            .bg(cx.theme().primary.opacity(0.08))
-                    })
-                    .hover(|h| h.bg(cx.theme().primary.opacity(0.16)))
-                    .child(l10n::tr(key))
-                    .on_click(ui::ws_click(&self.ws, move |w, cx| {
-                        if refresh {
-                            w.refresh_hardware();
-                        } else {
-                            w.select_section(crate::preferences::SidebarSection::Devices, cx);
-                        }
+        let primary = cx.theme().primary;
+        let style = ButtonCustomVariant::new(cx)
+            .hover(primary.opacity(0.16))
+            .active(primary.opacity(0.24));
+        let button = |id: &'static str, key: &str| {
+            Button::new(id)
+                .xsmall()
+                .rounded(px(5.))
+                .px(px(10.))
+                .text_size(type_scale::CAPTION)
+                .label(l10n::tr(key))
+        };
+        h_flex()
+            .gap(px(6.))
+            .mt(px(10.))
+            .child(
+                button("refresh-devices", "action.refreshDevices")
+                    .custom(style.foreground(primary).color(primary.opacity(0.08)))
+                    .on_click(ui::ws_click(&self.ws, |w, _| w.refresh_hardware())),
+            )
+            .child(
+                button("view-devices", "action.viewDevices")
+                    .custom(style.foreground(cx.theme().secondary_foreground))
+                    .on_click(ui::ws_click(&self.ws, |w, cx| {
+                        w.select_section(crate::preferences::SidebarSection::Devices, cx);
                     })),
-            );
-        }
-        actions
+            )
     }
 
     pub fn new(
@@ -368,16 +368,17 @@ impl Render for ConsoleViewport {
                             .when(serial && !connected, |d| d.child(self.serial_actions(cx)))
                             .when(build, |d| {
                                 d.child(
-                                    div()
-                                        .id("start-build")
+                                    Button::new("start-build")
+                                        .small()
+                                        .disabled(ready && busy)
+                                        .custom(ButtonCustomVariant::new(cx)
+                                            .color(cx.theme().info.opacity(0.08))
+                                            .foreground(cx.theme().info)
+                                            .hover(cx.theme().info.opacity(0.16))
+                                            .active(cx.theme().info.opacity(0.24)))
                                         .mt(px(8.))
                                         .px(px(10.))
-                                        .py(px(4.))
                                         .rounded(px(5.))
-                                        .cursor_pointer()
-                                        .bg(cx.theme().info.opacity(0.08))
-                                        .text_color(cx.theme().info)
-                                        .hover(|h| h.bg(cx.theme().info.opacity(0.16)))
                                         .text_size(type_scale::BODY)
                                         .on_click(ui::ws_click(&self.ws, move |w, cx| {
                                             if !ready {
@@ -397,7 +398,7 @@ impl Render for ConsoleViewport {
                                                 );
                                             }
                                         }))
-                                        .child(l10n::tr(if ready {
+                                        .label(l10n::tr(if ready {
                                             "action.startBuild"
                                         } else {
                                             "action.openTools"
@@ -482,20 +483,10 @@ impl Render for ConsoleViewport {
                                                 )
                                                 .when_some(diag, |d, path| {
                                                     d.child(
-                                                        div()
-                                                            .id(("diag-open", ix))
-                                                            .px(px(4.))
-                                                            .rounded(px(4.))
-                                                            .cursor_pointer()
+                                                        ui::icon_button("diag-open", IconName::ExternalLink, l10n::tr("action.revealFile"))
+                                                            .xsmall()
                                                             .text_color(cx.theme().info)
-                                                            .hover(|h| h.bg(cx.theme().accent))
-                                                            .on_click(move |_, _, cx| {
-                                                                cx.reveal_path(&path);
-                                                            })
-                                                            .child(
-                                                                icon(IconName::ExternalLink)
-                                                                    .size(px(12.)),
-                                                            ),
+                                                            .on_click(move |_, _, cx| cx.reveal_path(&path)),
                                                     )
                                                 })
                                                 .into_any_element()

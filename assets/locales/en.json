@@ -39,6 +39,7 @@
   "action.resetTarget": "Reset Target",
   "action.restart": "Restart",
   "action.revealELFInFinder": "Reveal ELF in {fileManager}",
+  "action.revealFile": "Reveal File in {fileManager}",
   "action.revealProjectInFinder": "Reveal Project in {fileManager}",
   "action.searchActiveConsole": "Find in Output",
   "action.splitConsole": "Split Log & Serial",

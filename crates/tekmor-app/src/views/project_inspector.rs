@@ -145,14 +145,20 @@ pub fn render_project_inspector(
                         .to_string_lossy()
                         .into_owned();
                     d.child(
-                        div()
-                            .id("reveal-artifact")
-                            .cursor_pointer()
-                            .text_size(type_scale::BODY)
-                            .text_color(cx.theme().info)
-                            .truncate()
+                        Button::new("reveal-artifact")
+                            .link()
+                            .small()
+                            .max_w_full()
+                            .accessibility_label(name.clone())
+                            .tooltip(l10n::tr("action.revealELFInFinder"))
                             .on_click(move |_, _, cx| cx.reveal_path(&path))
-                            .child(name),
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(type_scale::BODY)
+                                    .text_color(cx.theme().info)
+                                    .child(name),
+                            ),
                     )
                 })
                 .child(usage.map_or_else(

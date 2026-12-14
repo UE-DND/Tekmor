@@ -39,6 +39,7 @@
   "action.resetTarget": "复位目标",
   "action.restart": "重启",
   "action.revealELFInFinder": "在{fileManager}中显示 ELF",
+  "action.revealFile": "在{fileManager}中显示文件",
   "action.revealProjectInFinder": "在{fileManager}中显示项目",
   "action.searchActiveConsole": "在输出中查找",
   "action.splitConsole": "分屏显示日志和串口",
