@@ -1,6 +1,6 @@
 use crate::command_runner::{CancelToken, CommandRunner, ToolLog};
 use crate::cube_bundles::{CubeBuildRuntime, CubeBundle, numeric_compare};
-use crate::cube_cli::CubeCLI;
+use crate::cube_cli::{CubeCLI, ResolvedCommand};
 use crate::cube_installation::{
     atomic_write_bytes, exe_name, is_executable_file, is_strict_subpath, path_is_contained,
     sha256_file,
@@ -232,6 +232,31 @@ impl CMakeBuild {
         Ok(out)
     }
 
+    fn preset_generator(project: &Path, selected: &str) -> Result<Option<String>> {
+        #[derive(Deserialize)]
+        struct Presets {
+            #[serde(default, rename = "configurePresets")]
+            configure: Vec<Preset>,
+        }
+        #[derive(Deserialize)]
+        struct Preset {
+            name: String,
+            #[serde(default)]
+            generator: Option<String>,
+        }
+
+        for filename in Self::PRESET_FILENAMES {
+            let Some(presets): Option<Presets> = load_optional_json(&project.join(filename))?
+            else {
+                continue;
+            };
+            if let Some(preset) = presets.configure.into_iter().find(|p| p.name == selected) {
+                return Ok(preset.generator);
+            }
+        }
+        Ok(None)
+    }
+
     #[expect(clippy::too_many_arguments)]
     pub fn configure(
         &self,
@@ -340,6 +365,24 @@ impl CMakeBuild {
                 tc.to_string_lossy().into_owned(),
                 format!("-DCMAKE_BUILD_TYPE={}", options.build_type.as_str()),
             ]);
+        }
+
+        let generator = if let Some(preset) = options.configure_preset.as_deref() {
+            Self::preset_generator(&project, preset)?
+        } else {
+            Some("Ninja".into())
+        };
+        if generator.as_deref() == Some("Ninja") {
+            let resolved = runtime.cli.resolve("ninja", cancel, log)?;
+            let command: ResolvedCommand =
+                serde_json::from_slice(&resolved).map_err(|e| TekmorError::Io(e.to_string()))?;
+            let ninja = command
+                .executable()
+                .ok_or_else(|| TekmorError::tr("core.cube.invalidCommandInfo"))?;
+            base_args.push(format!(
+                "-DCMAKE_MAKE_PROGRAM:FILEPATH={}",
+                ninja.to_string_lossy()
+            ));
         }
 
         let configure_op = l10n::tr("core.cmake.opConfigure");
