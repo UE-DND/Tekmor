@@ -40,7 +40,7 @@ Name: "chinesesimp"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#AppExe}"; DestDir: "{app}"; DestName: "tekmor-app.exe"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Tekmor"; Filename: "{app}\tekmor-app.exe"
