@@ -73,7 +73,10 @@ EOF
 
 if [[ -n "${CODESIGN_IDENTITY:-}" ]]; then
   codesign --force --deep --options runtime --timestamp --sign "${CODESIGN_IDENTITY}" "${APP_BUNDLE}"
+else
+  codesign --force --sign - "${APP_BUNDLE}"
 fi
+codesign --verify --strict "${APP_BUNDLE}"
 
 DMG_PATH="${OUT_DIR}/Tekmor-${VERSION}-macos-arm64.dmg"
 rm -f "${DMG_PATH}"

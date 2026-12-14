@@ -76,21 +76,34 @@ jobs:
         env:
           CODESIGN_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
           TEKMOR_UPDATE_PUBLIC_KEY: ${{ secrets.TEKMOR_UPDATE_PUBLIC_KEY }}
-        run: ./distribution/macos/package-dmg.sh "$VERSION" dist
+        run: |
+          test -n "$TEKMOR_UPDATE_PUBLIC_KEY"
+          ./distribution/macos/package-dmg.sh "$VERSION" dist
       - name: Package MSIX
         if: runner.os == 'Windows'
         shell: pwsh
         env:
           TEKMOR_UPDATE_PUBLIC_KEY: ${{ secrets.TEKMOR_UPDATE_PUBLIC_KEY }}
-          PFX_PATH: ${{ secrets.WINDOWS_PFX_PATH }}
+          PFX_BASE64: ${{ secrets.WINDOWS_PFX_BASE64 }}
           PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
         run: |
-          ./distribution/windows/package-msix.ps1 `
-            -Arch ${{ matrix.arch }} `
-            -Version $env:VERSION `
-            -PfxPath $env:PFX_PATH `
-            -PfxPassword $env:PFX_PASSWORD `
-            -OutputDir dist
+          if (!$env:PFX_BASE64 -or !$env:PFX_PASSWORD -or !$env:TEKMOR_UPDATE_PUBLIC_KEY) {
+            throw "Missing Windows signing credentials or update public key"
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP "tekmor.pfx"
+          $password = $env:PFX_PASSWORD
+          try {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_BASE64))
+            Remove-Item Env:PFX_BASE64, Env:PFX_PASSWORD
+            ./distribution/windows/package-msix.ps1 `
+              -Arch ${{ matrix.arch }} `
+              -Version $env:VERSION `
+              -PfxPath $pfx `
+              -PfxPassword $password `
+              -OutputDir dist
+          } finally {
+            Remove-Item -LiteralPath $pfx -Force -ErrorAction SilentlyContinue
+          }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-${{ matrix.platform }}
@@ -134,6 +147,7 @@ jobs:
             --windows-x64-msix "$prefix-windows-x64.msix" \
             --windows-arm64-msix "$prefix-windows-arm64.msix" \
             --out-dir artifacts
+          test -s artifacts/release-manifest.json.sig
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.VERSION }}
