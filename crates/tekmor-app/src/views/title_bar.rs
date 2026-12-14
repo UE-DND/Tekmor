@@ -7,14 +7,12 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{
-    ActiveTheme, Disableable as _, InteractiveElementExt as _, Selectable as _, Sizable as _,
-    h_flex, v_flex,
+    ActiveTheme, Disableable as _, Selectable as _, Sizable as _, TitleBar, h_flex, v_flex,
 };
 use gpui_kit::{
-    App, Entity, FontWeight, IntoElement, MouseButton, TestSupportExt, Window, WindowControlArea,
-    div, prelude::*, px,
+    App, Entity, FontWeight, IntoElement, TestSupportExt, Window, WindowControlArea, div,
+    prelude::*, px,
 };
-use std::{cell::Cell, rc::Rc};
 use tekmor_core::l10n;
 use tekmor_core::stm32_workflow::{WorkflowAction, WorkflowStage};
 
@@ -303,66 +301,50 @@ pub fn render_title_bar(
         );
     }
 
-    let should_move = Rc::new(Cell::new(false));
-    let move_state = should_move.clone();
-    let up_state = should_move.clone();
     div()
         .id("tekmor-title-bar")
-        .h(px(TITLE_BAR_HEIGHT))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_between()
-        .bg(if devices {
-            cx.theme().background
-        } else {
-            cx.theme().title_bar
-        })
-        .border_b_1()
-        .border_color(cx.theme().title_bar_border)
-        .on_mouse_down(MouseButton::Left, move |_, window, _| {
-            move_state.set(!window.default_prevented());
-        })
-        .on_mouse_up(MouseButton::Left, move |_, _, _| {
-            up_state.set(false);
-        })
-        .on_mouse_move(move |event: &gpui_kit::MouseMoveEvent, window, _| {
-            if event.pressed_button == Some(MouseButton::Left) && should_move.replace(false) {
-                window.start_window_move();
-            }
-        })
-        .on_double_click(|_, window, _| window.titlebar_double_click())
         .test_support()
+        .flex_shrink_0()
+        .w_full()
         .child(
-            v_flex()
-                .flex_1()
-                .overflow_hidden()
-                .px(px(18.))
-                .justify_center()
+            draggable_title_area()
+                .bg(cx.theme().title_bar)
+                .border_b_1()
+                .border_color(cx.theme().title_bar_border)
                 .child(
-                    div()
-                        .id("detail-title")
-                        .test_support()
-                        .text_size(if devices {
-                            type_scale::HEADING
-                        } else {
-                            type_scale::BODY
-                        })
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .truncate()
-                        .child(title),
-                )
-                .when_some(subtitle, |d, text| {
-                    d.child(
-                        div()
-                            .text_size(type_scale::CAPTION)
-                            .text_color(cx.theme().muted_foreground)
-                            .truncate()
-                            .child(text),
-                    )
-                }),
+                    h_flex()
+                        .absolute()
+                        .inset_0()
+                        .items_center()
+                        .child(
+                            v_flex()
+                                .min_w(px(0.))
+                                .flex_1()
+                                .overflow_hidden()
+                                .px(px(18.))
+                                .justify_center()
+                                .child(
+                                    div()
+                                        .id("detail-title")
+                                        .test_support()
+                                        .text_size(type_scale::BODY)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .truncate()
+                                        .child(title),
+                                )
+                                .when_some(subtitle, |d, text| {
+                                    d.child(
+                                        div()
+                                            .text_size(type_scale::CAPTION)
+                                            .text_color(cx.theme().muted_foreground)
+                                            .truncate()
+                                            .child(text),
+                                    )
+                                }),
+                        )
+                        .child(div().pr(px(12.)).child(actions)),
+                ),
         )
-        .child(div().pr(px(12.)).child(actions))
 }
 
 pub fn render_window_controls(window: &Window, cx: &App) -> impl IntoElement {
@@ -441,4 +423,14 @@ pub fn render_window_controls(window: &Window, cx: &App) -> impl IntoElement {
                 .child(l10n::tr("Tekmor")),
         )
         .child(buttons)
+}
+
+// Each region needs a stable parent id so TitleBar keeps its own drag state across redraws.
+// The sidebar already reserves the window controls' space.
+pub(super) fn draggable_title_area() -> TitleBar {
+    TitleBar::new()
+        .window_controls(false)
+        .h(px(TITLE_BAR_HEIGHT))
+        .px(px(0.))
+        .border_b_0()
 }

@@ -51,6 +51,15 @@ pub fn render_sidebar(
     v_flex()
         .size_full()
         .bg(cx.theme().sidebar)
+        .when(cfg!(target_os = "macos") && !window.is_fullscreen(), |d| {
+            d.child(
+                div()
+                    .id("sidebar-drag")
+                    .flex_shrink_0()
+                    .w_full()
+                    .child(super::title_bar::draggable_title_area().bg(cx.theme().sidebar)),
+            )
+        })
         .child(
             h_flex()
                 .items_center()
@@ -58,11 +67,6 @@ pub fn render_sidebar(
                 .h(px(TITLE_BAR_HEIGHT))
                 .flex_shrink_0()
                 .px(px(10.))
-                // Leave room for the native traffic lights in a windowed Mac app.
-                .when(
-                    cfg!(target_os = "macos") && !window.is_fullscreen(),
-                    |row| row.pl(px(80.)),
-                )
                 .child(
                     div()
                         .truncate()

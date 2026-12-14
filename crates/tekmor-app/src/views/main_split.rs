@@ -517,18 +517,14 @@ mod tests {
     };
     use tekmor_workbench::layout::ConsolePane;
 
-    #[gpui_kit::test]
-    fn add_project_and_switch_panes(cx: &mut TestAppContext) {
-        let root = std::env::temp_dir().join(format!("tekmor-ui-{}", Uuid::new_v4()));
-        let project = root.join("example");
-        std::fs::create_dir_all(&project).unwrap();
-        let _cleanup =
-            std::mem::DropGuard::new(root.clone(), |dir| std::fs::remove_dir_all(dir).unwrap());
-        std::fs::write(project.join("CMakeLists.txt"), "project(example NONE)").unwrap();
-        let presets = r#"{"version":3,"configurePresets":[{"name":"Release"}]}"#;
-        std::fs::write(project.join("CMakePresets.json"), presets).unwrap();
-        let settings = root.join("settings.json");
-        let mut store = PreferencesStore::load_or_default(settings.clone()).unwrap();
+    fn open_workspace(
+        cx: &mut TestAppContext,
+        settings: std::path::PathBuf,
+    ) -> (
+        gpui_kit::WindowHandle<Root>,
+        gpui_kit::Entity<super::Workspace>,
+    ) {
+        let mut store = PreferencesStore::load_or_default(settings).unwrap();
         store.data_mut().auto_check_updates = false;
         cx.update(|cx| {
             gpui_kit::init(cx);
@@ -544,7 +540,42 @@ mod tests {
                 Root::new(view, window, cx)
             },
         );
-        let owner = owner.unwrap();
+        (handle, owner.unwrap())
+    }
+
+    // GPUI's headless platform stops at start_window_move with unimplemented!().
+    #[gpui_kit::test]
+    #[should_panic(expected = "not implemented")]
+    fn title_drag_survives_workspace_redraw(cx: &mut TestAppContext) {
+        use gpui_kit::{MouseButton, point, test::TestEventExt};
+        let root = std::env::temp_dir().join(format!("tekmor-drag-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let _cleanup =
+            std::mem::DropGuard::new(root.clone(), |dir| std::fs::remove_dir_all(dir).unwrap());
+        let (handle, owner) = open_workspace(cx, root.join("settings.json"));
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let at = window.find("detail-title").bounds().center();
+            window.pointer_down(at, MouseButton::Left, cx);
+            owner.update(cx, |_, cx| cx.notify());
+            window.render_frame(cx);
+            window.pointer_move(point(at.x + px(4.), at.y), Some(MouseButton::Left), cx);
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn add_project_and_switch_panes(cx: &mut TestAppContext) {
+        let root = std::env::temp_dir().join(format!("tekmor-ui-{}", Uuid::new_v4()));
+        let project = root.join("example");
+        std::fs::create_dir_all(&project).unwrap();
+        let _cleanup =
+            std::mem::DropGuard::new(root.clone(), |dir| std::fs::remove_dir_all(dir).unwrap());
+        std::fs::write(project.join("CMakeLists.txt"), "project(example NONE)").unwrap();
+        let presets = r#"{"version":3,"configurePresets":[{"name":"Release"}]}"#;
+        std::fs::write(project.join("CMakePresets.json"), presets).unwrap();
+        let settings = root.join("settings.json");
+        let (handle, owner) = open_workspace(cx, settings.clone());
         for (selection, count) in [
             (None, 0),
             (Some(project.clone()), 1),
@@ -572,9 +603,16 @@ mod tests {
             assert_eq!(title.left(), detail.left());
             assert_eq!(title.bottom(), detail.top());
             assert_eq!(title.right(), detail.right());
-            assert!(name.left() > detail.left() && name.right() <= detail.right());
+            assert!(
+                name.left() > detail.left() && name.right() <= detail.right(),
+                "{name:?} {detail:?}"
+            );
             assert!(add.right() <= title.left());
-            assert!(add.top() >= title.top() && add.bottom() <= title.bottom());
+            if cfg!(target_os = "macos") && !window.is_fullscreen() {
+                assert!(add.top() >= title.bottom());
+            } else {
+                assert!(add.top() >= title.top() && add.bottom() <= title.bottom());
+            }
             let p = owner.read(cx).visible_project().unwrap();
             assert_eq!(
                 p.prefs.configuration.cmake.configure_preset.as_deref(),
