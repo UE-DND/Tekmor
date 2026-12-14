@@ -41,16 +41,6 @@ impl CubeBundle {
     }
 }
 
-/// Availability snapshot for a host build tool (such as GNU Make).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SystemToolStatus {
-    pub name: String,
-    pub path: PathBuf,
-    pub version: Option<String>,
-    pub available: bool,
-    pub detail: Option<String>,
-}
-
 /// Online registry entry returned by `cube --json bundle list-online`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CubeOnlineBundle {
@@ -90,65 +80,6 @@ impl CubeCLI {
     #[must_use]
     pub fn default_programmer_bundles() -> Vec<CubeBundle> {
         vec![CubeBundle::placeholder(PROGRAMMER_BUNDLE_NAME)]
-    }
-
-    pub(crate) fn make_candidates(environment: &HashMap<String, String>) -> Vec<PathBuf> {
-        if cfg!(target_os = "macos") {
-            return vec![PathBuf::from("/usr/bin/make")];
-        }
-        environment
-            .get("PATH")
-            .into_iter()
-            .flat_map(std::env::split_paths)
-            .flat_map(|dir| [dir.join("make.exe"), dir.join("mingw32-make.exe")])
-            .filter(|p| is_executable_file(p))
-            .collect()
-    }
-
-    /// Probes host GNU Make (`make` on macOS, optional `make.exe` / `mingw32-make.exe` on Windows).
-    pub fn detect_system_make(
-        environment: &HashMap<String, String>,
-        cancel: &CancelToken,
-    ) -> Result<SystemToolStatus> {
-        let log = crate::command_runner::noop_log();
-        for path in Self::make_candidates(environment) {
-            if let Ok(res) = CommandRunner::new().run(
-                &path,
-                &["--version"],
-                None,
-                Some(environment),
-                Some(Duration::from_secs(10)),
-                cancel,
-                &log,
-            ) && res.succeeded()
-            {
-                let first_line = res.output.lines().next().map_or_default(str::trim);
-                let version = first_line
-                    .strip_prefix("GNU Make ")
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or(first_line);
-                return Ok(SystemToolStatus {
-                    name: "GNU Make".into(),
-                    path,
-                    version: (!version.is_empty()).then(|| version.to_string()),
-                    available: true,
-                    detail: None,
-                });
-            }
-        }
-
-        let fallback_path = if cfg!(target_os = "macos") {
-            PathBuf::from("/usr/bin/make")
-        } else {
-            PathBuf::from("make.exe")
-        };
-        Ok(SystemToolStatus {
-            name: "GNU Make".into(),
-            path: fallback_path,
-            version: None,
-            available: false,
-            detail: Some(l10n::tr("core.cube.makeUnavailable")),
-        })
     }
 
     /// Reports the active tools, verified fallback versions, and versions eligible for cleanup.
@@ -629,6 +560,10 @@ impl CubeCLI {
             additions.insert("CC".into(), gcc_path.to_string_lossy().into_owned());
             additions.insert("CXX".into(), gxx.to_string_lossy().into_owned());
         }
+
+        // CMake applies this default only when the preset (including its parents)
+        // does not select a generator. The managed tools are already on PATH.
+        additions.insert("CMAKE_GENERATOR".into(), "Ninja".into());
 
         Ok(CubeBuildRuntime {
             cli: self.setting_environment(additions),

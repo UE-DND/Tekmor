@@ -7,6 +7,7 @@ use std::fs;
 use std::path::PathBuf;
 use tekmor_core::cmake_build::CMakeBuild;
 use tekmor_core::command_runner::{CancelToken, noop_log};
+use tekmor_core::cube_cli::CubeCLI;
 use tekmor_core::project::CMakeSettings;
 use uuid::Uuid;
 
@@ -157,4 +158,93 @@ fn clean_cache_removes_only_target_project_cache_and_preserves_siblings_and_sour
     assert!(sel_b.directory.exists());
     assert!(proj_a.join("CMakeLists.txt").exists());
     assert!(proj_a.join("CMakePresets.json").exists());
+}
+
+#[test]
+#[ignore = "requires TEKMOR_CUBE, installed build bundles and Unix Makefiles support"]
+fn cmake_defaults_to_managed_ninja_and_preserves_preset_generators() {
+    let tmp = TempDir::new("generators");
+    let project = tmp.0.join("project");
+    fs::create_dir(&project).unwrap();
+    fs::write(
+        project.join("CMakeLists.txt"),
+        r#"cmake_minimum_required(VERSION 3.21)
+set(CMAKE_SYSTEM_NAME Generic)
+set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+project(app C)
+add_executable(app main.c)
+target_link_options(app PRIVATE -nostdlib -Wl,-e,main)
+set_target_properties(app PROPERTIES SUFFIX ".elf")
+"#,
+    )
+    .unwrap();
+    fs::write(project.join("main.c"), "int main(void) {return 0;}").unwrap();
+    fs::write(project.join("toolchain.cmake"), "").unwrap();
+    let presets = r#"{"version":3,"configurePresets":[
+        {"name":"default"},
+        {"name":"ninja","generator":"Ninja"},
+        {"name":"inherited","inherits":"ninja"},
+        {"name":"make","generator":"Unix Makefiles"},
+        {"name":"inherited-make","inherits":"make"}
+    ]}"#;
+    fs::write(project.join("CMakePresets.json"), presets).unwrap();
+    let cli =
+        CubeCLI::new(std::env::var_os("TEKMOR_CUBE").unwrap().into(), None).setting_environment(
+            HashMap::from([("CMAKE_GENERATOR".into(), "Unix Makefiles".into())]),
+        );
+    let builder = CMakeBuild::new(tmp.0.join("cache"));
+    let cancel = CancelToken::new();
+    let log = noop_log();
+    let ninja = cli
+        .tool_status(&cancel)
+        .unwrap()
+        .build_bundles
+        .into_iter()
+        .find(|bundle| bundle.name == "ninja")
+        .unwrap()
+        .path
+        .unwrap();
+    for (preset, generator) in [
+        (None, "Ninja"),
+        (Some("default"), "Ninja"),
+        (Some("ninja"), "Ninja"),
+        (Some("inherited"), "Ninja"),
+        (Some("make"), "Unix Makefiles"),
+        (Some("inherited-make"), "Unix Makefiles"),
+    ] {
+        let settings = CMakeSettings {
+            configure_preset: preset.map(str::to_owned),
+            toolchain_file: preset.is_none().then(|| "toolchain.cmake".to_owned()),
+            ..CMakeSettings::default()
+        };
+        let selection = builder
+            .configure(&project, &settings, &cli, false, false, &cancel, &log)
+            .unwrap();
+        let cache = fs::read_to_string(selection.directory.join("CMakeCache.txt")).unwrap();
+        let actual = cache
+            .lines()
+            .find_map(|line| line.strip_prefix("CMAKE_GENERATOR:INTERNAL="));
+        assert_eq!(actual, Some(generator), "{preset:?}");
+        if generator == "Ninja" {
+            let program = cache
+                .lines()
+                .find_map(|line| line.strip_prefix("CMAKE_MAKE_PROGRAM:FILEPATH="))
+                .unwrap();
+            assert!(
+                fs::canonicalize(program)
+                    .unwrap()
+                    .starts_with(fs::canonicalize(&ninja).unwrap())
+            );
+        }
+        assert!(
+            builder
+                .build("app", &selection, &cancel, &log)
+                .unwrap()
+                .is_file()
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(project.join("CMakePresets.json")).unwrap(),
+        presets
+    );
 }

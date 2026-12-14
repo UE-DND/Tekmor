@@ -1,6 +1,6 @@
 use crate::command_runner::{CancelToken, ToolLog};
 use crate::cube_bundles::{CubeBuildRuntime, CubeBundle, numeric_compare};
-use crate::cube_cli::{CubeCLI, ResolvedCommand};
+use crate::cube_cli::CubeCLI;
 use crate::cube_installation::{
     atomic_write_bytes, is_strict_subpath, path_is_contained, sha256_file,
 };
@@ -231,31 +231,6 @@ impl CMakeBuild {
         Ok(out)
     }
 
-    fn preset_generator(project: &Path, selected: &str) -> Result<Option<String>> {
-        #[derive(Deserialize)]
-        struct Presets {
-            #[serde(default, rename = "configurePresets")]
-            configure: Vec<Preset>,
-        }
-        #[derive(Deserialize)]
-        struct Preset {
-            name: String,
-            #[serde(default)]
-            generator: Option<String>,
-        }
-
-        for filename in Self::PRESET_FILENAMES {
-            let Some(presets): Option<Presets> = load_optional_json(&project.join(filename))?
-            else {
-                continue;
-            };
-            if let Some(preset) = presets.configure.into_iter().find(|p| p.name == selected) {
-                return Ok(preset.generator);
-            }
-        }
-        Ok(None)
-    }
-
     #[expect(clippy::too_many_arguments)]
     pub fn configure(
         &self,
@@ -338,90 +313,43 @@ impl CMakeBuild {
             std::fs::remove_dir_all(&reply)?;
         }
 
-        let mut base_args: Vec<String> = vec![
+        let mut args = vec!["cmake".to_owned()];
+        if fresh {
+            args.push("--fresh".into());
+        }
+        if let Some(preset) = &options.configure_preset {
+            args.extend(["--preset".into(), preset.clone()]);
+        }
+        args.extend([
             "-S".into(),
             project.to_string_lossy().into_owned(),
             "-B".into(),
             directory.to_string_lossy().into_owned(),
-        ];
+        ]);
         if let Some(ref gcc) = runtime.gcc
             && let Some(gcc_root) = gcc.parent().and_then(Path::parent)
         {
-            base_args.push(format!(
+            args.push(format!(
                 "-DARM_GNU_ROOT:PATH={}",
                 gcc_root.to_string_lossy()
             ));
-            base_args.push(format!("-DARM_GNU_GCC:FILEPATH={}", gcc.to_string_lossy()));
+            args.push(format!("-DARM_GNU_GCC:FILEPATH={}", gcc.to_string_lossy()));
         }
-        if let Some(ref preset) = options.configure_preset {
-            base_args.insert(0, preset.clone());
-            base_args.insert(0, "--preset".into());
-        } else if let Some(ref tc) = toolchain {
-            base_args.extend([
-                "-G".into(),
-                "Ninja".into(),
+        if let Some(tc) = toolchain {
+            args.extend([
                 "--toolchain".into(),
                 tc.to_string_lossy().into_owned(),
                 format!("-DCMAKE_BUILD_TYPE={}", options.build_type.as_str()),
             ]);
         }
 
-        let generator = if let Some(preset) = options.configure_preset.as_deref() {
-            Self::preset_generator(&project, preset)?
-        } else {
-            Some("Ninja".into())
-        };
-        if generator.as_deref() == Some("Ninja") {
-            let resolved = runtime.cli.resolve("ninja", cancel, log)?;
-            let command: ResolvedCommand =
-                serde_json::from_slice(&resolved).map_err(|e| TekmorError::Io(e.to_string()))?;
-            let ninja = command
-                .executable()
-                .ok_or_else(|| TekmorError::tr("core.cube.invalidCommandInfo"))?;
-            base_args.push(format!(
-                "-DCMAKE_MAKE_PROGRAM:FILEPATH={}",
-                ninja.to_string_lossy()
-            ));
-        }
-
-        let configure_op = l10n::tr("core.cmake.opConfigure");
-        let run_configure = |cmd_args: &[String]| -> Result<IndexedModel> {
-            let mut full = vec!["cmake"];
-            for a in cmd_args {
-                full.push(a);
-            }
-            let res = runtime.cli.run(&full, Some(&project), None, cancel, log)?;
-            res.require_success(&configure_op)?;
-            Self::require_file_api_index(&reply)
-        };
-
+        let args: Vec<_> = args.iter().map(String::as_str).collect();
         let configure_started = SystemTime::now();
-        let mut first_args = Vec::new();
-        if fresh {
-            first_args.push("--fresh".into());
-        }
-        first_args.extend(base_args.iter().cloned());
-        let mut index = run_configure(&first_args)?;
-
-        if index_generator(&index.model)? == "Unix Makefiles" {
-            let make = CubeCLI::detect_system_make(runtime.cli.process_environment(), cancel)?;
-            if !make.available {
-                return Err(TekmorError::msg(
-                    make.detail
-                        .unwrap_or_else(|| l10n::tr("core.cube.makeUnavailable")),
-                ));
-            }
-            if reply.exists() {
-                std::fs::remove_dir_all(&reply)?;
-            }
-            let mut make_args = base_args.clone();
-            make_args.push(format!(
-                "-DCMAKE_MAKE_PROGRAM:FILEPATH={}",
-                make.path.to_string_lossy()
-            ));
-            index = run_configure(&make_args)?;
-        }
-
+        runtime
+            .cli
+            .run(&args, Some(&project), None, cancel, log)?
+            .require_success(&l10n::tr("core.cmake.opConfigure"))?;
+        let index = Self::require_file_api_index(&reply)?;
         let selection = Self::selection(&index.model, &reply, &project, &directory, &runtime)?;
         if path_is_contained(&reply, &directory)
             && let Some(stamp) =

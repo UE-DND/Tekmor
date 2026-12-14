@@ -105,7 +105,6 @@
   "core.cube.invalidDirectory": "工具安装目录的路径不能包含冒号。",
   "core.cube.invalidInstallation": "CubeCLI 安装不完整或文件结构无效。",
   "core.cube.invalidOnlineBundleInfo": "CubeCLI 返回的在线组件信息无效。",
-  "core.cube.makeUnavailable": "系统 Make 不可用，Unix Makefiles 构建需要 Make。",
   "core.cube.missingBuildBundles": "请在工具链中安装缺失的构建组件。{0}",
   "core.cube.missingProgrammerBundle": "请在工具链中安装 STM32CubeProgrammer。",
   "core.cube.missingVersion": "CubeCLI 未返回版本。",

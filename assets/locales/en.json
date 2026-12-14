@@ -105,7 +105,6 @@
   "core.cube.invalidDirectory": "The tool installation directory path cannot contain a colon.",
   "core.cube.invalidInstallation": "The CubeCLI installation is incomplete or invalid.",
   "core.cube.invalidOnlineBundleInfo": "CubeCLI returned invalid online component information.",
-  "core.cube.makeUnavailable": "System Make is unavailable. Unix Makefiles builds require Make.",
   "core.cube.missingBuildBundles": "Install the missing build components in Toolchains. {0}",
   "core.cube.missingProgrammerBundle": "Install STM32CubeProgrammer in Toolchains.",
   "core.cube.missingVersion": "CubeCLI did not return a version.",
