@@ -12,86 +12,42 @@ use tekmor_core::cube_bundles::{CubeBundle, CubeToolStatus};
 use tekmor_core::cube_cli::CubeCLI;
 use tekmor_core::l10n;
 
-const TOOLCHAINS_MAX_WIDTH: f32 = 780.;
-
 pub fn render_toolchains(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App) -> AnyElement {
     let busy = ws.busy();
-    let header_actions = h_flex()
-        .gap(px(8.))
-        .child(
-            Button::new("tools-refresh-btn")
-                .outline()
-                .small()
-                .icon(icon(IconName::RefreshCw))
-                .label(l10n::tr("action.refreshTools"))
-                .tooltip(l10n::tr("help.refreshTools"))
-                .disabled(busy)
-                .on_click(ui::ws_click(ws_entity, |w, cx| {
-                    w.refresh_tool_status(cx);
-                    w.refresh_online_bundles(cx);
-                })),
-        )
-        .when(ws.cube_cli.is_some(), |b| {
-            b.child(
-                Button::new("tools-prepare-btn")
-                    .primary()
-                    .small()
-                    .icon(icon(IconName::Download))
-                    .label(l10n::tr("tools.action.installMissing"))
-                    .tooltip(l10n::tr("help.installMissingTools"))
-                    .disabled(busy)
-                    .on_click(ui::ws_click(ws_entity, Workspace::prepare_all_tools)),
-            )
-        })
-        .into_any_element();
-
-    ui::page_scroll(
-        "toolchains-scroll",
-        None,
-        TOOLCHAINS_MAX_WIDTH,
-        20.,
-        cx,
-        |mut c| {
-            c = c
-                .child(ui::page_header(
-                    l10n::tr("tools.section.bundles"),
-                    Some(header_actions),
-                    cx,
-                ))
-                .when(ws.cube_cli.is_none(), |d| {
-                    d.child(ui::action_banner(
-                        cx.theme().warning,
-                        hex(palette(cx).warning_bg),
-                        h_flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .text_size(type_scale::BODY)
-                            .child(
-                                icon(IconName::TriangleAlert)
-                                    .size(px(16.))
-                                    .text_color(cx.theme().warning),
-                            )
-                            .child(l10n::tr("cube.notFound")),
-                        Some(
-                            Button::new("install-cube-btn")
-                                .primary()
-                                .small()
-                                .disabled(busy)
-                                .label(l10n::tr("tools.action.install"))
-                                .on_click(ui::ws_click(ws_entity, |w, cx| {
-                                    w.bootstrap_cube_cli(cx);
-                                }))
-                                .into_any_element(),
-                        ),
-                        cx,
-                    ))
-                });
-            if let Some(status) = ws.tool_status.as_ref() {
-                c = render_status_sections(c, status, ws, ws_entity, busy, cx);
-            }
-            c
-        },
-    )
+    ui::list_page("toolchains-scroll", cx, |mut c| {
+        c = c.when(ws.cube_cli.is_none(), |d| {
+            d.child(ui::action_banner(
+                cx.theme().warning,
+                hex(palette(cx).warning_bg),
+                h_flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_size(type_scale::BODY)
+                    .child(
+                        icon(IconName::TriangleAlert)
+                            .size(px(16.))
+                            .text_color(cx.theme().warning),
+                    )
+                    .child(l10n::tr("cube.notFound")),
+                Some(
+                    Button::new("install-cube-btn")
+                        .primary()
+                        .small()
+                        .disabled(busy)
+                        .label(l10n::tr("tools.action.install"))
+                        .on_click(ui::ws_click(ws_entity, |w, cx| {
+                            w.bootstrap_cube_cli(cx);
+                        }))
+                        .into_any_element(),
+                ),
+                cx,
+            ))
+        });
+        if let Some(status) = ws.tool_status.as_ref() {
+            c = render_status_sections(c, status, ws, ws_entity, busy, cx);
+        }
+        c
+    })
     .into_any_element()
 }
 
@@ -241,11 +197,5 @@ fn render_status_sections(
                 cx,
             ))
         })
-        .child(ui::section_group(
-            "toolchains-group-bundles",
-            None,
-            bundle_rows,
-            None,
-            cx,
-        ))
+        .child(ui::list_section("tools.section.bundles", cx).children(bundle_rows))
 }

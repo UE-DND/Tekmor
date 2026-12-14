@@ -134,6 +134,30 @@ pub fn page_scroll(
         .child(centered)
 }
 
+/// Shared spacing for the device and toolchain lists.
+pub fn list_page(id: &'static str, cx: &App, build: impl FnOnce(Div) -> Div) -> Stateful<Div> {
+    page_scroll(id, None, 780., 20., cx, build)
+        .px(px(24.))
+        .py(px(18.))
+}
+
+/// Flat list heading shared by hardware and toolchain pages.
+pub fn list_section(title: &str, cx: &App) -> Div {
+    v_flex()
+        .w_full()
+        .flex_shrink_0()
+        .text_color(cx.theme().secondary_foreground)
+        .child(
+            div()
+                .text_size(type_scale::BODY)
+                .font_semibold()
+                .pb(px(8.))
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .child(l10n::tr(title)),
+        )
+}
+
 pub fn page_header(title: impl Into<SharedString>, trailing: Option<AnyElement>, cx: &App) -> Div {
     h_flex()
         .items_center()

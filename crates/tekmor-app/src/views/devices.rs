@@ -8,17 +8,13 @@ use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::tag::Tag;
-use gpui_kit::component::{
-    ActiveTheme, Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{Disableable as _, Sizable as _, h_flex};
 use gpui_kit::{AnyElement, App, Div, Entity, div, prelude::*, px};
 use tekmor_core::cube_cli::ChipConnection;
 use tekmor_core::hardware::ChipReadStatus;
 use tekmor_core::l10n;
 use tekmor_core::project::FlashMethod;
 use uuid::Uuid;
-
-const DEVICES_MAX_WIDTH: f32 = 780.;
 
 fn select_swd_probe(w: &mut Workspace, project_id: Uuid, probe_id: u64) {
     if let Some(p) = w.projects.iter_mut().find(|p| p.entry.id == project_id) {
@@ -328,7 +324,7 @@ pub fn render_devices(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App) -
         })
         .collect();
 
-    ui::page_scroll("devices-scroll", None, DEVICES_MAX_WIDTH, 20., cx, |d| {
+    ui::list_page("devices-scroll", cx, |d| {
         d.child(device_section(
             "devices.section.usbSerial",
             "devices.empty.serialGeneric",
@@ -369,8 +365,6 @@ pub fn render_devices(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App) -
             cx,
         ))
     })
-    .px(px(24.))
-    .py(px(18.))
     .into_any_element()
 }
 
@@ -381,19 +375,7 @@ fn device_section(
     rows: Vec<AnyElement>,
     cx: &App,
 ) -> Div {
-    v_flex()
-        .w_full()
-        .flex_shrink_0()
-        .text_color(cx.theme().secondary_foreground)
-        .child(
-            div()
-                .text_size(type_scale::BODY)
-                .font_semibold()
-                .pb(px(8.))
-                .border_b_1()
-                .border_color(cx.theme().border)
-                .child(l10n::tr(title)),
-        )
+    ui::list_section(title, cx)
         .when(rows.is_empty(), |d| {
             d.child(
                 h_flex()

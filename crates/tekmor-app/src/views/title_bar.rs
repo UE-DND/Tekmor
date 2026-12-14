@@ -88,6 +88,34 @@ pub fn render_title_bar(
             .on_click(ui::ws_click(ws_entity, Workspace::stop_active_task)),
         );
     }
+    if ws.active_section == SidebarSection::Toolchains {
+        let busy = ws.busy();
+        actions = actions
+            .when(ws.cube_cli.is_some(), |b| {
+                b.child(
+                    Button::new("tools-prepare-btn")
+                        .primary()
+                        .small()
+                        .icon(icon(IconName::Download))
+                        .label(l10n::tr("tools.action.installMissing"))
+                        .tooltip(l10n::tr("help.installMissingTools"))
+                        .disabled(busy)
+                        .on_click(ui::ws_click(ws_entity, Workspace::prepare_all_tools)),
+                )
+            })
+            .child(
+                ui::icon_button(
+                    "tools-refresh-btn",
+                    IconName::RefreshCw,
+                    l10n::tr("help.refreshTools"),
+                )
+                .disabled(busy)
+                .on_click(ui::ws_click(ws_entity, |w, cx| {
+                    w.refresh_tool_status(cx);
+                    w.refresh_online_bundles(cx);
+                })),
+            );
+    }
     if devices {
         let owner = ws_entity.clone();
         actions = actions

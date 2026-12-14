@@ -606,6 +606,30 @@ mod tests {
         std::fs::write(project.join("CMakePresets.json"), presets).unwrap();
         let settings = root.join("settings.json");
         let (handle, owner) = open_workspace(cx, settings.clone());
+        cx.update_window(handle.into(), |_, window, cx| {
+            use crate::preferences::SidebarSection;
+            use tekmor_core::l10n::{self, AppLanguage};
+            let _restore = std::mem::DropGuard::new(l10n::language(), l10n::set_language);
+            for appearance in [theme::AppearanceMode::Dark, theme::AppearanceMode::Light] {
+                theme::apply_theme(appearance, 1., Some(window), cx);
+                for language in [AppLanguage::English, AppLanguage::ZhHans] {
+                    l10n::set_language(language);
+                    for section in [
+                        SidebarSection::Devices,
+                        SidebarSection::Toolchains,
+                        SidebarSection::Project(Uuid::nil()),
+                    ] {
+                        owner.update(cx, |w, cx| w.select_section(section, cx));
+                        window.render_frame(cx);
+                        let name = window.find("detail-title").bounds();
+                        let title = window.find("tekmor-title-bar").bounds();
+                        assert!(name.size.width > px(120.) && name.right() <= title.right());
+                        assert_eq!(name.left(), title.left() + px(18.));
+                    }
+                }
+            }
+        })
+        .unwrap();
         for (selection, count) in [
             (None, 0),
             (Some(project.clone()), 1),
