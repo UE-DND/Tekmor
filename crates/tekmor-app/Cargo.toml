@@ -16,7 +16,6 @@ serde_json.workspace = true
 uuid.workspace = true
 dunce.workspace = true
 directories.workspace = true
-portable-pty.workspace = true
 alacritty_terminal.workspace = true
 
 [target.'cfg(target_os = "windows")'.build-dependencies]

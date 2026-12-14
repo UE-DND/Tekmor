@@ -3,12 +3,15 @@ use crate::theme::{FIND_HIGHLIGHT, hex, hexa, mono_font_family, palette};
 use crate::workspace::Workspace;
 use crate::workspace::terminal_sessions::TerminalSessionHandle;
 use alacritty_terminal::Term;
-use alacritty_terminal::event::VoidListener;
+use alacritty_terminal::event::{Event as PtyEvent, EventListener, WindowSize};
+use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg};
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::Line;
+use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::Config;
 use alacritty_terminal::term::cell::Flags as CellFlags;
-use alacritty_terminal::vte::ansi::{Color as TermColor, NamedColor, Processor, StdSyncHandler};
+use alacritty_terminal::tty::{self, Options as PtyOptions, Shell as PtyShell};
+use alacritty_terminal::vte::ansi::{Color as TermColor, NamedColor};
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
@@ -20,12 +23,10 @@ use gpui_kit::{
     HighlightStyle, Hsla, IntoElement, KeyDownEvent, MouseButton, Render, Rgba, StyledText,
     Subscription, Window, canvas, combine_highlights, div, prelude::*, px,
 };
-use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use std::collections::HashMap;
-use std::io::{Read, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use tekmor_core::l10n;
 use uuid::Uuid;
 
@@ -50,12 +51,39 @@ impl Dimensions for TermDims {
 }
 
 struct ActivePty {
-    term: Arc<Mutex<Term<VoidListener>>>,
-    writer: Arc<Mutex<Box<dyn Write + Send>>>,
-    master: Arc<Mutex<Box<dyn MasterPty + Send>>>,
+    term: Arc<FairMutex<Term<TerminalListener>>>,
+    sender: EventLoopSender,
     cols: usize,
     rows: usize,
-    exited: Option<u32>,
+    exited: Option<i32>,
+}
+
+#[derive(Clone)]
+struct TerminalListener {
+    sender: crate::workspace::WorkspaceEventTx<TerminalEvent>,
+    session: Arc<TerminalSessionHandle>,
+}
+
+impl EventListener for TerminalListener {
+    fn send_event(&self, event: PtyEvent) {
+        match event {
+            PtyEvent::Wakeup => self.sender.send(TerminalEvent::Wakeup),
+            PtyEvent::PtyWrite(text) => {
+                self.sender.send(TerminalEvent::PtyInput(text.into_bytes()));
+            }
+            PtyEvent::ChildExit(code) => {
+                self.session.exited();
+                self.sender.send(TerminalEvent::Exited(code));
+            }
+            _ => {}
+        }
+    }
+}
+
+enum TerminalEvent {
+    Wakeup,
+    PtyInput(Vec<u8>),
+    Exited(i32),
 }
 
 pub struct ProjectTerminalView {
@@ -267,86 +295,68 @@ impl ProjectTerminalView {
         cx: &Context<'_, Self>,
     ) -> std::result::Result<(), String> {
         let (cols, rows) = (96usize, 26usize);
-        let pair = native_pty_system()
-            .openpty(PtySize {
-                rows: rows as u16,
-                cols: cols as u16,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
+        let (program, args) = default_shell_command(env, managed);
+        let options = PtyOptions {
+            shell: Some(PtyShell::new(program, args)),
+            working_directory: Some(dir.to_path_buf()),
+            drain_on_exit: true,
+            env: env.clone(),
+            #[cfg(target_os = "windows")]
+            escape_args: true,
+        };
+        let window_size = WindowSize {
+            num_lines: rows as u16,
+            num_cols: cols as u16,
+            cell_width: 0,
+            cell_height: 0,
+        };
+        let pty = tty::new(&options, window_size, self.project_id.as_u128() as u64)
             .map_err(|e| e.to_string())?;
-        let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
-        let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
-        let mut child = pair
-            .slave
-            .spawn_command(default_shell_command(dir, env, managed))
-            .map_err(|e| e.to_string())?;
-        drop(pair.slave);
-
-        let term = Arc::new(Mutex::new(Term::new(
+        let (tx_wake, rx_wake) = crate::workspace::workspace_channel::<TerminalEvent>();
+        let listener = TerminalListener {
+            sender: tx_wake,
+            session: handle.clone(),
+        };
+        let term = Arc::new(FairMutex::new(Term::new(
             Config::default(),
             &TermDims { cols, rows },
-            VoidListener,
+            listener.clone(),
         )));
-
-        let mut killer = child.clone_killer();
+        let event_loop =
+            EventLoop::new(term.clone(), listener, pty, true, false).map_err(|e| e.to_string())?;
+        let sender = event_loop.channel();
+        let stop_sender = sender.clone();
         handle.set_stop_callback(move || {
-            let _ = killer.kill();
+            let _ = stop_sender.send(Msg::Shutdown);
         });
-
-        let (tx_wake, rx_wake) =
-            crate::workspace::workspace_channel::<Option<Result<u32, String>>>();
-        let term_bg = term.clone();
-        let listener = handle.clone();
-        std::thread::Builder::new()
-            .name("tekmor-pty-rx".into())
-            .spawn(move || {
-                let mut processor: Processor<StdSyncHandler> = Processor::new();
-                let mut buf = [0u8; 8192];
-                loop {
-                    match reader.read(&mut buf) {
-                        Ok(0) => break,
-                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                        Err(e) => {
-                            listener.stop();
-                            let _ = child.wait();
-                            tx_wake.send(Some(Err(e.to_string())));
-                            return;
-                        }
-                        Ok(n) => {
-                            if let Ok(mut guard) = term_bg.lock() {
-                                processor.advance(&mut *guard, &buf[..n]);
-                            }
-                            tx_wake.send(None);
-                        }
-                    }
-                }
-                let code = child
-                    .wait()
-                    .map(|s| s.exit_code())
-                    .map_err(|e| e.to_string());
-                listener.exited();
-                tx_wake.send(Some(code));
-            })
-            .map_err(|e| {
-                handle.stop();
-                e.to_string()
-            })?;
+        let _event_loop_thread = event_loop.spawn();
 
         let current = term.clone();
+        let event_sender = sender.clone();
         cx.spawn(async move |this, cx| {
             while let Some(batch) = rx_wake.recv_batch().await {
-                let exit_code = batch.into_iter().flatten().last();
+                let mut exit_code = None;
+                let mut input_bytes = Vec::new();
+                for event in batch {
+                    match event {
+                        TerminalEvent::Wakeup => {}
+                        TerminalEvent::PtyInput(bytes) => input_bytes.extend(bytes),
+                        TerminalEvent::Exited(code) => exit_code = Some(code),
+                    }
+                }
                 let finished = exit_code.is_some();
                 let ok = this.update(cx, |view, cx| {
+                    if !input_bytes.is_empty()
+                        && let Err(error) = event_sender.send(Msg::Input(input_bytes.into()))
+                    {
+                        view.error_message = Some(error.to_string());
+                    }
                     if let Some(code) = exit_code
                         && let Some(ref mut pty) = view.pty
                         && Arc::ptr_eq(&current, &pty.term)
                     {
-                        match code {
-                            Ok(code) => pty.exited = Some(code),
-                            Err(message) => view.error_message = Some(message),
-                        }
+                        pty.exited = Some(code);
+                        view.handle = None;
                     }
                     cx.notify();
                 });
@@ -359,8 +369,7 @@ impl ProjectTerminalView {
 
         self.pty = Some(ActivePty {
             term,
-            writer: Arc::new(Mutex::new(writer)),
-            master: Arc::new(Mutex::new(pair.master)),
+            sender,
             cols,
             rows,
             exited: None,
@@ -372,8 +381,7 @@ impl ProjectTerminalView {
         let Some(pty) = self.pty.as_ref().filter(|pty| pty.exited.is_none()) else {
             return;
         };
-        let mut writer = pty.writer.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Err(e) = writer.write_all(bytes).and_then(|()| writer.flush()) {
+        if let Err(e) = pty.sender.send(Msg::Input(bytes.to_vec().into())) {
             self.error_message = Some(e.to_string());
             cx.notify();
         }
@@ -383,9 +391,7 @@ impl ProjectTerminalView {
         let Some(ref pty) = self.pty else {
             return String::new();
         };
-        let Ok(guard) = pty.term.lock() else {
-            return String::new();
-        };
+        let guard = pty.term.lock();
         let grid = guard.grid();
         let top = -(grid.history_size() as i32);
         let bottom = grid.screen_lines() as i32;
@@ -405,6 +411,7 @@ impl ProjectTerminalView {
                 out.push('\n');
             }
         }
+        drop(guard);
         out.trim_end().to_string()
     }
 
@@ -419,31 +426,23 @@ impl ProjectTerminalView {
         if next_cols != pty.cols || next_rows != pty.rows {
             pty.cols = next_cols;
             pty.rows = next_rows;
-            if let Ok(mut guard) = pty.term.lock() {
-                guard.resize(TermDims {
-                    cols: next_cols,
-                    rows: next_rows,
-                });
-            }
-            if let Ok(master) = pty.master.lock()
-                && let Err(e) = master.resize(PtySize {
-                    rows: next_rows as u16,
-                    cols: next_cols as u16,
-                    pixel_width: 0,
-                    pixel_height: 0,
-                })
-            {
+            pty.term.lock().resize(TermDims {
+                cols: next_cols,
+                rows: next_rows,
+            });
+            if let Err(e) = pty.sender.send(Msg::Resize(WindowSize {
+                num_lines: next_rows as u16,
+                num_cols: next_cols as u16,
+                cell_width: 0,
+                cell_height: 0,
+            })) {
                 self.error_message = Some(e.to_string());
             }
         }
     }
 }
 
-fn default_shell_command(
-    dir: &Path,
-    env: &HashMap<String, String>,
-    managed: bool,
-) -> CommandBuilder {
+fn default_shell_command(env: &HashMap<String, String>, managed: bool) -> (String, Vec<String>) {
     #[cfg(target_os = "macos")]
     let shell = env
         .get("SHELL")
@@ -458,26 +457,22 @@ fn default_shell_command(
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "powershell.exe".into());
 
-    let mut cmd = CommandBuilder::new(&shell);
+    let mut args = Vec::new();
     if managed
         && let Some(name) = std::path::Path::new(&shell)
             .file_name()
             .and_then(|s| s.to_str())
     {
         match name.to_ascii_lowercase().as_str() {
-            "zsh" => cmd.arg("-f"),
-            "bash" => cmd.args(["--noprofile", "--norc"]),
-            "fish" => cmd.arg("--no-config"),
-            "cmd.exe" => cmd.arg("/D"),
-            "powershell.exe" | "pwsh.exe" => cmd.arg("-NoProfile"),
+            "zsh" => args.push("-f".into()),
+            "bash" => args.extend(["--noprofile".into(), "--norc".into()]),
+            "fish" => args.push("--no-config".into()),
+            "cmd.exe" => args.push("/D".into()),
+            "powershell.exe" | "pwsh.exe" => args.push("-NoProfile".into()),
             _ => {}
         }
     }
-    cmd.cwd(dir);
-    for (k, v) in env {
-        cmd.env(k, v);
-    }
-    cmd
+    (shell, args)
 }
 
 fn map_term_color(c: TermColor, default_color: Hsla, cx: &App) -> Hsla {
@@ -567,9 +562,10 @@ impl Render for ProjectTerminalView {
         let font_size = self.ws.read(cx).store.data().terminal_font_size;
         let line_height = (font_size * 1.4).ceil();
         if self.pty.is_none() && self.error_message.is_none() && self.handle.is_none() {
-            cx.on_next_frame(window, |view, _, cx| {
+            cx.on_next_frame(window, |view, window, cx| {
                 if view.pty.is_none() && view.error_message.is_none() && view.handle.is_none() {
                     view.spawn_shell(cx);
+                    view.focus_terminal(window, cx);
                     cx.notify();
                 }
             });
@@ -580,9 +576,8 @@ impl Render for ProjectTerminalView {
         let this_scroll = cx.entity();
 
         let exited = self.pty.as_ref().and_then(|p| p.exited);
-        let rows_rendered: Vec<RenderedRow> = if let Some(ref pty) = self.pty
-            && let Ok(guard) = pty.term.lock()
-        {
+        let rows_rendered: Vec<RenderedRow> = if let Some(ref pty) = self.pty {
+            let guard = pty.term.lock();
             let content = guard.renderable_content();
             let num_lines = pty.rows;
             let num_cols = pty.cols;
@@ -638,6 +633,7 @@ impl Render for ProjectTerminalView {
                 }
             }
 
+            drop(guard);
             let search = self
                 .search_open
                 .then_some(self.search_query.as_str())
@@ -699,10 +695,8 @@ impl Render for ProjectTerminalView {
                     (f32::from(ev.delta.pixel_delta(px(14.)).y) / 14.0).round() as i32;
                 if delta_lines != 0 {
                     this_scroll.update(cx, |term_view, cx| {
-                        if let Some(ref pty) = term_view.pty
-                            && let Ok(mut guard) = pty.term.lock()
-                        {
-                            guard.scroll_display(Scroll::Delta(delta_lines));
+                        if let Some(ref pty) = term_view.pty {
+                            pty.term.lock().scroll_display(Scroll::Delta(delta_lines));
                             cx.notify();
                         }
                     });
@@ -801,8 +795,19 @@ impl Render for ProjectTerminalView {
 
 #[cfg(test)]
 mod tests {
-    use super::key_bytes;
+    use super::*;
     use gpui_kit::{KeyDownEvent, Keystroke, Modifiers};
+
+    #[cfg(target_os = "windows")]
+    #[derive(Clone)]
+    struct PtyTestListener(std::sync::mpsc::Sender<PtyEvent>);
+
+    #[cfg(target_os = "windows")]
+    impl EventListener for PtyTestListener {
+        fn send_event(&self, event: PtyEvent) {
+            let _ = self.0.send(event);
+        }
+    }
 
     fn key_event(key: &str, modifiers: Modifiers) -> KeyDownEvent {
         KeyDownEvent {
@@ -848,5 +853,89 @@ mod tests {
             key_bytes(&key_event("backspace", Modifiers::default())),
             Some(vec![0x7f])
         );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_conpty_shell_accepts_input_and_returns_output() {
+        let (event_tx, event_rx) = std::sync::mpsc::channel();
+        let listener = PtyTestListener(event_tx);
+        let term = Arc::new(FairMutex::new(Term::new(
+            Config::default(),
+            &TermDims { cols: 96, rows: 26 },
+            listener.clone(),
+        )));
+        let mut env: HashMap<String, String> = std::env::vars().collect();
+        env.entry("TERM".into())
+            .or_insert_with(|| "xterm-256color".into());
+        env.entry("COLORTERM".into())
+            .or_insert_with(|| "truecolor".into());
+        let options = PtyOptions {
+            shell: Some(PtyShell::new(
+                "cmd.exe".into(),
+                vec!["/D".into(), "/Q".into()],
+            )),
+            working_directory: Some(std::env::current_dir().unwrap()),
+            drain_on_exit: true,
+            env,
+            escape_args: true,
+        };
+        let pty = tty::new(
+            &options,
+            WindowSize {
+                num_lines: 26,
+                num_cols: 96,
+                cell_width: 0,
+                cell_height: 0,
+            },
+            1,
+        )
+        .unwrap();
+        let event_loop = EventLoop::new(term.clone(), listener, pty, true, false).unwrap();
+        let sender = event_loop.channel();
+        let _event_loop_thread = event_loop.spawn();
+        let read_screen = || {
+            let terminal = term.lock();
+            let grid = terminal.grid();
+            let mut output = String::new();
+            for row in 0..grid.screen_lines() {
+                for column in 0..grid.columns() {
+                    output
+                        .push(grid[Line(row as i32)][alacritty_terminal::index::Column(column)].c);
+                }
+                output.push('\n');
+            }
+            drop(terminal);
+            output
+        };
+        while !read_screen().contains('>') {
+            match event_rx.recv_timeout(std::time::Duration::from_secs(10)) {
+                Ok(PtyEvent::ChildExit(code)) => panic!("cmd exited before input with {code}"),
+                Ok(_) => {}
+                Err(error) => panic!("ConPTY shell did not become ready: {error}"),
+            }
+        }
+        sender
+            .send(Msg::Input(b"echo TEKMOR_PTY_ROUNDTRIP\r".to_vec().into()))
+            .unwrap();
+
+        while !read_screen().contains("TEKMOR_PTY_ROUNDTRIP") {
+            match event_rx.recv_timeout(std::time::Duration::from_secs(10)) {
+                Ok(PtyEvent::ChildExit(code)) => panic!("cmd exited before echo with {code}"),
+                Ok(_) => {}
+                Err(error) => panic!("ConPTY shell did not echo input: {error}"),
+            }
+        }
+        sender.send(Msg::Input(b"exit\r".to_vec().into())).unwrap();
+        loop {
+            match event_rx.recv_timeout(std::time::Duration::from_secs(10)) {
+                Ok(PtyEvent::ChildExit(_)) => break,
+                Ok(_) => {}
+                Err(error) => panic!("ConPTY shell did not exit: {error}"),
+            }
+        }
+
+        let output = read_screen();
+        assert!(output.contains("TEKMOR_PTY_ROUNDTRIP"), "{output}");
     }
 }
