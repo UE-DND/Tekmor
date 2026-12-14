@@ -128,7 +128,7 @@ pub fn render_title_bar(
                     "action.flashFirmware"
                 }))
                 .on_click(ui::ws_click(ws_entity, |w, cx| {
-                    w.device_flash = !w.device_flash;
+                    w.device_flash.toggle();
                     cx.notify();
                 })),
         );

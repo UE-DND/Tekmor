@@ -437,7 +437,7 @@ impl Render for ConsoleViewport {
                                             let ts_prefix = if tab.show_timestamps {
                                                 line.timestamp
                                                     .as_ref()
-                                                    .map_or_else(String::new, |ts| format!("{ts}  "))
+                                                    .map_or_default(|ts| format!("{ts}  "))
                                             } else {
                                                 String::new()
                                             };

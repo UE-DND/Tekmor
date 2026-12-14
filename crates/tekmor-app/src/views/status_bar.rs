@@ -169,7 +169,7 @@ pub fn render_status_bar(ws: &Workspace, owner: &Entity<Workspace>, cx: &App) ->
                     .accessibility_label(follow_label)
                     .on_click(ui::ws_click(owner, |w, cx| {
                         if let Some(t) = w.active_tab_mut() {
-                            t.auto_follow = !t.auto_follow;
+                            t.auto_follow.toggle();
                             cx.notify();
                         }
                     })),

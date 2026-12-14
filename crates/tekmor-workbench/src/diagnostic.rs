@@ -69,10 +69,9 @@ impl BuildDiagnosticLocation {
     }
 
     fn extract_path_and_line(substring: &str) -> Option<Self> {
-        let head = substring.find(" (").map_or_else(
-            || substring.strip_suffix(':').unwrap_or(substring),
-            |idx| &substring[..idx],
-        );
+        let head = substring
+            .find(" (")
+            .map_or_else(|| substring.trim_suffix(':'), |idx| &substring[..idx]);
         let colon = head.rfind(':')?;
         let raw_path = head[..colon].trim();
         let raw_line = &head[colon + 1..];

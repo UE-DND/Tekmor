@@ -443,7 +443,7 @@ impl OptionBytesInfo {
 
     fn decode_rdp(entry: &OptionByteEntry) -> RdpLevel {
         let lower = entry.value.to_ascii_lowercase();
-        let Ok(byte) = u8::from_str_radix(lower.strip_prefix("0x").unwrap_or(&lower), 16) else {
+        let Ok(byte) = u8::from_str_radix(lower.trim_prefix("0x"), 16) else {
             return RdpLevel::Unknown;
         };
         if let Some(level) = entry.description.as_deref().and_then(Self::extract_level) {
@@ -1168,9 +1168,7 @@ impl CubeProgrammer {
     }
 
     fn timeout_diag(result: Option<&CommandResult>) -> String {
-        result.map_or_else(String::new, |r| {
-            ChipInformation::plain_text(&r.diagnostic())
-        })
+        result.map_or_default(|r| ChipInformation::plain_text(&r.diagnostic()))
     }
 
     fn format_hex_address(value: u64) -> String {

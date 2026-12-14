@@ -80,7 +80,7 @@ impl Render for ConsoleFindBar {
             .ws
             .read(cx)
             .console_tab(self.kind, self.project_id)
-            .map_or((0, 0), |t| {
+            .map_or_default(|t| {
                 (
                     t.search_results.matches.len(),
                     t.search_results.index_of(t.selected_match.as_ref()),

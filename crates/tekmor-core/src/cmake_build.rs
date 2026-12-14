@@ -746,7 +746,7 @@ impl CMakeBuild {
                 b.id(),
                 b.path
                     .as_ref()
-                    .map_or_else(String::new, |p| p.to_string_lossy().into_owned())
+                    .map_or_default(|p| p.to_string_lossy().into_owned())
             ));
         }
         identity.extend(Self::build_program_identity(
@@ -766,7 +766,7 @@ impl CMakeBuild {
                 Err(TekmorError::Io(_)) if !tc.exists() => {
                     let display = options.toolchain_file.clone().unwrap_or_else(|| {
                         tc.file_name()
-                            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+                            .map_or_default(|n| n.to_string_lossy().into_owned())
                     });
                     return Err(TekmorError::tr_args(
                         "core.cmake.toolchainNotFound",
@@ -789,7 +789,7 @@ impl CMakeBuild {
     ) -> Result<Vec<String>> {
         let dirs: Vec<PathBuf> = environment
             .get("PATH")
-            .map_or_else(Vec::new, |p| std::env::split_paths(p).collect());
+            .map_or_default(|p| std::env::split_paths(p).collect());
         let mut identity = Vec::new();
         let log = crate::command_runner::noop_log();
 
@@ -925,7 +925,7 @@ fn canonical_json(val: &serde_json::Value) -> String {
 
 fn load_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T> {
     let bytes = std::fs::read(path)?;
-    serde_json::from_slice(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes))
+    serde_json::from_slice(bytes.trim_prefix(b"\xef\xbb\xbf"))
         .map_err(|e| TekmorError::Io(format!("{}: {e}", path.display())))
 }
 
@@ -933,7 +933,7 @@ fn load_optional_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<Optio
     let Some(bytes) = ok_if_found(std::fs::read(path))? else {
         return Ok(None);
     };
-    serde_json::from_slice(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes))
+    serde_json::from_slice(bytes.trim_prefix(b"\xef\xbb\xbf"))
         .map(Some)
         .map_err(|e| TekmorError::Io(format!("{}: {e}", path.display())))
 }

@@ -75,7 +75,7 @@ impl ConsoleSearchResults {
         self.matches
             .iter()
             .position(|m| m == current)
-            .map_or(0, |idx| idx + 1)
+            .map_or_default(|idx| idx + 1)
     }
 
     /// Advances forward or backward through matches with cyclic wrap-around.

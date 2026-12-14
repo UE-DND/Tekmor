@@ -224,7 +224,7 @@ impl ConsoleBuffer {
         let mut clipped_raw = false;
         let stamp = timestamp
             .filter(|_| show_timestamp)
-            .map_or_else(String::new, |ts| format!("{ts}  "));
+            .map_or_default(|ts| format!("{ts}  "));
 
         if has_gap {
             if self.continues_line {
@@ -295,7 +295,7 @@ impl ConsoleBuffer {
         self.previous_carriage_return = false;
         let stamp = timestamp
             .filter(|_| show_timestamp)
-            .map_or_else(String::new, |ts| format!("{ts}  "));
+            .map_or_default(|ts| format!("{ts}  "));
         let prefix = if kind == LineKind::Tx { "TX  " } else { "" };
         let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
         for part in normalized.split('\n') {

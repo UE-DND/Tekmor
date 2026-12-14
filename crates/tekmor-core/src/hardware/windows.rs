@@ -38,7 +38,7 @@ pub fn enumerate_serial_ports() -> crate::error::Result<Vec<SerialDevice>> {
     let mut result = Vec::new();
     for port_name in port_names {
         let meta = metadata.get(&port_name.to_ascii_uppercase());
-        let (is_usb, product_name, usb_identity) = meta.map_or((false, None, None), |m| {
+        let (is_usb, product_name, usb_identity) = meta.map_or_default(|m| {
             if let (Some(vid), Some(pid)) = (m.vid, m.pid) {
                 let matched_usb = usb_devices.iter().find(|d| {
                     d.vendor_id() == vid

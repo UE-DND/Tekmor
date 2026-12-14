@@ -123,7 +123,7 @@ impl CubeCLI {
                 &log,
             ) && res.succeeded()
             {
-                let first_line = res.output.lines().next().map_or("", str::trim);
+                let first_line = res.output.lines().next().map_or_default(str::trim);
                 let version = first_line
                     .strip_prefix("GNU Make ")
                     .filter(|s| !s.is_empty())
@@ -837,7 +837,7 @@ impl CubeCLI {
         )?;
         let file_name = path
             .file_name()
-            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            .map_or_default(|n| n.to_string_lossy().into_owned());
         result.require_success(&l10n::tr_args(
             "core.cube.opVerifyBundleExecutable",
             &[&file_name],
@@ -865,7 +865,7 @@ impl CubeCLI {
 
         let mut args = vec!["bundle", "remove", "--yes"];
         args.extend(identifiers.iter().map(String::as_str));
-        let result = self.run(&args, None, Some(Duration::from_secs(60)), cancel, log)?;
+        let result = self.run(&args, None, Some(Duration::from_mins(1)), cancel, log)?;
         result.require_success(&l10n::tr("core.cube.opRemoveBundles"))
     }
 

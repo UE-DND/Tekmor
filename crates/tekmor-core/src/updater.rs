@@ -408,10 +408,10 @@ mod tests {
             Err(UpdateFailure::Verification)
         );
 
-        assert!(matches!(
+        std::assert_matches!(
             evaluate_manifest(&parsed, "0.2.2"),
             UpdateAvailability::Downloadable { version, .. } if version == "0.3.0"
-        ));
+        );
         assert_eq!(
             evaluate_manifest(&parsed, "0.3.0"),
             UpdateAvailability::UpToDate

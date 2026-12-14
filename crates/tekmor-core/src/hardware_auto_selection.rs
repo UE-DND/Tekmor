@@ -225,7 +225,7 @@ impl HardwareAutoSelection {
         prev: Option<&HashSet<u64>>,
         id: impl Fn(&T) -> u64,
     ) -> Vec<&'a T> {
-        prev.map_or_else(Vec::new, |old| {
+        prev.map_or_default(|old| {
             items
                 .into_iter()
                 .filter(|item| !old.contains(&id(item)))

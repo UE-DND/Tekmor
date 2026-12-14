@@ -488,7 +488,7 @@ impl Workspace {
         if !matches!(self.active_section, SidebarSection::Project(id) if !id.is_nil()) {
             return;
         }
-        self.store.data_mut().inspector_visible = !self.store.data().inspector_visible;
+        self.store.data_mut().inspector_visible.toggle();
         self.save_preferences();
         cx.notify();
     }
@@ -1434,9 +1434,7 @@ impl Workspace {
         }
         let options = self
             .active_project()
-            .map_or_else(tekmor_core::project::FlashOptions::default, |p| {
-                p.prefs.configuration.flash_options.clone()
-            });
+            .map_or_default(|p| p.prefs.configuration.flash_options.clone());
         let log = self.tool_log_sink();
         self.spawn_thread(
             move || {
