@@ -300,6 +300,8 @@
   "settings.tab.general": "General",
   "settings.terminalManagedPATH": "Prefer Tekmor tools in new terminals",
   "settings.terminalManagedPATHHelp": "Skip shell startup files so Tekmor tools stay first in PATH.",
+  "settings.terminalMinimumContrast": "Terminal Minimum Contrast",
+  "settings.terminalMinimumContrastHelp": "Minimum APCA text contrast (0–106 Lc). Set to 0 to keep exact colors.",
   "settings.updates.announcement": "Update information for version {0}",
   "settings.updates.automatic": "Automatically Check for Updates",
   "settings.updates.available": "Version {0} is available.",

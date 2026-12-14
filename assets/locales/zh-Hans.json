@@ -300,6 +300,8 @@
   "settings.tab.general": "通用",
   "settings.terminalManagedPATH": "新终端优先使用 Tekmor 工具链",
   "settings.terminalManagedPATHHelp": "跳过 shell 启动脚本，避免覆盖 Tekmor 工具链路径。",
+  "settings.terminalMinimumContrast": "终端最低对比度",
+  "settings.terminalMinimumContrastHelp": "文字的最低 APCA 对比度（0–106 Lc）。设为 0 可保留原始颜色。",
   "settings.updates.announcement": "版本 {0} 的更新说明",
   "settings.updates.automatic": "自动检查更新",
   "settings.updates.available": "版本 {0} 已发布。",

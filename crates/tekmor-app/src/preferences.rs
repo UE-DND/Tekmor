@@ -67,6 +67,7 @@ pub struct SettingsData {
     pub inspector_width: f32,
     pub console_font_size: f32,
     pub terminal_font_size: f32,
+    pub terminal_minimum_contrast: f32,
     pub terminal_managed_path: bool,
     pub serial_snippets: Vec<SerialSnippet>,
     pub auto_check_updates: bool,
@@ -92,6 +93,7 @@ impl Default for SettingsData {
             inspector_width: 296.0,
             console_font_size: type_scale::MONO_PX,
             terminal_font_size: type_scale::MONO_PX,
+            terminal_minimum_contrast: 45.0,
             terminal_managed_path: false,
             serial_snippets: Vec::new(),
             auto_check_updates: true,
@@ -127,6 +129,7 @@ impl PreferencesStore {
                     || !(0.85..=1.35).contains(&parsed.text_scale)
                     || !(8.0..=40.0).contains(&parsed.console_font_size)
                     || !(8.0..=40.0).contains(&parsed.terminal_font_size)
+                    || !(0.0..=106.0).contains(&parsed.terminal_minimum_contrast)
                     || !(240.0..=400.0).contains(&parsed.inspector_width)
                     || parsed
                         .projects
@@ -232,6 +235,7 @@ mod tests {
             r#"{"version":2}"#,
             r#"{"textScale":0}"#,
             r#"{"inspectorWidth":10}"#,
+            r#"{"terminalMinimumContrast":107}"#,
             "{",
         ] {
             std::fs::write(&file, json).unwrap();
@@ -242,6 +246,17 @@ mod tests {
     }
 
     #[test]
+    fn older_settings_use_default_terminal_contrast_without_schema_migration() {
+        let file = std::env::temp_dir().join(format!("settings-{}.json", Uuid::new_v4()));
+        std::fs::write(&file, r#"{"version":1}"#).unwrap();
+
+        let store = PreferencesStore::load_or_default(file.clone()).unwrap();
+
+        assert_eq!(store.data().terminal_minimum_contrast, 45.0);
+        std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
     fn atomic_roundtrip_relocate_and_corrupt_per_project_isolation() {
         let dir = std::env::temp_dir().join(format!("tekmor-prefs-{}", Uuid::new_v4()));
         let file = dir.join("settings.json");
@@ -249,6 +264,7 @@ mod tests {
         let id_bad = Uuid::new_v4();
 
         let mut store = PreferencesStore::load_or_default(file.clone()).unwrap();
+        store.data_mut().terminal_minimum_contrast = 75.0;
         store.data_mut().projects = vec![
             StoredProjectEntry {
                 id: id_good,
@@ -277,6 +293,7 @@ mod tests {
         store.save().unwrap();
 
         let reloaded = PreferencesStore::load_or_default(file).unwrap();
+        assert_eq!(reloaded.data().terminal_minimum_contrast, 75.0);
         assert_eq!(reloaded.data().projects[0].path, dir.join("new-path"));
         assert_eq!(
             reloaded.project_prefs(id_good).unwrap().configuration.flash,

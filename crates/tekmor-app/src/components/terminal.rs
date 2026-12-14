@@ -255,6 +255,10 @@ impl ProjectTerminalView {
         let managed = cube.is_some();
         let prepare = cx.background_executor().spawn(async move {
             let mut env: HashMap<String, String> = std::env::vars().collect();
+            env.entry("TERM".into())
+                .or_insert_with(|| "xterm-256color".into());
+            env.entry("COLORTERM".into())
+                .or_insert_with(|| "truecolor".into());
             if let Some(cube) = cube {
                 let additions = cube.terminal_environment(
                     &env,
@@ -475,9 +479,14 @@ fn default_shell_command(env: &HashMap<String, String>, managed: bool) -> (Strin
     (shell, args)
 }
 
-fn map_term_color(c: TermColor, default_color: Hsla, cx: &App) -> Hsla {
-    let t = cx.theme();
-    match c {
+fn map_term_color(
+    color: TermColor,
+    term: &Term<TerminalListener>,
+    default_color: Hsla,
+    cx: &App,
+) -> Hsla {
+    let theme = cx.theme();
+    match color {
         TermColor::Spec(rgb) => Rgba {
             r: f32::from(rgb.r) / 255.0,
             g: f32::from(rgb.g) / 255.0,
@@ -485,33 +494,224 @@ fn map_term_color(c: TermColor, default_color: Hsla, cx: &App) -> Hsla {
             a: 1.0,
         }
         .into(),
-        TermColor::Named(named) => match named {
-            NamedColor::Foreground
-            | NamedColor::BrightForeground
-            | NamedColor::White
-            | NamedColor::BrightWhite => t.foreground,
-            NamedColor::Black | NamedColor::BrightBlack | NamedColor::DimForeground => {
-                t.muted_foreground
-            }
-            NamedColor::Red | NamedColor::BrightRed | NamedColor::DimRed => t.danger,
-            NamedColor::Green | NamedColor::BrightGreen | NamedColor::DimGreen => t.success,
-            NamedColor::Yellow | NamedColor::BrightYellow | NamedColor::DimYellow => t.warning,
-            NamedColor::Blue | NamedColor::BrightBlue | NamedColor::DimBlue => t.info,
-            NamedColor::Magenta | NamedColor::BrightMagenta | NamedColor::DimMagenta => t.magenta,
-            NamedColor::Cyan | NamedColor::BrightCyan | NamedColor::DimCyan => t.cyan,
-            _ => default_color,
-        },
-        TermColor::Indexed(idx) if idx < 16 => match idx % 8 {
-            1 => t.danger,
-            2 => t.success,
-            3 => t.warning,
-            4 => t.info,
-            5 => t.magenta,
-            6 => t.cyan,
-            _ => default_color,
-        },
-        TermColor::Indexed(_) => default_color,
+        TermColor::Named(NamedColor::Foreground | NamedColor::BrightForeground) => theme.foreground,
+        TermColor::Named(NamedColor::Background) => theme.background,
+        TermColor::Named(NamedColor::Cursor) => theme.caret,
+        TermColor::Named(named) => term.colors()[named as usize].map_or_else(
+            || fallback_named_color(named, default_color, cx),
+            |rgb| hsla_from_rgb(rgb.r, rgb.g, rgb.b),
+        ),
+        TermColor::Indexed(index) => term.colors()[usize::from(index)].map_or_else(
+            || fallback_indexed_color(index, default_color, cx),
+            |rgb| hsla_from_rgb(rgb.r, rgb.g, rgb.b),
+        ),
     }
+}
+
+const fn is_exact_term_color(color: TermColor) -> bool {
+    matches!(color, TermColor::Spec(_) | TermColor::Indexed(16..=u8::MAX))
+}
+
+fn fallback_named_color(named: NamedColor, default_color: Hsla, cx: &App) -> Hsla {
+    match named {
+        NamedColor::Black => fallback_indexed_color(0, default_color, cx),
+        NamedColor::Red => fallback_indexed_color(1, default_color, cx),
+        NamedColor::Green => fallback_indexed_color(2, default_color, cx),
+        NamedColor::Yellow => fallback_indexed_color(3, default_color, cx),
+        NamedColor::Blue => fallback_indexed_color(4, default_color, cx),
+        NamedColor::Magenta => fallback_indexed_color(5, default_color, cx),
+        NamedColor::Cyan => fallback_indexed_color(6, default_color, cx),
+        NamedColor::White => fallback_indexed_color(7, default_color, cx),
+        NamedColor::BrightBlack => fallback_indexed_color(8, default_color, cx),
+        NamedColor::BrightRed => fallback_indexed_color(9, default_color, cx),
+        NamedColor::BrightGreen => fallback_indexed_color(10, default_color, cx),
+        NamedColor::BrightYellow => fallback_indexed_color(11, default_color, cx),
+        NamedColor::BrightBlue => fallback_indexed_color(12, default_color, cx),
+        NamedColor::BrightMagenta => fallback_indexed_color(13, default_color, cx),
+        NamedColor::BrightCyan => fallback_indexed_color(14, default_color, cx),
+        NamedColor::BrightWhite => fallback_indexed_color(15, default_color, cx),
+        NamedColor::DimBlack => fallback_indexed_color(0, default_color, cx).opacity(0.65),
+        NamedColor::DimRed => fallback_indexed_color(1, default_color, cx).opacity(0.65),
+        NamedColor::DimGreen => fallback_indexed_color(2, default_color, cx).opacity(0.65),
+        NamedColor::DimYellow => fallback_indexed_color(3, default_color, cx).opacity(0.65),
+        NamedColor::DimBlue => fallback_indexed_color(4, default_color, cx).opacity(0.65),
+        NamedColor::DimMagenta => fallback_indexed_color(5, default_color, cx).opacity(0.65),
+        NamedColor::DimCyan => fallback_indexed_color(6, default_color, cx).opacity(0.65),
+        NamedColor::DimWhite => fallback_indexed_color(7, default_color, cx).opacity(0.65),
+        NamedColor::DimForeground => cx.theme().muted_foreground,
+        NamedColor::Foreground | NamedColor::BrightForeground => cx.theme().foreground,
+        NamedColor::Background => cx.theme().background,
+        NamedColor::Cursor => cx.theme().caret,
+    }
+}
+
+fn fallback_indexed_color(index: u8, default_color: Hsla, cx: &App) -> Hsla {
+    let theme = cx.theme();
+    match index {
+        0 => hsla_from_rgb(0x18, 0x18, 0x1B),
+        1 => theme.danger,
+        2 => theme.success,
+        3 => theme.warning,
+        4 => theme.info,
+        5 => theme.magenta,
+        6 => theme.cyan,
+        7 => theme.foreground,
+        8 => theme.muted_foreground,
+        9..=14 => {
+            let base = fallback_indexed_color(index - 8, default_color, cx);
+            Hsla {
+                l: (base.l + 0.18).min(1.0),
+                ..base
+            }
+        }
+        15 => hsla_from_rgb(0xFF, 0xFF, 0xFF),
+        16..=255 => xterm_color(index).map_or(default_color, |[red, green, blue]| {
+            hsla_from_rgb(red, green, blue)
+        }),
+    }
+}
+
+fn xterm_color(index: u8) -> Option<[u8; 3]> {
+    match index {
+        16..=231 => {
+            let value = index - 16;
+            let channel = |part: u8| if part == 0 { 0 } else { 55 + 40 * part };
+            Some([
+                channel(value / 36),
+                channel((value % 36) / 6),
+                channel(value % 6),
+            ])
+        }
+        232..=255 => {
+            let gray = 8 + 10 * (index - 232);
+            Some([gray, gray, gray])
+        }
+        _ => None,
+    }
+}
+
+fn hsla_from_rgb(red: u8, green: u8, blue: u8) -> Hsla {
+    Rgba {
+        r: f32::from(red) / 255.0,
+        g: f32::from(green) / 255.0,
+        b: f32::from(blue) / 255.0,
+        a: 1.0,
+    }
+    .into()
+}
+
+fn rgb_key(color: Hsla) -> [u8; 4] {
+    let rgb = color.to_rgb();
+    [
+        (rgb.r * 255.0).round() as u8,
+        (rgb.g * 255.0).round() as u8,
+        (rgb.b * 255.0).round() as u8,
+        (rgb.a * 255.0).round() as u8,
+    ]
+}
+
+fn ensure_minimum_contrast(foreground: Hsla, background: Hsla, minimum: f32) -> Hsla {
+    if apca_contrast(foreground, background).abs() >= minimum {
+        return foreground;
+    }
+    let adjusted = adjust_lightness_for_contrast(foreground, background, minimum);
+    if apca_contrast(adjusted, background).abs() >= minimum {
+        return adjusted;
+    }
+    for saturation in [0.8, 0.6, 0.4, 0.2, 0.0] {
+        let candidate = Hsla {
+            s: foreground.s * saturation,
+            ..foreground
+        };
+        let adjusted = adjust_lightness_for_contrast(candidate, background, minimum);
+        if apca_contrast(adjusted, background).abs() >= minimum {
+            return adjusted;
+        }
+    }
+    let black = Hsla {
+        h: 0.0,
+        s: 0.0,
+        l: 0.0,
+        a: foreground.a,
+    };
+    let white = Hsla {
+        h: 0.0,
+        s: 0.0,
+        l: 1.0,
+        a: foreground.a,
+    };
+    if apca_contrast(white, background).abs() > apca_contrast(black, background).abs() {
+        white
+    } else {
+        black
+    }
+}
+
+fn adjust_lightness_for_contrast(foreground: Hsla, background: Hsla, minimum: f32) -> Hsla {
+    let darker = relative_luminance(background) > 0.5;
+    let mut low = if darker { 0.0 } else { foreground.l };
+    let mut high = if darker { foreground.l } else { 1.0 };
+    let mut best = foreground;
+    for _ in 0..20 {
+        let lightness = f32::midpoint(low, high);
+        let candidate = Hsla {
+            l: lightness,
+            ..foreground
+        };
+        if apca_contrast(candidate, background).abs() >= minimum {
+            best = candidate;
+            if darker {
+                low = lightness;
+            } else {
+                high = lightness;
+            }
+        } else if darker {
+            high = lightness;
+        } else {
+            low = lightness;
+        }
+    }
+    best
+}
+
+fn apca_contrast(foreground: Hsla, background: Hsla) -> f32 {
+    let foreground_y = clamp_black(relative_luminance(foreground));
+    let background_y = clamp_black(relative_luminance(background));
+    if (background_y - foreground_y).abs() < 0.0005 {
+        return 0.0;
+    }
+    if background_y > foreground_y {
+        let contrast = (background_y.powf(0.56) - foreground_y.powf(0.57)) * 1.14;
+        if contrast < 0.1 {
+            0.0
+        } else {
+            (contrast - 0.027) * 100.0
+        }
+    } else {
+        let contrast = (background_y.powf(0.65) - foreground_y.powf(0.62)) * 1.14;
+        if contrast > -0.1 {
+            0.0
+        } else {
+            (contrast + 0.027) * 100.0
+        }
+    }
+}
+
+fn clamp_black(luminance: f32) -> f32 {
+    const THRESHOLD: f32 = 0.022;
+    if luminance > THRESHOLD {
+        luminance
+    } else {
+        luminance + (THRESHOLD - luminance).powf(1.414)
+    }
+}
+
+fn relative_luminance(color: Hsla) -> f32 {
+    let rgb = color.to_rgb();
+    let red = rgb.r.powf(2.4);
+    let green = rgb.g.powf(2.4);
+    let blue = rgb.b.powf(2.4);
+    0.072_175f32.mul_add(blue, 0.212_672_9f32.mul_add(red, 0.715_152_2 * green))
 }
 
 fn key_bytes(ev: &KeyDownEvent) -> Option<Vec<u8>> {
@@ -560,6 +760,7 @@ impl Render for ProjectTerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         type RenderedRow = (String, Vec<(Range<usize>, HighlightStyle)>);
         let font_size = self.ws.read(cx).store.data().terminal_font_size;
+        let minimum_contrast = self.ws.read(cx).store.data().terminal_minimum_contrast;
         let line_height = (font_size * 1.4).ceil();
         if self.pty.is_none() && self.error_message.is_none() && self.handle.is_none() {
             cx.on_next_frame(window, |view, window, cx| {
@@ -584,6 +785,7 @@ impl Render for ProjectTerminalView {
             let mut texts = vec![String::with_capacity(num_cols); num_lines];
             let mut row_highlights: Vec<Vec<(Range<usize>, HighlightStyle)>> =
                 vec![Vec::new(); num_lines];
+            let mut adjusted_colors = HashMap::new();
             let cursor_pt = content.cursor.point;
 
             for indexed in content.display_iter {
@@ -601,15 +803,22 @@ impl Render for ProjectTerminalView {
                 let end = texts[r].len();
 
                 let is_cursor = indexed.point == cursor_pt && exited.is_none();
-                let mut fg_hsla = map_term_color(cell.fg, cx.theme().foreground, cx);
+                let mut fg_hsla = map_term_color(cell.fg, &guard, cx.theme().foreground, cx);
                 let mut bg_hsla = match cell.bg {
                     TermColor::Named(NamedColor::Background) => None,
-                    other => Some(map_term_color(other, cx.theme().background, cx)),
+                    other => Some(map_term_color(other, &guard, cx.theme().background, cx)),
                 };
                 if cell.flags.contains(CellFlags::INVERSE) || is_cursor {
                     let prev_fg = fg_hsla;
                     fg_hsla = bg_hsla.unwrap_or(cx.theme().background);
                     bg_hsla = Some(prev_fg);
+                }
+                if minimum_contrast > 0.0 && !is_exact_term_color(cell.fg) {
+                    let background = bg_hsla.unwrap_or(cx.theme().background);
+                    let key = (rgb_key(fg_hsla), rgb_key(background));
+                    fg_hsla = *adjusted_colors.entry(key).or_insert_with(|| {
+                        ensure_minimum_contrast(fg_hsla, background, minimum_contrast)
+                    });
                 }
                 let bold = cell.flags.contains(CellFlags::BOLD);
                 let italic = cell.flags.contains(CellFlags::ITALIC);
@@ -853,6 +1062,39 @@ mod tests {
             key_bytes(&key_event("backspace", Modifiers::default())),
             Some(vec![0x7f])
         );
+    }
+
+    #[test]
+    fn indexed_colors_cover_xterm_cube_and_grayscale_endpoints() {
+        assert_eq!(xterm_color(16), Some([0, 0, 0]));
+        assert_eq!(xterm_color(17), Some([0, 0, 95]));
+        assert_eq!(xterm_color(231), Some([255, 255, 255]));
+        assert_eq!(xterm_color(232), Some([8, 8, 8]));
+        assert_eq!(xterm_color(255), Some([238, 238, 238]));
+        assert_eq!(xterm_color(15), None);
+    }
+
+    #[test]
+    fn apca_adjustment_meets_threshold_and_zero_preserves_color() {
+        let foreground = hsla_from_rgb(0x9D, 0x9D, 0xA2);
+        let background = hsla_from_rgb(0x23, 0x23, 0x23);
+        assert_eq!(
+            ensure_minimum_contrast(foreground, background, 0.0),
+            foreground
+        );
+
+        let adjusted = ensure_minimum_contrast(foreground, background, 45.0);
+        assert!(apca_contrast(adjusted, background).abs() >= 45.0);
+    }
+
+    #[test]
+    fn exact_colors_are_exempt_from_contrast_adjustment() {
+        assert!(is_exact_term_color(TermColor::Spec(
+            alacritty_terminal::vte::ansi::Rgb { r: 1, g: 2, b: 3 }
+        )));
+        assert!(!is_exact_term_color(TermColor::Indexed(15)));
+        assert!(is_exact_term_color(TermColor::Indexed(16)));
+        assert!(is_exact_term_color(TermColor::Indexed(255)));
     }
 
     #[cfg(target_os = "windows")]

@@ -20,6 +20,8 @@ use tekmor_core::updater::{UpdateAvailability, UpdateFailure, UpdateStatus};
 const SETTINGS_MAX_WIDTH: f32 = 640.;
 const MONO_FONT_MIN: f64 = 10.;
 const MONO_FONT_MAX: f64 = 24.;
+const TERMINAL_CONTRAST_MIN: f64 = 0.;
+const TERMINAL_CONTRAST_MAX: f64 = 106.;
 const LANGUAGES: [AppLanguage; 3] = [
     AppLanguage::System,
     AppLanguage::English,
@@ -71,16 +73,22 @@ pub struct SettingsView {
     ws: Entity<Workspace>,
     language_select: Entity<SelectState<SearchableVec<LanguageOption>>>,
     mono_font_input: Entity<InputState>,
+    terminal_contrast_input: Entity<InputState>,
     synced_language: AppLanguage,
     synced_mono_font: i32,
+    synced_terminal_contrast: i32,
     _subs: Vec<Subscription>,
 }
 
 impl SettingsView {
     pub fn new(ws: Entity<Workspace>, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
-        let (initial_lang, initial_mono) = {
+        let (initial_lang, initial_mono, initial_contrast) = {
             let data = ws.read(cx).store.data();
-            (data.language, clamp_mono_px(data.console_font_size))
+            (
+                data.language,
+                clamp_mono_px(data.console_font_size),
+                data.terminal_minimum_contrast.round() as i32,
+            )
         };
 
         let language_select = cx.new(|cx| {
@@ -97,6 +105,13 @@ impl SettingsView {
                 .step(1.0)
                 .min(MONO_FONT_MIN)
                 .max(MONO_FONT_MAX)
+        });
+        let terminal_contrast_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value(initial_contrast.to_string())
+                .step(1.0)
+                .min(TERMINAL_CONTRAST_MIN)
+                .max(TERMINAL_CONTRAST_MAX)
         });
 
         let sub_lang = cx.subscribe_in(
@@ -132,6 +147,29 @@ impl SettingsView {
                 }
             },
         );
+        let sub_terminal_contrast = cx.subscribe_in(
+            &terminal_contrast_input,
+            window,
+            |this, input, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change)
+                    && let Ok(parsed) = input.read(cx).value().trim().parse::<f32>()
+                    && parsed.is_finite()
+                {
+                    let clamped = parsed
+                        .clamp(TERMINAL_CONTRAST_MIN as f32, TERMINAL_CONTRAST_MAX as f32)
+                        .round();
+                    let current = this.ws.read(cx).store.data().terminal_minimum_contrast;
+                    if (current - clamped).abs() >= 0.5 {
+                        this.synced_terminal_contrast = clamped.round() as i32;
+                        this.ws.update(cx, |ws, cx| {
+                            ws.store.data_mut().terminal_minimum_contrast = clamped;
+                            ws.save_preferences();
+                            cx.notify();
+                        });
+                    }
+                }
+            },
+        );
         let sub_ws = cx.observe_in(&ws, window, |this, _, window, cx| {
             this.sync_from_workspace(window, cx);
             cx.notify();
@@ -141,16 +179,22 @@ impl SettingsView {
             ws,
             language_select,
             mono_font_input,
+            terminal_contrast_input,
             synced_language: initial_lang,
             synced_mono_font: initial_mono,
-            _subs: vec![sub_lang, sub_mono, sub_ws],
+            synced_terminal_contrast: initial_contrast,
+            _subs: vec![sub_lang, sub_mono, sub_terminal_contrast, sub_ws],
         }
     }
 
     fn sync_from_workspace(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let (lang, mono_px) = {
+        let (lang, mono_px, terminal_contrast) = {
             let data = self.ws.read(cx).store.data();
-            (data.language, clamp_mono_px(data.console_font_size))
+            (
+                data.language,
+                clamp_mono_px(data.console_font_size),
+                data.terminal_minimum_contrast.round() as i32,
+            )
         };
         if self.synced_language != lang {
             self.synced_language = lang;
@@ -163,6 +207,12 @@ impl SettingsView {
             self.synced_mono_font = mono_px;
             self.mono_font_input.update(cx, |input, cx| {
                 input.set_value(mono_px.to_string(), window, cx);
+            });
+        }
+        if self.synced_terminal_contrast != terminal_contrast {
+            self.synced_terminal_contrast = terminal_contrast;
+            self.terminal_contrast_input.update(cx, |input, cx| {
+                input.set_value(terminal_contrast.to_string(), window, cx);
             });
         }
     }
@@ -227,6 +277,12 @@ impl Render for SettingsView {
             .w(px(108.))
             .suffix(ui::caption("px", cx))
             .accessibility_label(l10n::tr("settings.consoleFontSize"));
+
+        let terminal_contrast_control = NumberInput::new(&self.terminal_contrast_input)
+            .small()
+            .w(px(108.))
+            .suffix("Lc")
+            .accessibility_label(l10n::tr("settings.terminalMinimumContrast"));
 
         let terminal_path_control = Switch::new("terminal-managed-path")
             .small()
@@ -324,6 +380,12 @@ impl Render for SettingsView {
                                 l10n::tr("settings.terminalManagedPATH"),
                                 Some(l10n::tr("settings.terminalManagedPATHHelp")),
                                 terminal_path_control,
+                                cx,
+                            ),
+                            setting_row(
+                                l10n::tr("settings.terminalMinimumContrast"),
+                                Some(l10n::tr("settings.terminalMinimumContrastHelp")),
+                                terminal_contrast_control,
                                 cx,
                             ),
                         ],
