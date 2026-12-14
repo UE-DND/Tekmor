@@ -79,38 +79,31 @@ jobs:
         run: |
           test -n "$TEKMOR_UPDATE_PUBLIC_KEY"
           ./distribution/macos/package-dmg.sh "$VERSION" dist
-      - name: Package MSIX
+      - name: Install Inno Setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress --yes
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup installation failed" }
+      - name: Package Windows installer
         if: runner.os == 'Windows'
         shell: pwsh
         env:
           TEKMOR_UPDATE_PUBLIC_KEY: ${{ secrets.TEKMOR_UPDATE_PUBLIC_KEY }}
-          PFX_BASE64: ${{ secrets.WINDOWS_PFX_BASE64 }}
-          PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
         run: |
-          if (!$env:PFX_BASE64 -or !$env:PFX_PASSWORD -or !$env:TEKMOR_UPDATE_PUBLIC_KEY) {
-            throw "Missing Windows signing credentials or update public key"
+          if (!$env:TEKMOR_UPDATE_PUBLIC_KEY) {
+            throw "Missing update public key"
           }
-          $pfx = Join-Path $env:RUNNER_TEMP "tekmor.pfx"
-          $password = $env:PFX_PASSWORD
-          try {
-            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_BASE64))
-            Remove-Item Env:PFX_BASE64, Env:PFX_PASSWORD
-            ./distribution/windows/package-msix.ps1 `
-              -Arch ${{ matrix.arch }} `
-              -Version $env:VERSION `
-              -PfxPath $pfx `
-              -PfxPassword $password `
-              -OutputDir dist
-          } finally {
-            Remove-Item -LiteralPath $pfx -Force -ErrorAction SilentlyContinue
-          }
+          ./distribution/windows/package-installer.ps1 `
+            -Arch ${{ matrix.arch }} `
+            -Version $env:VERSION `
+            -OutputDir dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-${{ matrix.platform }}
           path: |
             dist/*.dmg
-            dist/*.msix
-            dist/*.cer
+            dist/*.exe
             dist/*.sha256
           if-no-files-found: error
           compression-level: 0

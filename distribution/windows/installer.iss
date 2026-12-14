@@ -1,0 +1,50 @@
+#ifndef AppVersion
+  #error AppVersion must be defined
+#endif
+#ifndef AppArch
+  #error AppArch must be defined
+#endif
+#ifndef AppExe
+  #error AppExe must be defined
+#endif
+
+[Setup]
+AppId={{E652E25E-A004-4995-BD83-0CB75643124B}
+AppName=Tekmor
+AppVersion={#AppVersion}
+AppPublisher=Tekmor
+DefaultDirName={autopf}\Tekmor
+DefaultGroupName=Tekmor
+UninstallDisplayIcon={app}\tekmor-app.exe
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+PrivilegesRequired=admin
+CloseApplications=yes
+RestartApplications=yes
+SetupIconFile=..\..\assets\icons\tekmor.ico
+OutputDir={#OutputDir}
+OutputBaseFilename=Tekmor-{#AppVersion}-windows-{#AppArch}-setup
+Compression=lzma2
+SolidCompression=yes
+WizardStyle=modern
+VersionInfoProductName=Tekmor
+VersionInfoProductVersion={#AppVersion}
+VersionInfoCompany=Tekmor
+VersionInfoDescription=Tekmor STM32 Firmware Build, Flash, and Serial Workbench
+
+[Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "chinesesimp"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+
+[Files]
+Source: "{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
+
+[Icons]
+Name: "{autoprograms}\Tekmor"; Filename: "{app}\tekmor-app.exe"
+Name: "{autodesktop}\Tekmor"; Filename: "{app}\tekmor-app.exe"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\tekmor-app.exe"; Description: "{cm:LaunchProgram,Tekmor}"; Flags: postinstall nowait skipifsilent runasoriginaluser

@@ -3,5 +3,6 @@
 .build/
 *.pfx
 *.cer
-*.msix
 *.dmg
+*-setup.exe
+*.sha256
