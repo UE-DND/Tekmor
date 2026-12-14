@@ -398,7 +398,6 @@
   "tools.section.bundles": "托管组件",
   "tools.status.installed": "已安装",
   "tools.status.pending": "未安装",
-  "tools.status.upToDate": "已是最新",
   "workbench.merge": "合并所有窗格",
   "workbench.splitDown": "向下分屏",
   "workbench.splitLeft": "向左分屏",

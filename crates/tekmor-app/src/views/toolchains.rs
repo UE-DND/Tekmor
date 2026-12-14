@@ -1,5 +1,5 @@
 use crate::theme::type_scale;
-use crate::theme::{hex, icon, mono_font_family, palette};
+use crate::theme::{hex, icon, palette};
 use crate::ui;
 use crate::workspace::{PendingToolchainModal, Workspace};
 use gpui_kit::assets::IconName;
@@ -59,7 +59,7 @@ fn render_status_sections(
     busy: bool,
     cx: &App,
 ) -> Div {
-    let mut bundle_rows: Vec<AnyElement> = status
+    let bundle_rows: Vec<AnyElement> = status
         .build_bundles
         .iter()
         .chain(&status.programmer_bundles)
@@ -132,34 +132,6 @@ fn render_status_sections(
             .into_any_element()
         })
         .collect();
-
-    bundle_rows.push(
-        h_flex()
-            .px(px(16.))
-            .py(px(12.))
-            .items_center()
-            .justify_between()
-            .gap(px(14.))
-            .child(
-                div()
-                    .text_size(type_scale::BODY)
-                    .text_color(cx.theme().foreground)
-                    .child(status.system_make.name.clone()),
-            )
-            .child(
-                ui::caption(
-                    status
-                        .system_make
-                        .version
-                        .clone()
-                        .or_else(|| status.system_make.detail.clone())
-                        .unwrap_or_else(|| l10n::tr("tools.status.upToDate")),
-                    cx,
-                )
-                .font_family(mono_font_family()),
-            )
-            .into_any_element(),
-    );
 
     container
         .when_some(status.build_issue.clone(), |d, issue| {

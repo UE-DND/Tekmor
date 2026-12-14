@@ -398,7 +398,6 @@
   "tools.section.bundles": "Managed Components",
   "tools.status.installed": "Installed",
   "tools.status.pending": "Not Installed",
-  "tools.status.upToDate": "Up to date",
   "workbench.merge": "Merge All Panes",
   "workbench.splitDown": "Split Down",
   "workbench.splitLeft": "Split Left",

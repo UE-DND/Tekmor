@@ -69,7 +69,6 @@ pub struct CubeToolStatus {
     pub obsolete_bundles: Vec<CubeBundle>,
     pub build_issue: Option<String>,
     pub programmer_issue: Option<String>,
-    pub system_make: SystemToolStatus,
 }
 
 #[derive(Clone, Debug)]
@@ -219,7 +218,6 @@ impl CubeCLI {
             .map(|b| b.name.as_str())
             .collect();
         let has_programmer = active.contains_key(PROGRAMMER_BUNDLE_NAME);
-        let system_make = Self::detect_system_make(&self.process_environment, cancel)?;
 
         let build_issue = if missing.is_empty() {
             build.iter().find_map(|b| issues.get(&b.name).cloned())
@@ -242,7 +240,6 @@ impl CubeCLI {
             obsolete_bundles: obsolete,
             build_issue,
             programmer_issue,
-            system_make,
         })
     }
 
