@@ -270,7 +270,7 @@ fn drain_pipe(pipe: Option<impl Read>, log: &ToolLog) -> Result<String> {
     if !pending.is_empty() {
         log(&String::from_utf8_lossy(&pending));
     }
-    Ok(String::from_utf8_lossy(&captured).into_owned())
+    Ok(String::from_utf8_lossy_owned(captured))
 }
 
 #[cfg(target_os = "macos")]
