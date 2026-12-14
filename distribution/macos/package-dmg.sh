@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+VERSION="${1:-0.3.0}"
+OUT_DIR="${2:-${ROOT_DIR}/dist}"
+TARGET="aarch64-apple-darwin"
+
+cd "${ROOT_DIR}"
+
+cargo build --locked --release -p tekmor-app --target "${TARGET}"
+
+BIN_PATH="${ROOT_DIR}/target/${TARGET}/release/tekmor-app"
+if [[ ! -f "${BIN_PATH}" ]]; then
+  echo "error: missing release binary at ${BIN_PATH}" >&2
+  exit 1
+fi
+
+STAGE_DIR="${OUT_DIR}/macos-stage"
+APP_BUNDLE="${STAGE_DIR}/Tekmor.app"
+rm -rf "${STAGE_DIR}"
+mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources" "${OUT_DIR}"
+
+cp "${BIN_PATH}" "${APP_BUNDLE}/Contents/MacOS/Tekmor"
+chmod +x "${APP_BUNDLE}/Contents/MacOS/Tekmor"
+cp "${ROOT_DIR}/assets/icons/tekmor.icns" "${APP_BUNDLE}/Contents/Resources/tekmor.icns"
+
+cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleExecutable</key>
+  <string>Tekmor</string>
+  <key>CFBundleIconFile</key>
+  <string>tekmor</string>
+  <key>CFBundleIdentifier</key>
+  <string>com.tekmor.Tekmor</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>Tekmor</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>${VERSION}</string>
+  <key>CFBundleVersion</key>
+  <string>${VERSION}</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>15.0</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>STM32 Firmware Image</string>
+      <key>CFBundleTypeRole</key>
+      <string>Viewer</string>
+      <key>CFBundleTypeExtensions</key>
+      <array>
+        <string>elf</string>
+        <string>hex</string>
+        <string>bin</string>
+      </array>
+    </dict>
+  </array>
+</dict>
+</plist>
+EOF
+
+if [[ -n "${CODESIGN_IDENTITY:-}" ]]; then
+  codesign --force --deep --options runtime --timestamp --sign "${CODESIGN_IDENTITY}" "${APP_BUNDLE}"
+fi
+
+DMG_PATH="${OUT_DIR}/Tekmor-${VERSION}-macos-arm64.dmg"
+rm -f "${DMG_PATH}"
+ln -s /Applications "${STAGE_DIR}/Applications"
+hdiutil create -volname "Tekmor" -srcfolder "${STAGE_DIR}" -ov -format UDZO "${DMG_PATH}"
+
+if [[ -n "${CODESIGN_IDENTITY:-}" ]]; then
+  codesign --force --timestamp --sign "${CODESIGN_IDENTITY}" "${DMG_PATH}"
+  if [[ -n "${NOTARY_PROFILE:-}" ]]; then
+    xcrun notarytool submit "${DMG_PATH}" --keychain-profile "${NOTARY_PROFILE}" --wait
+    xcrun stapler staple "${DMG_PATH}"
+  fi
+fi
+
+shasum -a 256 "${DMG_PATH}" | tee "${DMG_PATH}.sha256"
+echo "Packaged macOS DMG: ${DMG_PATH}"

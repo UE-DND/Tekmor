@@ -1,0 +1,81 @@
+[workspace]
+resolver = "3"
+members = [
+  "crates/tekmor-workbench",
+  "crates/tekmor-core",
+  "crates/tekmor-app",
+]
+
+[workspace.package]
+version = "0.3.0"
+edition = "2024"
+rust-version = "1.100"
+
+[workspace.lints.rust]
+rust_2018_idioms = { level = "warn", priority = -1 }
+unused_must_use = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+cargo = { level = "warn", priority = -1 }
+
+# High-value restriction lints
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+todo = "warn"
+dbg_macro = "warn"
+
+# Selective allows for internal-only workspace / UI / FFI noise
+multiple_crate_versions = "allow"
+cargo_common_metadata = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+too_many_lines = "allow"
+cast_possible_truncation = "allow"
+cast_precision_loss = "allow"
+cast_sign_loss = "allow"
+cast_possible_wrap = "allow"
+
+[workspace.dependencies]
+gpui-kit = "0.13"
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+sha2 = "0.10"
+hex = "0.4"
+uuid = { version = "1", features = ["v4", "serde"] }
+dunce = "1"
+directories = "6"
+roxmltree = "0.20"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+flate2 = "1"
+tar = "0.4"
+ed25519-dalek = "2"
+base64 = "0.22"
+sys-locale = "0.3"
+nusb = "0.2"
+serial2 = "0.2"
+portable-pty = "0.9"
+alacritty_terminal = "0.25"
+libc = "0.2"
+core-foundation = "0.10"
+io-kit-sys = "0.5"
+windows-sys = { version = "0.59", features = [
+  "Win32_Foundation",
+  "Win32_System_Threading",
+  "Win32_System_JobObjects",
+  "Win32_Storage_FileSystem",
+  "Win32_Security",
+  "Win32_Devices_DeviceAndDriverInstallation",
+  "Win32_Devices_Properties",
+] }
+windows = { version = "0.61", features = [
+  "Foundation",
+  "Management_Deployment",
+] }
+winresource = "0.1"

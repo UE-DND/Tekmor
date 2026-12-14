@@ -1,0 +1,7 @@
+/target/
+.DS_Store
+.build/
+*.pfx
+*.cer
+*.msix
+*.dmg

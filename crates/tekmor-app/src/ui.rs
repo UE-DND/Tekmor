@@ -1,0 +1,321 @@
+use crate::theme::type_scale;
+use crate::theme::{icon, mono_font_family};
+use crate::workspace::{ProjectState, Workspace};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::group_box::{GroupBox, GroupBoxVariants as _};
+use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::separator::Separator;
+use gpui_kit::component::tag::Tag;
+use gpui_kit::component::{ActiveTheme, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::{
+    AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, Hsla, IntoElement, SharedString,
+    Stateful, StyleRefinement, TestSupportExt, Window, div, prelude::*, px,
+};
+use tekmor_core::l10n;
+use uuid::Uuid;
+
+pub fn ws_click(
+    ws: &Entity<Workspace>,
+    f: impl Fn(&mut Workspace, &mut Context<'_, Workspace>) + 'static,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    let owner = ws.clone();
+    move |_, _, cx| owner.update(cx, |w, cx| f(w, cx))
+}
+
+pub fn ws_click_win(
+    ws: &Entity<Workspace>,
+    f: impl Fn(&mut Workspace, &mut Window, &mut Context<'_, Workspace>) + 'static,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    let owner = ws.clone();
+    move |_, window, cx| owner.update(cx, |w, cx| f(w, window, cx))
+}
+
+pub fn menu_item(
+    label: impl Into<SharedString>,
+    disabled: bool,
+    ws: &Entity<Workspace>,
+    f: impl Fn(&mut Workspace, &mut Context<'_, Workspace>) + 'static,
+) -> PopupMenuItem {
+    PopupMenuItem::new(label)
+        .disabled(disabled)
+        .on_click(ws_click(ws, f))
+}
+
+pub fn project_pref_item(
+    label: impl Into<SharedString>,
+    checked: bool,
+    disabled: bool,
+    ws: &Entity<Workspace>,
+    project_id: Uuid,
+    f: impl Fn(&mut ProjectState) + 'static,
+) -> PopupMenuItem {
+    let owner = ws.clone();
+    PopupMenuItem::new(label)
+        .disabled(disabled)
+        .checked(checked)
+        .on_click(move |_, _, cx| {
+            owner.update(cx, |w, cx| w.update_project_prefs(project_id, cx, &f));
+        })
+}
+
+pub fn icon_button(
+    id: impl Into<ElementId>,
+    icon_name: IconName,
+    label: impl Into<SharedString>,
+) -> Button {
+    let label: SharedString = label.into();
+    Button::new(id)
+        .ghost()
+        .icon(icon(icon_name))
+        .tooltip(label.clone())
+        .accessibility_label(label)
+}
+
+pub fn choice_button(
+    id: impl Into<ElementId>,
+    active: bool,
+    label: impl Into<SharedString>,
+) -> Button {
+    Button::new(id)
+        .small()
+        .map(|btn| if active { btn.primary() } else { btn.outline() })
+        .label(label)
+}
+
+pub fn compact_dropdown_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
+    Button::new(id)
+        .ghost()
+        .small()
+        .compact()
+        .label(label)
+        .dropdown_caret(true)
+        .max_w(px(194.))
+        .font_semibold()
+}
+
+pub fn outline_tag(tag: Tag, label: impl Into<SharedString>) -> Tag {
+    tag.outline().xsmall().child(label.into())
+}
+
+pub fn caption(text: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .text_size(type_scale::CAPTION)
+        .text_color(cx.theme().muted_foreground)
+        .child(text.into())
+}
+
+pub fn page_scroll(
+    scroll_id: &'static str,
+    container_id: Option<&'static str>,
+    max_w: f32,
+    gap: f32,
+    cx: &App,
+    build: impl FnOnce(Div) -> Div,
+) -> Stateful<Div> {
+    let inner = build(v_flex().w_full().gap(px(gap)));
+    let centered = match container_id {
+        Some(cid) => div()
+            .id(cid)
+            .test_support()
+            .w_full()
+            .max_w(px(max_w))
+            .mx_auto()
+            .child(inner)
+            .into_any_element(),
+        None => inner.max_w(px(max_w)).mx_auto().into_any_element(),
+    };
+    div()
+        .id(scroll_id)
+        .size_full()
+        .overflow_y_scroll()
+        .bg(cx.theme().background)
+        .px(px(28.))
+        .py(px(24.))
+        .child(centered)
+}
+
+pub fn page_header(title: impl Into<SharedString>, trailing: Option<AnyElement>, cx: &App) -> Div {
+    h_flex()
+        .items_center()
+        .justify_between()
+        .child(
+            div()
+                .text_size(type_scale::PAGE_TITLE)
+                .font_semibold()
+                .text_color(cx.theme().foreground)
+                .child(title.into()),
+        )
+        .when_some(trailing, ParentElement::child)
+}
+
+pub fn group_title(title: impl Into<SharedString>, count: Option<String>, cx: &App) -> Div {
+    h_flex()
+        .items_center()
+        .gap(px(8.))
+        .child(
+            div()
+                .text_size(type_scale::HEADING)
+                .font_semibold()
+                .text_color(cx.theme().foreground)
+                .child(title.into()),
+        )
+        .when_some(count, |d, label| {
+            d.child(Tag::secondary().xsmall().child(label))
+        })
+}
+
+pub fn section_group(
+    id: &'static str,
+    title: Option<AnyElement>,
+    rows: Vec<AnyElement>,
+    empty: Option<String>,
+    cx: &App,
+) -> GroupBox {
+    let mut group = GroupBox::new()
+        .id(id)
+        .outline()
+        .when_some(title, GroupBox::title)
+        .content_style(
+            StyleRefinement::default()
+                .p(px(0.))
+                .gap(px(0.))
+                .rounded(cx.theme().radius_lg)
+                .bg(cx.theme().sidebar),
+        );
+
+    if rows.is_empty() {
+        if let Some(empty_text) = empty {
+            group = group.child(caption(empty_text, cx).px(px(16.)).py(px(14.)));
+        }
+    } else {
+        for (idx, row) in rows.into_iter().enumerate() {
+            if idx > 0 {
+                group = group.child(Separator::horizontal());
+            }
+            group = group.child(row);
+        }
+    }
+    group
+}
+
+pub fn titled_row(
+    id: impl Into<ElementId>,
+    title: impl Into<SharedString>,
+    tags: Vec<AnyElement>,
+    subtitle: impl Into<SharedString>,
+    detail: Option<String>,
+    actions: impl IntoElement,
+    cx: &App,
+) -> Stateful<Div> {
+    h_flex()
+        .id(id)
+        .px(px(16.))
+        .py(px(12.))
+        .items_center()
+        .justify_between()
+        .gap(px(14.))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w(px(0.))
+                .gap(px(3.))
+                .child(
+                    h_flex()
+                        .items_center()
+                        .flex_wrap()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .text_size(type_scale::BODY)
+                                .font_medium()
+                                .text_color(cx.theme().foreground)
+                                .child(title.into()),
+                        )
+                        .children(tags),
+                )
+                .child(
+                    caption(subtitle, cx)
+                        .font_family(mono_font_family())
+                        .truncate(),
+                )
+                .when_some(detail, |d, det| {
+                    d.child(
+                        div()
+                            .text_size(type_scale::CAPTION)
+                            .text_color(cx.theme().secondary_foreground)
+                            .child(det),
+                    )
+                }),
+        )
+        .child(div().flex_shrink_0().child(actions))
+}
+
+pub fn action_banner(
+    border: Hsla,
+    bg: Hsla,
+    leading: impl IntoElement,
+    trailing: Option<AnyElement>,
+    cx: &App,
+) -> Div {
+    h_flex()
+        .px(px(14.))
+        .py(px(10.))
+        .rounded(cx.theme().radius_lg)
+        .border_1()
+        .border_color(border)
+        .bg(bg)
+        .items_center()
+        .justify_between()
+        .gap(px(12.))
+        .child(leading)
+        .when_some(trailing, ParentElement::child)
+}
+
+pub fn connection_rate_label(swd: bool, v: Option<u32>) -> String {
+    v.map_or_else(
+        || l10n::tr("quickbar.swd.frequencyAuto"),
+        |f| {
+            if swd {
+                format!("{f} kHz")
+            } else {
+                format!("{f} bps")
+            }
+        },
+    )
+}
+pub fn connection_rates(
+    mut menu: gpui_kit::component::menu::PopupMenu,
+    ws_entity: &Entity<Workspace>,
+    project_id: Uuid,
+    swd: bool,
+    selected: Option<u32>,
+    busy: bool,
+) -> gpui_kit::component::menu::PopupMenu {
+    use tekmor_core::project::FlashOptions;
+    let choices = if swd {
+        std::iter::once(None)
+            .chain(FlashOptions::SWD_FREQUENCIES_KHZ.map(Some))
+            .collect::<Vec<_>>()
+    } else {
+        FlashOptions::UART_BAUD_RATES.map(Some).to_vec()
+    };
+    for &value in &choices {
+        menu = menu.item(project_pref_item(
+            connection_rate_label(swd, value),
+            selected == value,
+            busy,
+            ws_entity,
+            project_id,
+            move |p| {
+                let options = &mut p.prefs.configuration.flash_options;
+                if swd {
+                    options.swd_frequency_khz = value;
+                } else if let Some(rate) = value {
+                    options.uart_baud_rate = rate;
+                }
+            },
+        ));
+    }
+    menu
+}
