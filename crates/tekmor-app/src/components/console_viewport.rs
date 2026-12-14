@@ -280,7 +280,11 @@ impl Render for ConsoleViewport {
         let (find_open, row_count, empty_msg) = match self.get_tab(workspace) {
             Some(tab) => {
                 let empty = match self.kind {
-                    ConsoleKind::Build => l10n::tr("console.buildLog.emptyTitle"),
+                    ConsoleKind::Build => l10n::tr(if build {
+                        "console.buildLog.emptyTitle"
+                    } else {
+                        "console.flash.emptyTitle"
+                    }),
                     ConsoleKind::Serial => l10n::tr(if connected {
                         "console.serial.emptyTitleConnected"
                     } else {

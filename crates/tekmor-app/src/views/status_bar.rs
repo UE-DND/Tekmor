@@ -22,8 +22,7 @@ pub fn render_status_bar(ws: &Workspace, owner: &Entity<Workspace>, cx: &App) ->
         Some(&ws.tool_log)
     } else {
         ws.visible_project().and_then(|p| {
-            ConsoleKind::from_pane(ws.store.data().workbench_layout.active_pane)
-                .and_then(|kind| p.output.tab(kind))
+            ConsoleKind::from_pane(ws.active_pane()).and_then(|kind| p.output.tab(kind))
         })
     };
     let (label, status_color) = ws.active_task.as_ref().map_or_else(
@@ -38,7 +37,7 @@ pub fn render_status_bar(ws: &Workspace, owner: &Entity<Workspace>, cx: &App) ->
                             .is_none_or(|s| s.build_issue.is_some())
                     {
                         "statusBar.guidance.installBuildTools"
-                    } else if ws.store.data().workbench_layout.active_pane == ConsolePane::Serial {
+                    } else if ws.active_pane() == ConsolePane::Serial {
                         if p.serial.is_connected() {
                             "accessibility.connected"
                         } else {
@@ -126,8 +125,8 @@ pub fn render_status_bar(ws: &Workspace, owner: &Entity<Workspace>, cx: &App) ->
     }
 
     if let Some(t) = tab {
-        let serial = ws.active_section != SidebarSection::ToolLog
-            && ws.store.data().workbench_layout.active_pane == ConsolePane::Serial;
+        let serial =
+            ws.active_section != SidebarSection::ToolLog && ws.active_pane() == ConsolePane::Serial;
         let bytes = ws
             .visible_project()
             .filter(|_| serial)

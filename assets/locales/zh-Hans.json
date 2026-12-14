@@ -50,6 +50,7 @@
   "appearance.system": "跟随系统",
   "console.buildLog.emptySubtitleProject": "按 {mod}B 构建，或按 {mod}R 构建并烧录。",
   "console.buildLog.emptySubtitleStandalone": "烧录固件的输出会显示在这里。",
+  "console.flash.emptyTitle": "暂无烧录输出",
   "console.buildLog.emptyTitle": "暂无构建输出",
   "console.copyAll": "复制全部输出",
   "console.export": "导出日志…",

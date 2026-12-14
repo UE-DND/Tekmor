@@ -231,10 +231,6 @@ pub fn render_sidebar(
                     None,
                     cx,
                     ui::ws_click(ws_entity, |w, cx| {
-                        w.store
-                            .data_mut()
-                            .workbench_layout
-                            .select(tekmor_workbench::layout::ConsolePane::Serial, true);
                         w.select_section(SidebarSection::Project(uuid::Uuid::nil()), cx);
                     }),
                 ))

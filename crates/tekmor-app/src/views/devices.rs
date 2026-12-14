@@ -107,7 +107,7 @@ fn flash_device_row(
                             p.prefs.selected_dfu_id = Some(dev_id);
                         }
                     });
-                    w.select_section(SidebarSection::Project(proj_id), cx);
+                    w.open_flash_target(proj_id, cx);
                 })),
             )
         })
@@ -288,8 +288,8 @@ pub fn render_devices(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App) -
                                         p.auto_selection.record_manual_monitor_port(Some(&p1));
                                         p.prefs.selected_monitor_port = Some(p1.clone());
                                     });
-                                    w.show_pane(tekmor_workbench::layout::ConsolePane::Serial, cx);
                                     w.select_section(SidebarSection::Project(proj_id), cx);
+                                    w.show_pane(tekmor_workbench::layout::ConsolePane::Serial, cx);
                                 })),
                         )
                         .child(
@@ -306,7 +306,7 @@ pub fn render_devices(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App) -
                                         p.prefs.configuration.flash = FlashMethod::Uart;
                                         p.prefs.selected_flash_port = Some(p2.clone());
                                     });
-                                    w.select_section(SidebarSection::Project(proj_id), cx);
+                                    w.open_flash_target(proj_id, cx);
                                 })),
                         )
                     });

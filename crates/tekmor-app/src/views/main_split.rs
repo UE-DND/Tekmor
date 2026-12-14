@@ -229,7 +229,7 @@ impl MainSplitView {
             if let Some(id) = w
                 .visible_project()
                 .map(|p| p.entry.id)
-                .filter(|id| !skip_nil || !id.is_nil())
+                .filter(|id| !id.is_nil() || (!skip_nil && w.device_flash))
             {
                 w.run_project_workflow(id, action, None, None, cx);
             }
@@ -262,7 +262,7 @@ impl MainSplitView {
         }))
         .on_action(cx.listener(|v, _: &commands::ToggleSerialMonitor, _, cx| {
             v.workspace.update(cx, |w, cx| {
-                if let Some(p) = w.visible_project() {
+                if let Some(p) = w.visible_project().filter(|_| !w.device_flash) {
                     let id = p.entry.id;
                     w.show_pane(tekmor_workbench::layout::ConsolePane::Serial, cx);
                     w.toggle_serial_monitor(id, cx);
@@ -465,8 +465,23 @@ impl Render for MainSplitView {
             SidebarSection::Project(pid) => {
                 self.project_detail_for(pid, window, cx).into_any_element()
             }
+            SidebarSection::Devices if self.workspace.read(cx).device_flash => self
+                .project_detail_for(Uuid::nil(), window, cx)
+                .into_any_element(),
             SidebarSection::Devices => {
-                devices::render_devices(self.workspace.read(cx), &ws_entity, cx)
+                let owner = ws_entity.clone();
+                div()
+                    .id("devices-root")
+                    .size_full()
+                    .on_drop::<gpui_kit::ExternalPaths>(move |paths, _, cx| {
+                        super::project_detail::drop_firmware(&owner, Uuid::nil(), paths, cx);
+                    })
+                    .child(devices::render_devices(
+                        self.workspace.read(cx),
+                        &ws_entity,
+                        cx,
+                    ))
+                    .into_any_element()
             }
             SidebarSection::Toolchains => {
                 toolchains::render_toolchains(self.workspace.read(cx), &ws_entity, cx)
@@ -678,6 +693,49 @@ mod tests {
                 owner.read(cx).store.data().workbench_layout.active_pane,
                 ConsolePane::Serial
             );
+        })
+        .unwrap();
+        cx.update_window(handle.into(), |_, window, cx| {
+            use crate::preferences::SidebarSection;
+            use crate::workspace::output::ConsoleKind;
+            let (project_id, layout) = owner.update(cx, |w, cx| {
+                let id = w.visible_project().unwrap().entry.id;
+                w.toggle_workbench_split(cx);
+                w.show_pane(ConsolePane::BuildLog, cx);
+                let layout = w.store.data().workbench_layout.clone();
+                w.select_section(SidebarSection::Project(Uuid::nil()), cx);
+                (id, layout)
+            });
+            window.render_frame(cx);
+            owner.update(cx, |w, cx| {
+                assert_eq!(w.active_pane(), ConsolePane::Serial);
+                w.toggle_workbench_split(cx);
+                w.active_tab_mut().unwrap().find_open = true;
+                assert!(
+                    w.console_tab(ConsoleKind::Serial, Some(Uuid::nil()))
+                        .unwrap()
+                        .find_open
+                );
+                assert!(
+                    !w.console_tab(ConsoleKind::Serial, Some(project_id))
+                        .unwrap()
+                        .find_open
+                );
+                w.select_section(SidebarSection::Devices, cx);
+                w.open_flash_target(Uuid::nil(), cx);
+            });
+            window.render_frame(cx);
+            assert_eq!(owner.read(cx).active_pane(), ConsolePane::BuildLog);
+            owner.update(cx, |w, cx| {
+                assert!(!w.active_tab_mut().unwrap().find_open);
+                w.select_section(SidebarSection::Toolchains, cx);
+            });
+            window.render_frame(cx);
+            owner.update(cx, |w, cx| {
+                w.select_section(SidebarSection::Project(project_id), cx);
+            });
+            window.render_frame(cx);
+            assert_eq!(owner.read(cx).store.data().workbench_layout, layout);
         })
         .unwrap();
         let saved = PreferencesStore::load_or_default(settings).unwrap();

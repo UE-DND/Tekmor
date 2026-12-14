@@ -50,6 +50,7 @@
   "appearance.system": "System",
   "console.buildLog.emptySubtitleProject": "Press {mod}B to build, or {mod}R to build and flash.",
   "console.buildLog.emptySubtitleStandalone": "Flashing output will appear here.",
+  "console.flash.emptyTitle": "No Flash Output",
   "console.buildLog.emptyTitle": "No Build Output",
   "console.copyAll": "Copy All Output",
   "console.export": "Export Log…",

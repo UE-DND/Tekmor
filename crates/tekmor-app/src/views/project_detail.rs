@@ -55,7 +55,14 @@ impl ProjectDetailView {
 
 impl Render for ProjectDetailView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let inspector_visible = self.ws.read(cx).store.data().inspector_visible;
+        if self.project_id.is_nil() && !self.ws.read(cx).device_flash {
+            return v_flex()
+                .size_full()
+                .child(self.workbench.clone())
+                .into_any_element();
+        }
+        let inspector_visible =
+            self.project_id.is_nil() || self.ws.read(cx).store.data().inspector_visible;
         let fraction = self.animation.fraction(inspector_visible, window, cx);
         let ws = self.ws.read(cx);
         let pid = self.project_id;
@@ -118,27 +125,40 @@ impl Render for ProjectDetailView {
             .size_full()
             .bg(cx.theme().background)
             .on_drop::<ExternalPaths>(move |paths, _, cx| {
-                if let Some(first) = paths.0.iter().find(|p| {
-                    p.extension().is_some_and(|e| {
-                        e.eq_ignore_ascii_case("elf")
-                            || e.eq_ignore_ascii_case("hex")
-                            || e.eq_ignore_ascii_case("bin")
-                    })
-                }) {
-                    let file = first.clone();
-                    ws_drop.update(cx, |w, cx| {
-                        w.request_confirmed_safety_action(
-                            pid,
-                            PendingSafetyAction::FlashFile {
-                                file,
-                                standalone: true,
-                            },
-                            cx,
-                        );
-                    });
-                }
+                drop_firmware(&ws_drop, pid, paths, cx);
             })
             .child(quick_bar)
             .child(div().flex_1().overflow_hidden().child(main_area))
+            .into_any_element()
+    }
+}
+
+pub(super) fn drop_firmware(
+    ws_drop: &Entity<Workspace>,
+    pid: Uuid,
+    paths: &ExternalPaths,
+    cx: &mut gpui_kit::App,
+) {
+    if let Some(first) = paths.0.iter().find(|p| {
+        p.extension().is_some_and(|e| {
+            e.eq_ignore_ascii_case("elf")
+                || e.eq_ignore_ascii_case("hex")
+                || e.eq_ignore_ascii_case("bin")
+        })
+    }) {
+        let file = first.clone();
+        ws_drop.update(cx, |w, cx| {
+            if pid.is_nil() {
+                w.open_flash_target(pid, cx);
+            }
+            w.request_confirmed_safety_action(
+                pid,
+                PendingSafetyAction::FlashFile {
+                    file,
+                    standalone: true,
+                },
+                cx,
+            );
+        });
     }
 }

@@ -42,6 +42,7 @@ use tekmor_core::updater::{
     self, AppUpdaterState, ReleaseArtifact, UpdateAvailability, UpdateStatus,
 };
 use tekmor_workbench::console_buffer::LineKind;
+use tekmor_workbench::layout::ConsolePane;
 use terminal_sessions::ProjectTerminalSessions;
 use uuid::Uuid;
 
@@ -254,6 +255,7 @@ pub struct Workspace {
     pub store: PreferencesStore,
     pub projects: Vec<ProjectState>,
     pub active_section: SidebarSection,
+    pub device_flash: bool,
     pub tool_log: output::ConsoleTabState,
     pub serial_devices: Vec<SerialDevice>,
     pub probes: Vec<STLinkProbe>,
@@ -336,6 +338,7 @@ impl Workspace {
             store,
             projects,
             active_section,
+            device_flash: false,
             tool_log: output::ConsoleTabState::new(
                 tekmor_workbench::console_buffer::ConsoleMode::Build,
             ),
@@ -482,12 +485,18 @@ impl Workspace {
     }
 
     pub fn toggle_inspector(&mut self, cx: &mut Context<'_, Self>) {
+        if !matches!(self.active_section, SidebarSection::Project(id) if !id.is_nil()) {
+            return;
+        }
         self.store.data_mut().inspector_visible = !self.store.data().inspector_visible;
         self.save_preferences();
         cx.notify();
     }
 
     pub fn toggle_workbench_split(&mut self, cx: &mut Context<'_, Self>) {
+        if !matches!(self.active_section, SidebarSection::Project(id) if !id.is_nil()) {
+            return;
+        }
         self.store.data_mut().workbench_layout.toggle_split();
         self.save_preferences();
         cx.notify();
@@ -504,6 +513,7 @@ impl Workspace {
     pub fn active_project_id(&self) -> Option<Uuid> {
         match self.active_section {
             SidebarSection::Project(id) => Some(id),
+            SidebarSection::Devices if self.device_flash => Some(Uuid::nil()),
             _ => self
                 .store
                 .data()
@@ -512,14 +522,31 @@ impl Workspace {
         }
     }
 
+    /// Show the selected target in its project or the standalone device view.
+    pub fn open_flash_target(&mut self, id: Uuid, cx: &mut Context<'_, Self>) {
+        if id.is_nil() {
+            self.device_flash = true;
+            cx.notify();
+        } else {
+            self.select_section(SidebarSection::Project(id), cx);
+        }
+    }
+
+    /// Standalone views never change the saved project layout.
+    pub const fn active_pane(&self) -> ConsolePane {
+        match self.active_section {
+            SidebarSection::Project(id) if id.is_nil() => ConsolePane::Serial,
+            SidebarSection::Devices if self.device_flash => ConsolePane::BuildLog,
+            _ => self.store.data().workbench_layout.active_pane,
+        }
+    }
+
     pub fn active_tab_mut(&mut self) -> Option<&mut output::ConsoleTabState> {
         if self.active_section == SidebarSection::ToolLog {
             return Some(&mut self.tool_log);
         }
-        let SidebarSection::Project(id) = self.active_section else {
-            return None;
-        };
-        let kind = ConsoleKind::from_pane(self.store.data().workbench_layout.active_pane)?;
+        let id = self.visible_project()?.entry.id;
+        let kind = ConsoleKind::from_pane(self.active_pane())?;
         self.console_tab_mut(kind, Some(id))
     }
 
@@ -528,12 +555,18 @@ impl Workspace {
         pane: tekmor_workbench::layout::ConsolePane,
         cx: &mut Context<'_, Self>,
     ) {
+        if !matches!(self.active_section, SidebarSection::Project(id) if !id.is_nil()) {
+            return;
+        }
         self.store.data_mut().workbench_layout.select(pane, true);
         self.save_preferences();
         cx.notify();
     }
 
     pub fn visible_project(&self) -> Option<&ProjectState> {
+        if self.device_flash {
+            return self.project(Uuid::nil());
+        }
         let SidebarSection::Project(id) = self.active_section else {
             return None;
         };
@@ -557,6 +590,7 @@ impl Workspace {
             }
         }
         self.store.data_mut().sidebar_section = Some(section.clone());
+        self.device_flash = false;
         self.active_section = section;
         if let SidebarSection::Project(id) = self.active_section {
             self.load_project(id, cx);
@@ -1224,7 +1258,7 @@ impl Workspace {
         } else {
             None
         };
-        if !matches!(action, WorkflowAction::Inspect) {
+        if !project_id.is_nil() && !matches!(action, WorkflowAction::Inspect) {
             self.store
                 .data_mut()
                 .workbench_layout

@@ -24,6 +24,7 @@ pub fn render_title_bar(
     cx: &App,
 ) -> impl IntoElement {
     let mut title = match &ws.active_section {
+        SidebarSection::Devices if ws.device_flash => l10n::tr("action.flashFirmware"),
         SidebarSection::Devices => l10n::tr("sidebar.devices"),
         SidebarSection::Toolchains => l10n::tr("sidebar.tools"),
         SidebarSection::ToolLog => l10n::tr("toolLog.title"),
@@ -117,6 +118,20 @@ pub fn render_title_bar(
             );
     }
     if devices {
+        actions = actions.child(
+            Button::new("devices-flash")
+                .small()
+                .primary()
+                .label(l10n::tr(if ws.device_flash {
+                    "action.viewDevices"
+                } else {
+                    "action.flashFirmware"
+                }))
+                .on_click(ui::ws_click(ws_entity, |w, cx| {
+                    w.device_flash = !w.device_flash;
+                    cx.notify();
+                })),
+        );
         let owner = ws_entity.clone();
         actions = actions
             .child(
@@ -201,7 +216,7 @@ pub fn render_title_bar(
                 }),
             );
     }
-    if let Some(p) = project {
+    if let Some(p) = project.filter(|p| !p.entry.id.is_nil()) {
         let id = p.entry.id;
         let ready = !ws.busy() && p.corrupt_prefs_error.is_none();
         let connected = ws.resolve_project_connection_for(id).is_ok();
@@ -222,37 +237,35 @@ pub fn render_title_bar(
                 .tool_status
                 .as_ref()
                 .is_some_and(|s| s.programmer_issue.is_none());
-        if !id.is_nil() {
-            for (key, icon_name, label, tip_key, action, enabled) in [
-                (
-                    "title-flash-btn",
-                    IconName::Play,
-                    "action.buildAndFlash",
-                    "help.buildAndFlash",
-                    WorkflowAction::Run,
-                    build && can_flash,
-                ),
-                (
-                    "title-build-btn",
-                    IconName::Hammer,
-                    "action.build",
-                    "help.buildOnly",
-                    WorkflowAction::Build,
-                    build,
-                ),
-            ] {
-                actions = actions.child(
-                    Button::new(key)
-                        .ghost()
-                        .icon(icon(icon_name))
-                        .label(l10n::tr(label))
-                        .tooltip(l10n::tr(tip_key))
-                        .disabled(!enabled)
-                        .on_click(ui::ws_click(ws_entity, move |w, cx| {
-                            w.run_project_workflow(id, action.clone(), None, None, cx);
-                        })),
-                );
-            }
+        for (key, icon_name, label, tip_key, action, enabled) in [
+            (
+                "title-flash-btn",
+                IconName::Play,
+                "action.buildAndFlash",
+                "help.buildAndFlash",
+                WorkflowAction::Run,
+                build && can_flash,
+            ),
+            (
+                "title-build-btn",
+                IconName::Hammer,
+                "action.build",
+                "help.buildOnly",
+                WorkflowAction::Build,
+                build,
+            ),
+        ] {
+            actions = actions.child(
+                Button::new(key)
+                    .ghost()
+                    .icon(icon(icon_name))
+                    .label(l10n::tr(label))
+                    .tooltip(l10n::tr(tip_key))
+                    .disabled(!enabled)
+                    .on_click(ui::ws_click(ws_entity, move |w, cx| {
+                        w.run_project_workflow(id, action.clone(), None, None, cx);
+                    })),
+            );
         }
         let menu_ws = ws_entity.clone();
         let last_artifact = p.last_artifact.clone();

@@ -174,7 +174,7 @@ impl WorkbenchView {
     }
 
     pub fn search(&self, toggle: bool, window: &mut Window, cx: &mut App) {
-        let pane = self.ws.read(cx).store.data().workbench_layout.active_pane;
+        let pane = self.ws.read(cx).active_pane();
         self.search_pane(pane, toggle, window, cx);
     }
 
@@ -215,7 +215,7 @@ impl WorkbenchView {
     }
 
     pub fn clear(&self, cx: &mut App) {
-        let pane = self.ws.read(cx).store.data().workbench_layout.active_pane;
+        let pane = self.ws.read(cx).active_pane();
         self.clear_pane(pane, cx);
     }
 
@@ -307,11 +307,9 @@ impl WorkbenchView {
         }
     }
 
-    fn render_group_tools(&self, group: &Group, cx: &Context<'_, Self>) -> Div {
+    fn render_group_tools(&self, selected: ConsolePane, gid: u64, cx: &Context<'_, Self>) -> Div {
         let ws = self.ws.read(cx);
-        let selected = group.selected;
-        let split = ws.store.data().workbench_layout.is_split();
-        let gid = group.id.as_u128() as u64;
+
         let mut tools = h_flex()
             .h_full()
             .px(px(6.))
@@ -469,6 +467,10 @@ impl WorkbenchView {
             }
         }
 
+        if self.project_id.is_nil() {
+            return tools;
+        }
+        let split = ws.store.data().workbench_layout.is_split();
         let split_tip = l10n::tr(if split {
             "action.unsplitConsole"
         } else {
@@ -659,7 +661,7 @@ impl WorkbenchView {
                     })
                     .when(is_trailing_drop, |d| d.child(drop_bar(cx))),
             )
-            .child(self.render_group_tools(group, cx));
+            .child(self.render_group_tools(group.selected, gid_u64, cx));
 
         let selected_pane = group.selected;
         let owner_focus = self.ws.clone();
@@ -795,6 +797,28 @@ impl Render for WorkbenchView {
             self.drop_preview = None;
         }
 
+        if self.project_id.is_nil() {
+            let pane = self.ws.read(cx).active_pane();
+            return v_flex()
+                .size_full()
+                .bg(cx.theme().background)
+                .child(
+                    h_flex()
+                        .id("standalone-controls")
+                        .overflow_x_scroll()
+                        .h(px(TAB_BAR_HEIGHT))
+                        .flex_shrink_0()
+                        .border_b_1()
+                        .border_color(cx.theme().border)
+                        .child(self.render_group_tools(pane, 0, cx)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .overflow_hidden()
+                        .child(self.render_pane_body(pane)),
+                );
+        }
         let root_node = self.ws.read(cx).store.data().workbench_layout.root.clone();
         let mut live_splits = Vec::new();
         collect_splits(&root_node, &mut live_splits);
