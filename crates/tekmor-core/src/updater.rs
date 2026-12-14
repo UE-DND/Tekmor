@@ -288,11 +288,10 @@ pub fn download_and_verify_artifact(
         .or_else(|| (artifact.size > 0).then_some(artifact.size));
 
     let ext = match artifact.format.as_str() {
-        "msix" => "msix",
+        "exe" => "exe",
         "dmg" => "dmg",
-        _ => "pkg",
+        _ => return Err(UpdateFailure::Incompatible),
     };
-    // Always stage in unvirtualized temp_dir so MSIX PackageManager can read the file URI.
     let dest = std::env::temp_dir().join(format!("Tekmor-update-{version}.{ext}"));
     let mut file = std::fs::File::create(&dest).map_err(|_| UpdateFailure::Location)?;
     let mut buf = vec![0u8; 64 * 1024];
@@ -323,7 +322,7 @@ pub fn download_and_verify_artifact(
     Ok(dest)
 }
 
-/// Launches the staged update installer (MSIX deployment on Windows, DMG mount on macOS).
+/// Launches the staged update installer (EXE on Windows, DMG mount on macOS).
 pub fn launch_staged_installer(package_path: &Path) -> std::result::Result<(), UpdateFailure> {
     #[cfg(target_os = "macos")]
     {
@@ -336,42 +335,29 @@ pub fn launch_staged_installer(package_path: &Path) -> std::result::Result<(), U
 
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
-        use windows::Foundation::Uri;
-        use windows::Management::Deployment::{DeploymentOptions, PackageManager};
-        use windows::core::HSTRING;
+        use std::os::windows::ffi::OsStrExt;
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        use windows::core::PCWSTR;
 
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-        let canonical =
-            dunce::canonicalize(package_path).unwrap_or_else(|_| package_path.to_path_buf());
-        let uri_str = format!("file:///{}", canonical.to_string_lossy().replace('\\', "/"));
-        let winrt_attempt = (|| -> windows::core::Result<()> {
-            let manager = PackageManager::new()?;
-            let uri = Uri::CreateUri(&HSTRING::from(&uri_str))?;
-            let op =
-                manager.AddPackageAsync(&uri, None, DeploymentOptions::ForceApplicationShutdown)?;
-            let _ = op.get()?;
-            Ok(())
-        })();
-
-        if winrt_attempt.is_ok() {
-            return Ok(());
-        }
-
-        // Fallback via PowerShell Add-AppxPackage if WinRT deployment fails.
-        let path_escaped = canonical.to_string_lossy().replace('\'', "''");
-        let status = std::process::Command::new("powershell.exe")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                &format!("Add-AppxPackage -ForceApplicationShutdown -Path '{path_escaped}'"),
-            ])
-            .creation_flags(CREATE_NO_WINDOW)
-            .status()
-            .map_err(|_| UpdateFailure::Installation)?;
-        if status.success() {
+        let installer_path: Vec<u16> = package_path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let operation = windows::core::w!("runas");
+        // SAFETY: Both strings are valid null-terminated UTF-16 buffers for this call.
+        let result = unsafe {
+            ShellExecuteW(
+                None,
+                operation,
+                PCWSTR(installer_path.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if result.0 as isize > 32 {
             Ok(())
         } else {
             Err(UpdateFailure::Installation)
@@ -394,10 +380,10 @@ mod tests {
         artifacts.insert(
             current_platform_key().to_string(),
             ReleaseArtifact {
-                url: "https://example.com/Tekmor.msix".into(),
+                url: "https://example.com/Tekmor-setup.exe".into(),
                 sha256: "abc".into(),
                 size: 1024,
-                format: "msix".into(),
+                format: "exe".into(),
                 min_os: None,
             },
         );

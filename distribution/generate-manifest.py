@@ -64,8 +64,8 @@ def main() -> None:
     parser.add_argument("--release-url", required=True)
     parser.add_argument("--base-download-url", required=True)
     parser.add_argument("--macos-dmg", type=Path)
-    parser.add_argument("--windows-x64-msix", type=Path)
-    parser.add_argument("--windows-arm64-msix", type=Path)
+    parser.add_argument("--windows-x64-exe", type=Path)
+    parser.add_argument("--windows-arm64-exe", type=Path)
     parser.add_argument("--out-dir", type=Path, required=True)
     parser.add_argument("--private-key-b64", default=os.environ.get("TEKMOR_UPDATE_PRIVATE_KEY", ""))
     args = parser.parse_args()
@@ -73,8 +73,8 @@ def main() -> None:
     artifacts = {}
     entries = [
         ("darwin-arm64", args.macos_dmg, "dmg", "15.0"),
-        ("windows-x64", args.windows_x64_msix, "msix", "10.0.18362.0"),
-        ("windows-arm64", args.windows_arm64_msix, "msix", "10.0.18362.0"),
+        ("windows-x64", args.windows_x64_exe, "exe", "10.0.18362.0"),
+        ("windows-arm64", args.windows_arm64_exe, "exe", "10.0.18362.0"),
     ]
     base_url = args.base_download_url.rstrip("/")
 

@@ -129,7 +129,7 @@ jobs:
           TEKMOR_UPDATE_PRIVATE_KEY: ${{ secrets.TEKMOR_UPDATE_PRIVATE_KEY }}
         run: |
           prefix="artifacts/Tekmor-$VERSION"
-          for file in "$prefix-macos-arm64.dmg" "$prefix-windows-"{x64,arm64}.msix; do
+          for file in "$prefix-macos-arm64.dmg" "$prefix-windows-"{x64,arm64}-setup.exe; do
             test -s "$file" && test -s "$file.sha256" || exit 1
           done
           python3 distribution/generate-manifest.py \
@@ -137,8 +137,8 @@ jobs:
             --release-url "https://github.com/$GITHUB_REPOSITORY/releases/tag/v$VERSION" \
             --base-download-url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION" \
             --macos-dmg "$prefix-macos-arm64.dmg" \
-            --windows-x64-msix "$prefix-windows-x64.msix" \
-            --windows-arm64-msix "$prefix-windows-arm64.msix" \
+            --windows-x64-exe "$prefix-windows-x64-setup.exe" \
+            --windows-arm64-exe "$prefix-windows-arm64-setup.exe" \
             --out-dir artifacts
           test -s artifacts/release-manifest.json.sig
       - uses: softprops/action-gh-release@v2
