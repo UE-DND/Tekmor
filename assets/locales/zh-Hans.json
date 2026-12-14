@@ -358,7 +358,7 @@
   "status.ready": "就绪",
   "status.resettingTarget": "正在复位目标",
   "status.selectTarget": "请选择固件目标",
-  "status.serialLines": "RX {0} · {1}",
+  "status.serialLines": "{0} · RX {1} · TX {2}",
   "status.startApplication": "正在启动应用",
   "status.targetReset": "目标已复位",
   "status.verifiedAndReset": "烧录完成并已复位",

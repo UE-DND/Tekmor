@@ -231,6 +231,7 @@ impl WorkbenchView {
                     && let Some(project) = w.project_mut(pid)
                 {
                     project.serial.total_rx_bytes = 0;
+                    project.serial.total_tx_bytes = 0;
                 }
                 cx.notify();
             }

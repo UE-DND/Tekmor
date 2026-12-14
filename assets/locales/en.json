@@ -358,7 +358,7 @@
   "status.ready": "Ready",
   "status.resettingTarget": "Resetting target",
   "status.selectTarget": "Select a firmware target",
-  "status.serialLines": "RX {0} · {1}",
+  "status.serialLines": "{0} · RX {1} · TX {2}",
   "status.startApplication": "Starting application",
   "status.targetReset": "Target reset",
   "status.verifiedAndReset": "Flashed and reset",

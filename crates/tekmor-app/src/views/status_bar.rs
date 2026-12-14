@@ -125,17 +125,28 @@ pub fn render_status_bar(ws: &Workspace, owner: &Entity<Workspace>, cx: &App) ->
     }
 
     if let Some(t) = tab {
-        let serial =
-            ws.active_section != SidebarSection::ToolLog && ws.active_pane() == ConsolePane::Serial;
-        let bytes = ws
+        let lines = l10n::tr_plural("count.lines", t.buffer.line_count());
+        let stats = ws
             .visible_project()
-            .filter(|_| serial)
-            .map_or_else(|| t.buffer.transcript().len(), |p| p.serial.total_rx_bytes);
-        let size = match bytes {
-            0..1024 => format!("{bytes} B"),
-            1024..1_048_576 => format!("{:.1} KiB", bytes as f64 / 1024.),
-            _ => format!("{:.1} MiB", bytes as f64 / 1_048_576.),
-        };
+            .filter(|_| ws.active_pane() == ConsolePane::Serial)
+            .map_or_else(
+                || {
+                    l10n::tr_args(
+                        "status.lines",
+                        &[&lines, &byte_count(t.buffer.transcript().len())],
+                    )
+                },
+                |p| {
+                    l10n::tr_args(
+                        "status.serialLines",
+                        &[
+                            &lines,
+                            &byte_count(p.serial.total_rx_bytes),
+                            &byte_count(p.serial.total_tx_bytes),
+                        ],
+                    )
+                },
+            );
         let follow = t.auto_follow;
         let follow_label = l10n::tr("statusBar.followOutput");
         bar = bar
@@ -143,17 +154,8 @@ pub fn render_status_bar(ws: &Workspace, owner: &Entity<Workspace>, cx: &App) ->
                 div()
                     .font_family(mono_font_family())
                     .text_color(cx.theme().secondary_foreground)
-                    .child(l10n::tr_args(
-                        if serial {
-                            "status.serialLines"
-                        } else {
-                            "status.lines"
-                        },
-                        &[
-                            &l10n::tr_plural("count.lines", t.buffer.line_count()),
-                            &size,
-                        ],
-                    )),
+                    .truncate()
+                    .child(stats),
             )
             .right(div().h(px(12.)).child(Separator::vertical()))
             .right(
@@ -175,4 +177,12 @@ pub fn render_status_bar(ws: &Workspace, owner: &Entity<Workspace>, cx: &App) ->
     }
 
     bar.into_any_element()
+}
+
+fn byte_count(bytes: usize) -> String {
+    match bytes {
+        0..1024 => format!("{bytes} B"),
+        1024..1_048_576 => format!("{:.1} KiB", bytes as f64 / 1024.),
+        _ => format!("{:.1} MiB", bytes as f64 / 1_048_576.),
+    }
 }
