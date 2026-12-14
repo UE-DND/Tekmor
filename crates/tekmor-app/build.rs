@@ -2,10 +2,9 @@ fn main() {
     #[cfg(target_os = "windows")]
     {
         println!("cargo:rerun-if-changed=../../assets/icons/tekmor.ico");
-        println!("cargo:rerun-if-changed=../../distribution/windows/tekmor.exe.manifest");
+        // GPUI embeds manifest #1. MSIX packaging applies Tekmor’s manifest after linking.
         let mut res = winresource::WindowsResource::new();
         res.set_icon("../../assets/icons/tekmor.ico");
-        res.set_manifest_file("../../distribution/windows/tekmor.exe.manifest");
         if let Err(err) = res.compile() {
             #[expect(
                 clippy::panic,

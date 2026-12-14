@@ -41,7 +41,8 @@ if (Test-Path $StageDir) { Remove-Item -Recurse -Force $StageDir }
 $AssetsDir = Join-Path $StageDir "assets"
 New-Item -ItemType Directory -Force -Path $AssetsDir | Out-Null
 
-Copy-Item $ExePath (Join-Path $StageDir "tekmor-app.exe")
+$StagedExe = Join-Path $StageDir "tekmor-app.exe"
+Copy-Item $ExePath $StagedExe
 Copy-Item (Join-Path $RootDir "assets\icons\msix\*.png") $AssetsDir
 
 $ManifestTemplate = Get-Content (Join-Path $PSScriptRoot "AppxManifest.xml.in") -Raw
@@ -60,6 +61,11 @@ function Find-WindowsSdkTool([string]$ToolName) {
 
 $MakeAppx = Find-WindowsSdkTool "makeappx.exe"
 $SignTool = Find-WindowsSdkTool "signtool.exe"
+
+# Replace GPUI's manifest only in the staged executable, before packing and signing.
+$ManifestTool = Find-WindowsSdkTool "mt.exe"
+& $ManifestTool -nologo -manifest (Join-Path $PSScriptRoot "tekmor.exe.manifest") "-outputresource:$StagedExe;#1"
+if ($LASTEXITCODE -ne 0) { throw "Failed to embed the Tekmor application manifest" }
 
 $MsixPath = Join-Path $OutputDir "Tekmor-$Version-windows-$Arch.msix"
 if (Test-Path $MsixPath) { Remove-Item -Force $MsixPath }
