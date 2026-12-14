@@ -21,6 +21,7 @@ actions!(
         FindPrevMatch,
         ClearActiveConsole,
         OpenSettings,
+        CloseWindow,
         QuitApp,
     ]
 );
@@ -34,6 +35,8 @@ pub fn register_keybindings(cx: &mut App) {
             cx.bind_keys([$(KeyBinding::new(concat!("ctrl-", $key), $action, None)),*]);
         }};
     }
+    #[cfg(target_os = "macos")]
+    cx.bind_keys([KeyBinding::new("cmd-w", CloseWindow, None)]);
     bind!(
         "o" => OpenProject,
         "b" => BuildProject,

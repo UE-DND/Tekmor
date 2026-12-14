@@ -307,6 +307,11 @@ impl MainSplitView {
                 w.select_section(SidebarSection::Settings, cx);
             });
         }))
+        .on_action(cx.listener(|v, _: &commands::CloseWindow, window, cx| {
+            if v.workspace.update(cx, Workspace::prepare_for_quit) {
+                window.remove_window();
+            }
+        }))
         .on_action(cx.listener(|v, _: &commands::QuitApp, _, cx| {
             let allow = v.workspace.update(cx, Workspace::prepare_for_quit);
             if allow {
@@ -562,6 +567,31 @@ mod tests {
             window.pointer_move(point(at.x + px(4.), at.y), Some(MouseButton::Left), cx);
         })
         .unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui_kit::test]
+    fn command_w_respects_window_close_protection(cx: &mut TestAppContext) {
+        use tekmor_core::updater::UpdateStatus;
+        let root = std::env::temp_dir().join(format!("tekmor-close-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let _cleanup =
+            std::mem::DropGuard::new(root.clone(), |dir| std::fs::remove_dir_all(dir).unwrap());
+        let (handle, owner) = open_workspace(cx, root.join("settings.json"));
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.update(|cx| owner.update(cx, |w, _| w.updater.status = UpdateStatus::Installing));
+        cx.simulate_keystrokes(handle.into(), "cmd-w");
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(cx.windows().len(), 1);
+            owner.update(cx, |w, _| w.updater.status = UpdateStatus::Idle);
+        });
+        cx.simulate_keystrokes(handle.into(), "cmd-w");
+        cx.run_until_parked();
+        cx.update(|cx| assert_eq!(cx.windows().len(), 0));
     }
 
     #[gpui_kit::test]
