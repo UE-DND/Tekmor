@@ -390,7 +390,7 @@ impl ProcessGuard {
                 (&raw const info).cast(),
                 std::mem::size_of_val(&info) as u32,
             ) == 0
-                || AssignProcessToJobObject(job.0, child.as_raw_handle() as _) == 0
+                || AssignProcessToJobObject(job.0, child.as_raw_handle().cast()) == 0
             {
                 return Err(std::io::Error::last_os_error().into());
             }

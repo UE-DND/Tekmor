@@ -51,6 +51,8 @@ impl SerialConnection {
         })
         .map_err(|e| map_serial_open_error(&e, &device))?;
 
+        // Windows opens COM ports exclusively in SerialPort::open.
+        #[cfg(target_os = "macos")]
         Self::configure_exclusive(&port, &device)?;
         Self::from_open_port(device, port, receive, disconnected)
     }
@@ -119,12 +121,6 @@ impl SerialConnection {
             let err = std::io::Error::last_os_error();
             return Err(map_serial_open_error(&err, device));
         }
-        Ok(())
-    }
-
-    #[cfg(target_os = "windows")]
-    fn configure_exclusive(_port: &SerialPort, _device: &SerialDevice) -> Result<()> {
-        // Win32 CreateFile opens COM ports with dwShareMode = 0 (exclusive).
         Ok(())
     }
 

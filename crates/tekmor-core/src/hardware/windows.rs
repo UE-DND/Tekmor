@@ -38,7 +38,7 @@ pub fn enumerate_serial_ports() -> crate::error::Result<Vec<SerialDevice>> {
     let mut result = Vec::new();
     for port_name in port_names {
         let meta = metadata.get(&port_name.to_ascii_uppercase());
-        let (is_usb, product_name, usb_identity) = if let Some(m) = meta {
+        let (is_usb, product_name, usb_identity) = meta.map_or((false, None, None), |m| {
             if let (Some(vid), Some(pid)) = (m.vid, m.pid) {
                 let matched_usb = usb_devices.iter().find(|d| {
                     d.vendor_id() == vid
@@ -60,9 +60,7 @@ pub fn enumerate_serial_ports() -> crate::error::Result<Vec<SerialDevice>> {
             } else {
                 (false, m.friendly_base.clone(), None)
             }
-        } else {
-            (false, None, None)
-        };
+        });
 
         result.push(SerialDevice {
             id: port_name.clone(),
@@ -105,7 +103,7 @@ fn query_com_port_metadata() -> std::io::Result<HashMap<String, ComMetadata>> {
         loop {
             let mut dev_data: SP_DEVINFO_DATA = std::mem::zeroed();
             dev_data.cbSize = std::mem::size_of::<SP_DEVINFO_DATA>() as u32;
-            if SetupDiEnumDeviceInfo(dev_info, index, &mut dev_data) == 0 {
+            if SetupDiEnumDeviceInfo(dev_info, index, &raw mut dev_data) == 0 {
                 let error = std::io::Error::last_os_error();
                 if error.raw_os_error()
                     != Some(windows_sys::Win32::Foundation::ERROR_NO_MORE_ITEMS as i32)
@@ -166,7 +164,7 @@ unsafe fn get_dev_property_string(
             dev_info,
             dev_data,
             property,
-            &mut reg_type,
+            &raw mut reg_type,
             buf.as_mut_ptr().cast(),
             (buf.len() * 2) as u32,
             std::ptr::null_mut(),
@@ -209,7 +207,7 @@ fn parse_vid_pid_mi(instance_id: &str, hw_id: &str) -> (Option<u16>, Option<u16>
 fn find_hex_tag<'a>(text: &'a str, tag: &str) -> Option<&'a str> {
     let idx = text.find(tag)?;
     let rest = &text[idx + tag.len()..];
-    let len = rest.bytes().take_while(|b| b.is_ascii_hexdigit()).count();
+    let len = rest.bytes().take_while(u8::is_ascii_hexdigit).count();
     (len >= 2).then(|| &rest[..len])
 }
 
@@ -232,7 +230,7 @@ unsafe extern "system" fn cm_notify_callback(
         && (action == CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL
             || action == CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL)
     {
-        let debouncer = unsafe { &*(context as *const Arc<Debouncer>) };
+        let debouncer = unsafe { &*context.cast::<Arc<Debouncer>>() };
         debouncer.trigger();
     }
     0
@@ -263,10 +261,10 @@ impl WinDeviceMonitor {
             // A zero ClassGuid with ALL_INTERFACE_CLASSES covers COM, ST-LINK and DFU.
             filter.Flags = CM_NOTIFY_FILTER_FLAG_ALL_INTERFACE_CLASSES;
             let res = CM_Register_Notification(
-                &filter,
+                &raw const filter,
                 context_ptr,
                 Some(cm_notify_callback),
-                &mut cm_handle,
+                &raw mut cm_handle,
             );
             if res != CR_SUCCESS {
                 eprintln!("CM_Register_Notification: {res}");

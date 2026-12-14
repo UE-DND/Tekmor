@@ -336,9 +336,12 @@ pub fn launch_staged_installer(package_path: &Path) -> std::result::Result<(), U
 
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
         use windows::Foundation::Uri;
         use windows::Management::Deployment::{DeploymentOptions, PackageManager};
         use windows::core::HSTRING;
+
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
         let canonical =
             dunce::canonicalize(package_path).unwrap_or_else(|_| package_path.to_path_buf());
@@ -357,8 +360,6 @@ pub fn launch_staged_installer(package_path: &Path) -> std::result::Result<(), U
         }
 
         // Fallback via PowerShell Add-AppxPackage if WinRT deployment fails.
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let path_escaped = canonical.to_string_lossy().replace('\'', "''");
         let status = std::process::Command::new("powershell.exe")
             .args([
