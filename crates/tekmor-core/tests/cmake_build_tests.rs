@@ -107,6 +107,14 @@ fn configure_parses_presets_file_api_targets_and_builds_artifact() {
     let artifact = builder.build("app", &selection, &cancel, &log).unwrap();
     assert!(artifact.starts_with(&selection.directory));
     assert!(artifact.is_file());
+
+    // Bundle identity must still isolate caches when the managed Ninja changes.
+    support::create_bundle_in_registry(&registry, "ninja", "1.12.1");
+    let upgraded = builder
+        .configure(&project, &settings, &cli, false, true, &cancel, &log)
+        .unwrap();
+    assert_ne!(upgraded.directory, selection.directory);
+    assert!(artifact.is_file());
 }
 
 #[test]

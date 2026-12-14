@@ -1,9 +1,8 @@
-use crate::command_runner::{CancelToken, CommandRunner, ToolLog};
+use crate::command_runner::{CancelToken, ToolLog};
 use crate::cube_bundles::{CubeBuildRuntime, CubeBundle, numeric_compare};
 use crate::cube_cli::{CubeCLI, ResolvedCommand};
 use crate::cube_installation::{
-    atomic_write_bytes, exe_name, is_executable_file, is_strict_subpath, path_is_contained,
-    sha256_file,
+    atomic_write_bytes, is_strict_subpath, path_is_contained, sha256_file,
 };
 use crate::error::{Result, TekmorError, ok_if_found};
 use crate::l10n;
@@ -12,7 +11,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 /// Validated `CMake` build configuration and discovered executable targets.
 #[derive(Clone, Debug)]
@@ -749,10 +748,6 @@ impl CMakeBuild {
                     .map_or_default(|p| p.to_string_lossy().into_owned())
             ));
         }
-        identity.extend(Self::build_program_identity(
-            runtime.cli.process_environment(),
-            cancel,
-        )?);
 
         for name in Self::PRESET_FILENAMES {
             let file = project.join(name);
@@ -781,49 +776,6 @@ impl CMakeBuild {
         hasher.update(identity.join("\0").as_bytes());
         let key = hex::encode(hasher.finalize());
         Ok(self.cache.join(key))
-    }
-
-    fn build_program_identity(
-        environment: &HashMap<String, String>,
-        cancel: &CancelToken,
-    ) -> Result<Vec<String>> {
-        let dirs: Vec<PathBuf> = environment
-            .get("PATH")
-            .map_or_default(|p| std::env::split_paths(p).collect());
-        let mut identity = Vec::new();
-        let log = crate::command_runner::noop_log();
-
-        for name in ["make", "ninja"] {
-            let candidates: Vec<PathBuf> = if name == "make" {
-                CubeCLI::make_candidates(environment)
-            } else {
-                dirs.iter().map(|d| d.join(exe_name(name))).collect()
-            };
-
-            let Some(executable) = candidates.into_iter().find(|p| is_executable_file(p)) else {
-                continue;
-            };
-            let res = CommandRunner::new().run(
-                &executable,
-                &["--version"],
-                None,
-                Some(environment),
-                Some(Duration::from_secs(10)),
-                cancel,
-                &log,
-            )?;
-            if name == "make" && !res.succeeded() {
-                continue;
-            }
-            res.require_success(name)?;
-            let canon = dunce::canonicalize(&executable).unwrap_or(executable);
-            identity.extend([
-                name.to_string(),
-                canon.to_string_lossy().into_owned(),
-                res.output,
-            ]);
-        }
-        Ok(identity)
     }
 
     fn validate_compilers(file: &Path, bundles: &[CubeBundle]) -> Result<()> {
