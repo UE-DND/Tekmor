@@ -453,7 +453,7 @@ impl Render for ConsoleViewport {
                                                 tab.diagnostic_for_line(ix, project_root.as_ref());
 
                                             h_flex()
-                                                .id(("con-line", ix))
+                                                .id(("con-line", line.id))
                                                 .h(px(row_height))
                                                 .min_w(px(
                                                     (full

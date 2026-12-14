@@ -231,8 +231,7 @@ pub fn render_devices(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App) -
     let serial_rows = ws
         .serial_devices
         .iter()
-        .enumerate()
-        .map(|(ix, dev)| {
+        .map(|dev| {
             let port_id = dev.id.clone();
             let sub = dev.product_name.clone().unwrap_or_else(|| dev.id.clone());
             let is_listening = active_proj.is_some_and(|p| {
@@ -273,7 +272,7 @@ pub fn render_devices(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App) -
                         let p1 = port_id.clone();
                         let p2 = port_id;
                         b.child(
-                            Button::new(("dev-open-mon", ix))
+                            Button::new("dev-open-mon")
                                 .disabled(busy)
                                 .outline()
                                 .small()
@@ -293,7 +292,7 @@ pub fn render_devices(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App) -
                                 })),
                         )
                         .child(
-                            Button::new(("dev-use-flash", ix))
+                            Button::new("dev-use-flash")
                                 .disabled(busy)
                                 .outline()
                                 .small()
@@ -312,7 +311,7 @@ pub fn render_devices(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App) -
                     });
 
             ui::titled_row(
-                ("serial-dev", ix as u64),
+                format!("serial-dev-{}", dev.id),
                 dev.label.clone(),
                 tags,
                 sub,

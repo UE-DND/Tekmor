@@ -63,8 +63,7 @@ fn render_status_sections(
         .build_bundles
         .iter()
         .chain(&status.programmer_bundles)
-        .enumerate()
-        .map(|(idx, bundle)| {
+        .map(|bundle| {
             let online = ws.online_bundles.get(&bundle.name).filter(|o| {
                 bundle.installed && CubeCLI::is_newer_version(&o.version, &bundle.version)
             });
@@ -89,7 +88,7 @@ fn render_status_sections(
                     let target_ver = o.version.clone();
                     let bundle_upd = bundle.clone();
                     act.child(
-                        Button::new(("bundle-upd", idx))
+                        Button::new("bundle-upd")
                             .primary()
                             .small()
                             .disabled(busy)
@@ -106,7 +105,7 @@ fn render_status_sections(
                     let cur_b = bundle.clone();
                     let prev_ver = prev_b.version.clone();
                     act.child(
-                        Button::new(("bundle-restore", idx))
+                        Button::new("bundle-restore")
                             .outline()
                             .small()
                             .disabled(busy)
@@ -122,7 +121,7 @@ fn render_status_sections(
                     )
                 });
             ui::titled_row(
-                ("bundle-row", idx),
+                format!("bundle-row-{}", bundle.name),
                 bundle.name.clone(),
                 vec![status_tag.into_any_element()],
                 subtitle,
