@@ -77,14 +77,12 @@ pub enum UpdateAvailability {
     },
 }
 
-/// Cross-platform Ed25519-verified updater with foreground-task termination guard.
+/// Cross-platform Ed25519-verified updater state.
 #[derive(Clone, Debug)]
 pub struct AppUpdaterState {
     pub status: UpdateStatus,
     pub availability: Option<UpdateAvailability>,
     pub automatically_checks: bool,
-    pub foreground_task_running: bool,
-    pub needs_manual_restart: bool,
     pub staged_package: Option<PathBuf>,
     pub current_version: String,
     pub manifest_url: String,
@@ -108,8 +106,6 @@ impl AppUpdaterState {
             },
             availability: None,
             automatically_checks: true,
-            foreground_task_running: false,
-            needs_manual_restart: false,
             staged_package: None,
             current_version: current_version.into(),
             manifest_url: manifest_url.unwrap_or_else(|| DEFAULT_RELEASE_MANIFEST_URL.into()),
@@ -138,25 +134,8 @@ impl AppUpdaterState {
     }
 
     #[must_use]
-    pub fn can_restart(&self) -> bool {
-        self.status == UpdateStatus::WaitingToRestart
-            && !self.foreground_task_running
-            && self.staged_package.is_some()
-    }
-
-    pub fn set_foreground_task_running(&mut self, running: bool) {
-        self.foreground_task_running = running;
-        if running && self.staged_package.is_some() {
-            self.needs_manual_restart = true;
-            if self.status == UpdateStatus::Installing {
-                self.status = UpdateStatus::WaitingToRestart;
-            }
-        }
-    }
-
-    #[must_use]
-    pub const fn should_allow_termination(&self) -> bool {
-        !(matches!(self.status, UpdateStatus::Installing) && self.needs_manual_restart)
+    pub const fn can_restart(&self) -> bool {
+        matches!(self.status, UpdateStatus::WaitingToRestart) && self.staged_package.is_some()
     }
 }
 
@@ -416,17 +395,5 @@ mod tests {
             evaluate_manifest(&parsed, "0.3.0"),
             UpdateAvailability::UpToDate
         );
-    }
-
-    #[test]
-    fn foreground_task_guard_blocks_silent_termination() {
-        let mut updater = AppUpdaterState::new("0.2.2", None, None);
-        updater.status = UpdateStatus::Installing;
-        updater.staged_package = Some(PathBuf::from("pkg"));
-        updater.set_foreground_task_running(true);
-        assert_eq!(updater.status, UpdateStatus::WaitingToRestart);
-        assert!(!updater.can_restart());
-        updater.status = UpdateStatus::Installing;
-        assert!(!updater.should_allow_termination());
     }
 }
