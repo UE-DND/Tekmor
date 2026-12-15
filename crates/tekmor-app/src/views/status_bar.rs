@@ -17,6 +17,9 @@ use tekmor_core::stm32_workflow::WorkflowStage;
 use tekmor_core::updater::{UpdateAvailability, UpdateStatus};
 use tekmor_workbench::layout::ConsolePane;
 
+/// Height reserved for the workspace status bar at the bottom of the window.
+pub const STATUS_BAR_HEIGHT: f32 = 30.;
+
 pub fn render_status_bar(ws: &Workspace, owner: &Entity<Workspace>, cx: &App) -> AnyElement {
     let target = ws.active_target();
     let selected = target.and_then(|id| ws.target(id));
@@ -115,7 +118,7 @@ pub fn render_status_bar(ws: &Workspace, owner: &Entity<Workspace>, cx: &App) ->
     };
 
     let mut bar = StatusBar::new()
-        .h(px(30.))
+        .h(px(STATUS_BAR_HEIGHT))
         .px(px(12.))
         .flex_shrink_0()
         .left(if ws.active_task.is_some() {

@@ -823,6 +823,80 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn notifications_anchor_bottom_right_above_status_bar(cx: &mut TestAppContext) {
+        use gpui_kit::component::{WindowExt as _, notification::Notification};
+        use gpui_kit::test::{TestEventExt as _, TestQueryExt};
+        use gpui_kit::{Role, px};
+        use std::time::Duration;
+
+        let root = std::env::temp_dir().join(format!("tekmor-notifications-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let _cleanup =
+            std::mem::DropGuard::new(root.clone(), |dir| std::fs::remove_dir_all(dir).unwrap());
+        let (handle, _) = open_workspace(cx, root.join("settings.json"));
+
+        for message in ["first notification", "second notification"] {
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.push_notification(Notification::info(message).autohide(false), cx);
+                window.render_frame(cx);
+            })
+            .unwrap();
+            cx.background_executor
+                .advance_clock(Duration::from_millis(500));
+            cx.run_until_parked();
+        }
+        cx.background_executor.advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let alerts = window.find_all_by_role(Role::Alert);
+            assert_eq!(alerts.len(), 2);
+            let viewport = window.viewport_size();
+            let lower = alerts[1].bounds();
+            assert_eq!(lower.right(), viewport.width - px(16.));
+            assert_eq!(lower.bottom(), viewport.height - px(46.));
+            for alert in &alerts {
+                let bounds = alert.bounds();
+                assert!(bounds.right() <= viewport.width - px(16.));
+                assert!(bounds.bottom() <= viewport.height - px(46.));
+            }
+            window.pointer_move(lower.center(), None, cx);
+        })
+        .unwrap();
+
+        for _ in 0..8 {
+            cx.background_executor
+                .advance_clock(Duration::from_millis(100));
+            cx.run_until_parked();
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.render_frame(cx);
+            })
+            .unwrap();
+        }
+
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let alerts = window.find_all_by_role(Role::Alert);
+            assert_eq!(alerts.len(), 2);
+            let viewport = window.viewport_size();
+            let upper = alerts[0].bounds();
+            let lower = alerts[1].bounds();
+            assert!(
+                upper.bottom() <= lower.top(),
+                "upper={upper:?} lower={lower:?} alerts={alerts:?}"
+            );
+            for bounds in [upper, lower] {
+                assert!(bounds.right() <= viewport.width - px(16.));
+                assert!(bounds.bottom() <= viewport.height - px(46.));
+            }
+            assert_eq!(lower.right(), viewport.width - px(16.));
+            assert_eq!(lower.bottom(), viewport.height - px(46.));
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn clear_shortcut_only_affects_the_visible_console(cx: &mut TestAppContext) {
         use crate::preferences::Page;
         use tekmor_workbench::console_buffer::LineKind;

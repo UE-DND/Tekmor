@@ -1,12 +1,14 @@
 use gpui_kit::assets::{Assets as ComponentAssets, IconName, icon_assets};
 use gpui_kit::component::{ActiveTheme, Icon, Theme, ThemeColor, ThemeMode};
 use gpui_kit::{
-    App, AssetSource, Div, FontWeight, Hsla, Result, SharedString, Window, WindowAppearance, div,
-    prelude::*, px, rgb, rgba,
+    Anchor, App, AssetSource, Div, FontWeight, Hsla, Result, SharedString, Window,
+    WindowAppearance, div, prelude::*, px, rgb, rgba,
 };
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use tekmor_core::l10n::AppLanguage;
+
+use crate::views::status_bar::STATUS_BAR_HEIGHT;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -391,6 +393,9 @@ pub fn apply_theme(mode: AppearanceMode, scale: f32, window: Option<&mut Window>
         theme.radius = px(5.);
         theme.radius_lg = px(8.);
         theme.shadow = false;
+        theme.notification.placement = Anchor::BottomRight;
+        theme.notification.margins.right = px(16.);
+        theme.notification.margins.bottom = px(STATUS_BAR_HEIGHT + 16.);
     });
 
     if let Some(window) = window {
@@ -429,7 +434,7 @@ mod tests {
     use super::{AppearanceMode, DARK_PALETTE, LIGHT_PALETTE, TekmorAssets, apply_theme, hex};
     use gpui_kit::assets::IconName;
     use gpui_kit::component::ActiveTheme;
-    use gpui_kit::{AssetSource, TestAppContext, px};
+    use gpui_kit::{Anchor, AssetSource, TestAppContext, px};
 
     #[test]
     fn every_tekmor_icon_loads_from_assets() {
@@ -506,6 +511,9 @@ mod tests {
             assert_eq!(light.primary, hex(LIGHT_PALETTE.primary));
             assert_eq!(light.radius, px(5.));
             assert_eq!(light.font_size, px(15. * 1.1));
+            assert_eq!(light.notification.placement, Anchor::BottomRight);
+            assert_eq!(light.notification.margins.right, px(16.));
+            assert_eq!(light.notification.margins.bottom, px(46.));
 
             apply_theme(AppearanceMode::Dark, 1.0, None, cx);
             let dark = cx.theme();
@@ -517,6 +525,9 @@ mod tests {
             assert_ne!(dark.popover, dark.accent);
             assert_eq!(dark.primary, hex(DARK_PALETTE.primary));
             assert_eq!(dark.font_size, px(15.));
+            assert_eq!(dark.notification.placement, Anchor::BottomRight);
+            assert_eq!(dark.notification.margins.right, px(16.));
+            assert_eq!(dark.notification.margins.bottom, px(46.));
         });
     }
 }
