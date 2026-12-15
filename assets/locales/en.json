@@ -221,7 +221,7 @@
   "help.hideInspector": "Hide Inspector ({modAlt}I)",
   "help.installMissingTools": "Install STM32CubeCLI and missing components",
   "help.openDevices": "Open Devices",
-  "help.openToolchainsFolder": "Open toolchains folder",
+  "help.openToolchainFolder": "Open toolchain folder",
   "help.refreshTools": "Check installed toolchains and look for updates",
   "help.scanDevices": "Refresh connected devices",
   "help.selectMonitorSerial": "Select serial port for listening",

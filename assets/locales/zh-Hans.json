@@ -221,7 +221,7 @@
   "help.hideInspector": "隐藏检查器（{modAlt}I）",
   "help.installMissingTools": "安装 STM32CubeCLI 及缺失组件",
   "help.openDevices": "打开设备",
-  "help.openToolchainsFolder": "打开工具链文件夹",
+  "help.openToolchainFolder": "打开工具链文件夹",
   "help.refreshTools": "检查已安装的工具链并查找更新",
   "help.scanDevices": "刷新已连接设备",
   "help.selectMonitorSerial": "选择监听串口",
