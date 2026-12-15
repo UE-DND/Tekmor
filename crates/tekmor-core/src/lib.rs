@@ -17,5 +17,3 @@ pub mod project;
 pub mod serial_traffic;
 pub mod stm32_workflow;
 pub mod updater;
-
-pub use tekmor_workbench;
