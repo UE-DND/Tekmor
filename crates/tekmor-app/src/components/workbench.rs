@@ -71,6 +71,18 @@ fn pane_meta(pane: ConsolePane) -> (&'static str, String, IconName) {
     }
 }
 
+fn pane_tool_button(
+    id: impl Into<gpui_kit::ElementId>,
+    icon_name: IconName,
+    label: String,
+) -> gpui_kit::component::button::Button {
+    ui::icon_button(id, icon_name, label).xsmall()
+}
+
+fn pane_tool_separator() -> Div {
+    div().mx(px(2.)).h(px(14.)).child(Separator::vertical())
+}
+
 fn drop_bar(cx: &App) -> Div {
     div()
         .absolute()
@@ -385,7 +397,7 @@ impl WorkbenchView {
             .px(px(6.))
             .flex_shrink_0()
             .items_center()
-            .gap(px(3.));
+            .gap(px(4.));
 
         match selected {
             ConsolePane::BuildLog | ConsolePane::Serial => {
@@ -406,16 +418,15 @@ impl WorkbenchView {
                 {
                     tools = tools
                         .child(composer.read(cx).controls(cx))
-                        .child(div().h(px(12.)).child(Separator::vertical()));
+                        .child(pane_tool_separator());
                 }
                 tools = tools
                     .child(
-                        ui::icon_button(
+                        pane_tool_button(
                             ("wb-find", gid),
                             IconName::Search,
                             l10n::tr("action.searchActiveConsole"),
                         )
-                        .small()
                         .selected(find_open)
                         .toggled(find_open)
                         .on_click(move |_, window, cx| {
@@ -423,19 +434,18 @@ impl WorkbenchView {
                         }),
                     )
                     .child(
-                        ui::icon_button(
+                        pane_tool_button(
                             ("wb-clear", gid),
                             IconName::Trash,
                             l10n::tr("action.clearActiveConsole"),
                         )
-                        .small()
                         .disabled(empty)
                         .on_click(move |_, _, cx| {
                             clear.update(cx, |v, cx| v.clear_pane(selected, cx));
                         }),
                     )
                     .child(
-                        ui::icon_button(
+                        pane_tool_button(
                             ("wb-more", gid),
                             IconName::Ellipsis,
                             l10n::tr(if selected == ConsolePane::Serial {
@@ -444,7 +454,6 @@ impl WorkbenchView {
                                 "action.more"
                             }),
                         )
-                        .small()
                         .dropdown_menu(move |mut menu, _, cx| {
                             for (copy, key) in
                                 [(true, "console.copyAll"), (false, "console.export")]
@@ -495,12 +504,11 @@ impl WorkbenchView {
 
                 tools = tools
                     .child(
-                        ui::icon_button(
+                        pane_tool_button(
                             ("term-search-btn", gid),
                             IconName::Search,
                             l10n::tr("action.searchActiveConsole"),
                         )
-                        .xsmall()
                         .selected(search_open)
                         .toggled(search_open)
                         .on_click(move |_, window, cx| {
@@ -508,12 +516,11 @@ impl WorkbenchView {
                         }),
                     )
                     .child(
-                        ui::icon_button(
+                        pane_tool_button(
                             ("term-read-output-btn", gid),
                             IconName::FileText,
                             l10n::tr("terminal.readOutput"),
                         )
-                        .xsmall()
                         .on_click(move |_, window, cx| {
                             ProjectTerminalView::open_output_snapshot_dialog(
                                 &term_output,
@@ -523,12 +530,11 @@ impl WorkbenchView {
                         }),
                     )
                     .child(
-                        ui::icon_button(
+                        pane_tool_button(
                             ("term-restart-btn", gid),
                             IconName::RotateCcw,
                             l10n::tr("terminal.restart"),
                         )
-                        .xsmall()
                         .on_click(move |_, _, cx| {
                             term_restart.update(cx, |v, cx| {
                                 v.spawn_shell(cx);
@@ -548,15 +554,12 @@ impl WorkbenchView {
         } else {
             "action.splitConsole"
         });
-        tools
-            .child(div().mx(px(3.)).h(px(14.)).child(Separator::vertical()))
-            .child(
-                ui::icon_button(("wb-split-btn", gid), IconName::Columns2, split_tip)
-                    .xsmall()
-                    .selected(split)
-                    .toggled(split)
-                    .on_click(ui::ws_click(&self.ws, Workspace::toggle_workbench_split)),
-            )
+        tools.child(pane_tool_separator()).child(
+            pane_tool_button(("wb-split-btn", gid), IconName::Columns2, split_tip)
+                .selected(split)
+                .toggled(split)
+                .on_click(ui::ws_click(&self.ws, Workspace::toggle_workbench_split)),
+        )
     }
 
     fn render_group(&self, group: &Group, cx: &Context<'_, Self>) -> AnyElement {

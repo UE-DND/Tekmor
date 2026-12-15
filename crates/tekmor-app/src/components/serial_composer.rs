@@ -1,12 +1,14 @@
 use crate::theme::icon;
 use crate::theme::type_scale;
 use crate::ui;
+use crate::views::PanelAnimation;
 use crate::workspace::Target;
 use crate::workspace::Workspace;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{
     ActiveTheme, Disableable as _, Selectable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
 };
@@ -24,6 +26,7 @@ pub struct SerialComposer {
     input: Entity<InputState>,
     snippet_name: Entity<InputState>,
     snippets_open: bool,
+    snippets_animation: PanelAnimation,
     _sub: Subscription,
 }
 
@@ -57,6 +60,7 @@ impl SerialComposer {
             input,
             snippet_name,
             snippets_open: false,
+            snippets_animation: PanelAnimation::new(false),
             _sub: sub,
         }
     }
@@ -146,6 +150,11 @@ impl Render for SerialComposer {
                 });
             }
         }
+        let snippets_fraction = self
+            .snippets_animation
+            .fraction(self.snippets_open, window, cx);
+        let snippets_animating = self.snippets_animation.transition.is_some();
+        let show_snippets = self.snippets_open || snippets_animating;
         let ws = self.ws.read(cx);
         let pid = self.target;
         let Some(proj) = ws.target(pid) else {
@@ -169,127 +178,136 @@ impl Render for SerialComposer {
             .bg(cx.theme().sidebar)
             .border_t_1()
             .border_color(cx.theme().border)
-            .when(self.snippets_open, |d| {
+            .when(show_snippets, |d| {
                 let ws_add_snip = self.ws.clone();
                 let snip_name_ent = self.snippet_name.clone();
                 let snip_cmd_ent = self.input.clone();
-                d.child(
-                    v_flex()
-                        .id("snippet-list")
-                        .max_h(px(158.))
-                        .overflow_y_scroll()
-                        .max_w(px(430.))
-                        .p(px(10.))
-                        .m(px(6.))
-                        .rounded(px(5.))
-                        .border_1()
-                        .border_color(cx.theme().input)
-                        .bg(cx.theme().background)
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .text_size(type_scale::CONTROL)
-                                .font_semibold()
-                                .child(l10n::tr("serial.snippets.title")),
-                        )
-                        .when(snippets.is_empty(), |box_d| {
-                            box_d.child(ui::caption(l10n::tr("serial.snippets.empty"), cx))
-                        })
-                        .children(snippets.iter().map(|snip| {
-                            let s_cmd = snip.command.clone();
-                            let snippet_uuid = snip.id;
-                            let sid = snippet_uuid.as_u128() as u64;
-                            h_flex()
-                                .id(("snip-row", sid))
-                                .items_center()
-                                .justify_between()
-                                .gap(px(6.))
-                                .px(px(6.))
-                                .py(px(4.))
-                                .rounded(px(4.))
-                                .bg(cx.theme().sidebar)
-                                .child(div().flex_1().text_size(type_scale::CAPTION).child(
-                                    if snip.name == snip.command.input || snip.name.is_empty() {
-                                        snip.command.input.clone()
-                                    } else {
-                                        format!("{}: {}", snip.name, snip.command.input)
-                                    },
-                                ))
-                                .child(
-                                    Button::new(("snip-send", sid))
-                                        .disabled(!can_send)
-                                        .outline()
-                                        .xsmall()
-                                        .label(l10n::tr("serial.send"))
-                                        .on_click(ui::ws_click(&self.ws, move |w, cx| {
-                                            if let Some(write) =
-                                                w.send_serial_command(pid, s_cmd.clone(), cx)
-                                            {
-                                                write.detach();
-                                            }
-                                        })),
-                                )
-                                .child(
-                                    ui::icon_button(
-                                        ("snip-del", sid),
-                                        IconName::Close,
-                                        l10n::tr("serial.snippets.delete"),
-                                    )
+                let list_el = v_flex()
+                    .id("snippet-list")
+                    .max_h(px(158.))
+                    .overflow_y_scrollbar()
+                    .max_w(px(430.))
+                    .p(px(10.))
+                    .m(px(6.))
+                    .rounded(px(5.))
+                    .border_1()
+                    .border_color(cx.theme().input)
+                    .bg(cx.theme().background)
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .text_size(type_scale::CONTROL)
+                            .font_semibold()
+                            .child(l10n::tr("serial.snippets.title")),
+                    )
+                    .when(snippets.is_empty(), |box_d| {
+                        box_d.child(ui::caption(l10n::tr("serial.snippets.empty"), cx))
+                    })
+                    .children(snippets.iter().map(|snip| {
+                        let s_cmd = snip.command.clone();
+                        let snippet_uuid = snip.id;
+                        let sid = snippet_uuid.as_u128() as u64;
+                        h_flex()
+                            .id(("snip-row", sid))
+                            .items_center()
+                            .justify_between()
+                            .gap(px(6.))
+                            .px(px(6.))
+                            .py(px(4.))
+                            .rounded(px(4.))
+                            .bg(cx.theme().sidebar)
+                            .child(div().flex_1().text_size(type_scale::CAPTION).child(
+                                if snip.name == snip.command.input || snip.name.is_empty() {
+                                    snip.command.input.clone()
+                                } else {
+                                    format!("{}: {}", snip.name, snip.command.input)
+                                },
+                            ))
+                            .child(
+                                Button::new(("snip-send", sid))
+                                    .disabled(!can_send)
+                                    .outline()
                                     .xsmall()
-                                    .on_click(ui::ws_click(
-                                        &self.ws,
-                                        move |w, cx| {
-                                            w.remove_snippet(snippet_uuid, cx);
-                                        },
-                                    )),
+                                    .label(l10n::tr("serial.send"))
+                                    .on_click(ui::ws_click(&self.ws, move |w, cx| {
+                                        if let Some(write) =
+                                            w.send_serial_command(pid, s_cmd.clone(), cx)
+                                        {
+                                            write.detach();
+                                        }
+                                    })),
+                            )
+                            .child(
+                                ui::icon_button(
+                                    ("snip-del", sid),
+                                    IconName::Close,
+                                    l10n::tr("serial.snippets.delete"),
                                 )
-                        }))
-                        .child(
-                            h_flex()
-                                .gap(px(6.))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .child(Input::new(&self.snippet_name).xsmall()),
-                                )
-                                .child(
-                                    Button::new("snip-save-btn")
-                                        .primary()
-                                        .small()
-                                        .label(l10n::tr("serial.snippets.save"))
-                                        .on_click(move |_, _, cx| {
-                                            let name = snip_name_ent.read(cx).value().to_string();
-                                            let input = snip_cmd_ent.read(cx).value().to_string();
-                                            if input.is_empty() {
-                                                return;
-                                            }
-                                            ws_add_snip.update(cx, |w, cx| {
-                                                let Some(p) = w.target(pid) else { return };
-                                                let command = SerialCommand {
-                                                    input,
-                                                    format: p.prefs.send_format,
-                                                    line_ending: p
-                                                        .prefs
-                                                        .line_ending
-                                                        .unwrap_or(SerialLineEnding::None),
-                                                };
-                                                w.add_snippet(
-                                                    SerialSnippet {
-                                                        id: Uuid::new_v4(),
-                                                        name: if name.trim().is_empty() {
-                                                            command.input.clone()
-                                                        } else {
-                                                            name
-                                                        },
-                                                        command,
+                                .xsmall()
+                                .on_click(ui::ws_click(
+                                    &self.ws,
+                                    move |w, cx| {
+                                        w.remove_snippet(snippet_uuid, cx);
+                                    },
+                                )),
+                            )
+                    }))
+                    .child(
+                        h_flex()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .child(Input::new(&self.snippet_name).xsmall()),
+                            )
+                            .child(
+                                Button::new("snip-save-btn")
+                                    .primary()
+                                    .small()
+                                    .label(l10n::tr("serial.snippets.save"))
+                                    .on_click(move |_, _, cx| {
+                                        let name = snip_name_ent.read(cx).value().to_string();
+                                        let input = snip_cmd_ent.read(cx).value().to_string();
+                                        if input.is_empty() {
+                                            return;
+                                        }
+                                        ws_add_snip.update(cx, |w, cx| {
+                                            let Some(p) = w.target(pid) else { return };
+                                            let command = SerialCommand {
+                                                input,
+                                                format: p.prefs.send_format,
+                                                line_ending: p
+                                                    .prefs
+                                                    .line_ending
+                                                    .unwrap_or(SerialLineEnding::None),
+                                            };
+                                            w.add_snippet(
+                                                SerialSnippet {
+                                                    id: Uuid::new_v4(),
+                                                    name: if name.trim().is_empty() {
+                                                        command.input.clone()
+                                                    } else {
+                                                        name
                                                     },
-                                                    cx,
-                                                );
-                                            });
-                                        }),
-                                ),
-                        ),
-                )
+                                                    command,
+                                                },
+                                                cx,
+                                            );
+                                        });
+                                    }),
+                            ),
+                    );
+                if snippets_animating {
+                    d.child(
+                        div()
+                            .w_full()
+                            .max_h(px(172. * snippets_fraction))
+                            .overflow_hidden()
+                            .child(list_el),
+                    )
+                } else {
+                    d.child(list_el)
+                }
             })
             .child(
                 h_flex()
@@ -457,10 +475,11 @@ impl SerialComposer {
         let ws_cfg = self.ws.clone();
         h_flex()
             .items_center()
-            .gap(px(3.))
+            .gap(px(4.))
             .flex_shrink_0()
             .child(
                 ui::compact_dropdown_button("serial-port-btn", port_label)
+                    .xsmall()
                     .tooltip(l10n::tr("help.selectMonitorSerial"))
                     .dropdown_menu_with_anchor(Anchor::TopLeft, move |mut m, _, cx| {
                         let w = ws_port.read(cx);
@@ -506,6 +525,7 @@ impl SerialComposer {
                         framing(serial_cfg.parity, serial_cfg.stop_bits)
                     ),
                 )
+                .xsmall()
                 .tooltip(l10n::tr("help.framingDisconnected"))
                 .dropdown_menu(move |m, window, cx| {
                     m.submenu(l10n::tr("quickbar.framing.baud"), window, cx, {
@@ -571,7 +591,7 @@ impl SerialComposer {
                 Button::new("serial-connect-btn")
                     .when_some(conflict, Button::tooltip)
                     .disabled(unavailable || (!connected && !port_available))
-                    .small()
+                    .xsmall()
                     .map(|btn| {
                         if connected {
                             btn.danger().outline()
