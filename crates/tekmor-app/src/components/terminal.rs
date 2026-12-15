@@ -16,16 +16,19 @@ use alacritty_terminal::vte::ansi::{Color as TermColor, NamedColor};
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
+use gpui_kit::component::scroll::{ScrollableElement as _, ScrollbarHandle};
 use gpui_kit::component::separator::Separator;
 use gpui_kit::component::{ActiveTheme, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::{
-    App, ClipboardItem, Context, Entity, FocusHandle, FontStyle, FontWeight, HighlightStyle, Hsla,
-    IntoElement, KeyDownEvent, MouseButton, Render, Rgba, StyledText, Window, canvas,
-    combine_highlights, div, prelude::*, px,
+    App, Bounds, ClipboardItem, Context, Entity, FocusHandle, FontStyle, FontWeight,
+    HighlightStyle, Hsla, IntoElement, KeyDownEvent, MouseButton, Pixels, Point, Render, Rgba,
+    Size, StyledText, Window, canvas, combine_highlights, div, point, prelude::*, px, size,
 };
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use tekmor_core::l10n;
 use tekmor_workbench::search::{SearchOptions, TextSearchMatch, TextSearchResults};
@@ -87,6 +90,84 @@ enum TerminalEvent {
     Exited(i32),
 }
 
+#[derive(Default)]
+struct TerminalScrollState {
+    bounds: Bounds<Pixels>,
+    line_height: f32,
+    term: Option<Arc<FairMutex<Term<TerminalListener>>>>,
+}
+
+#[derive(Clone, Default)]
+struct TerminalScrollHandle {
+    state: Rc<RefCell<TerminalScrollState>>,
+}
+
+impl TerminalScrollHandle {
+    fn set_term(&self, term: Option<Arc<FairMutex<Term<TerminalListener>>>>) {
+        self.state.borrow_mut().term = term;
+    }
+
+    fn set_line_height(&self, line_height: f32) {
+        self.state.borrow_mut().line_height = line_height.max(1.0);
+    }
+
+    fn set_bounds(&self, bounds: Bounds<Pixels>) {
+        self.state.borrow_mut().bounds = bounds;
+    }
+}
+
+impl ScrollbarHandle for TerminalScrollHandle {
+    fn viewport_bounds(&self) -> Bounds<Pixels> {
+        self.state.borrow().bounds
+    }
+
+    fn offset(&self) -> Point<Pixels> {
+        let state = self.state.borrow();
+        let Some(ref term) = state.term else {
+            return Point::default();
+        };
+        let scrolled_from_top = {
+            let guard = term.lock();
+            let lines = guard
+                .grid()
+                .history_size()
+                .saturating_sub(guard.grid().display_offset());
+            drop(guard);
+            lines
+        };
+        point(px(0.), -px(scrolled_from_top as f32 * state.line_height))
+    }
+
+    fn set_offset(&self, offset: Point<Pixels>) {
+        let state = self.state.borrow();
+        let Some(ref term) = state.term else {
+            return;
+        };
+        let line_height = state.line_height.max(1.0);
+        let mut guard = term.lock();
+        let grid = guard.grid();
+        let history = grid.history_size();
+        let scrolled_from_top = ((-f32::from(offset.y)).max(0.0) / line_height).round() as usize;
+        let target_offset = history.saturating_sub(scrolled_from_top).min(history);
+        let delta = target_offset as i32 - grid.display_offset() as i32;
+        if delta != 0 {
+            guard.scroll_display(Scroll::Delta(delta));
+        }
+    }
+
+    fn content_size(&self) -> Size<Pixels> {
+        let state = self.state.borrow();
+        let history = state
+            .term
+            .as_ref()
+            .map_or(0, |term| term.lock().grid().history_size());
+        size(
+            state.bounds.size.width,
+            state.bounds.size.height + px(history as f32 * state.line_height),
+        )
+    }
+}
+
 pub struct ProjectTerminalView {
     project_id: Uuid,
     ws: Entity<Workspace>,
@@ -99,6 +180,7 @@ pub struct ProjectTerminalView {
     search_results: TextSearchResults,
     selected_match: Option<TextSearchMatch>,
     error_message: Option<String>,
+    scroll_handle: TerminalScrollHandle,
     focus_handle: FocusHandle,
 }
 
@@ -134,6 +216,7 @@ impl ProjectTerminalView {
             search_results: TextSearchResults::default(),
             selected_match: None,
             error_message: None,
+            scroll_handle: TerminalScrollHandle::default(),
             focus_handle,
         }
     }
@@ -236,7 +319,7 @@ impl ProjectTerminalView {
                         div()
                             .id("term-snap-scroll")
                             .max_h(px(340.))
-                            .overflow_y_scroll()
+                            .overflow_y_scrollbar()
                             .p(px(8.))
                             .rounded(px(5.))
                             .border_1()
@@ -318,6 +401,7 @@ impl ProjectTerminalView {
         });
         self.handle = None;
         self.pty = None;
+        self.scroll_handle.set_term(None);
         self.error_message = None;
         let (dir, cube) = match self.resolve_shell_target(cx) {
             Ok(target) => target,
@@ -454,6 +538,7 @@ impl ProjectTerminalView {
         })
         .detach();
 
+        self.scroll_handle.set_term(Some(term.clone()));
         self.pty = Some(ActivePty {
             term,
             sender,
@@ -508,7 +593,7 @@ impl ProjectTerminalView {
         };
         let cell_w = (font_px * 0.62).max(6.0);
         let cell_h = (font_px * 1.4).ceil().max(12.0);
-        let next_cols = ((avail_w - 16.0) / cell_w).floor().max(24.0) as usize;
+        let next_cols = ((avail_w - 22.0) / cell_w).floor().max(24.0) as usize;
         let next_rows = ((avail_h - 16.0) / cell_h).floor().max(6.0) as usize;
         if next_cols != pty.cols || next_rows != pty.rows {
             pty.cols = next_cols;
@@ -865,6 +950,7 @@ impl Render for ProjectTerminalView {
         let font_size = self.ws.read(cx).store.data().terminal_font_size;
         let minimum_contrast = self.ws.read(cx).store.data().terminal_minimum_contrast;
         let line_height = (font_size * 1.4).ceil();
+        self.scroll_handle.set_line_height(line_height);
         if self.pty.is_none() && self.error_message.is_none() && self.handle.is_none() {
             cx.on_next_frame(window, |view, window, cx| {
                 if view.pty.is_none() && view.error_message.is_none() && view.handle.is_none() {
@@ -1074,6 +1160,7 @@ impl Render for ProjectTerminalView {
                             move |bounds, _, cx| {
                                 let _ = size_owner.update(cx, |view, cx| {
                                     let previous = view.pty.as_ref().map(|p| (p.cols, p.rows));
+                                    view.scroll_handle.set_bounds(bounds);
                                     view.ensure_grid_size(
                                         bounds.size.width.into(),
                                         bounds.size.height.into(),
@@ -1114,7 +1201,8 @@ impl Render for ProjectTerminalView {
                                         .with_highlights(combine_highlights(hl, [])),
                                     )
                             }),
-                    ),
+                    )
+                    .vertical_scrollbar(&self.scroll_handle),
             )
     }
 }
