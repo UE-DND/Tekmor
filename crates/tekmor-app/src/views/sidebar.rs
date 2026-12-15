@@ -294,12 +294,12 @@ fn sidebar_row(
         .cursor_pointer()
         .when(selected, |d| {
             d.bg(if highlighted {
-                crate::theme::hex(0x00_78_EF)
+                cx.theme().sidebar_primary
             } else {
                 cx.theme().sidebar_accent
             })
             .text_color(if highlighted {
-                gpui_kit::white()
+                cx.theme().sidebar_primary_foreground
             } else {
                 cx.theme().foreground
             })
@@ -316,7 +316,7 @@ fn sidebar_row(
                 .items_center()
                 .gap(px(8.))
                 .child(icon(icon_name).size(px(18.)).text_color(if highlighted {
-                    gpui_kit::white()
+                    cx.theme().sidebar_primary_foreground
                 } else if project {
                     cx.theme().foreground
                 } else {

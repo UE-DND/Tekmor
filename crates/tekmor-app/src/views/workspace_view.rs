@@ -422,7 +422,7 @@ impl Render for WorkspaceView {
             .text_size(type_scale::BODY)
             .bg(cx.theme().sidebar)
             .text_color(cx.theme().foreground)
-            .child(title_bar::render(window, cx))
+            .child(title_bar::render(cx))
             .child(
                 div().flex_1().overflow_hidden().child(
                     h_resizable("main-split-layout")

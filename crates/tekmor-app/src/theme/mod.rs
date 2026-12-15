@@ -214,8 +214,8 @@ fn build_theme_color(is_dark: bool) -> ThemeColor {
     c.sidebar_border = border;
     c.sidebar_accent = if is_dark { hex(0x44_44_45) } else { elevated };
     c.sidebar_accent_foreground = ink;
-    c.sidebar_primary = primary;
-    c.sidebar_primary_foreground = on_primary;
+    c.sidebar_primary = hex(0x00_78_EF);
+    c.sidebar_primary_foreground = white;
 
     c.title_bar = canvas;
     c.title_bar_border = border;
