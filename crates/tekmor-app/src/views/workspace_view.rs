@@ -1,3 +1,4 @@
+use super::PanelAnimation;
 use crate::preferences::{Page, PreferencesStore};
 use crate::theme::type_scale;
 use crate::theme::{self, CalloutKind, ui_font_family};
@@ -12,7 +13,8 @@ use gpui_kit::component::dialog::{DialogFooter, DialogId};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::separator::Separator;
 use gpui_kit::component::{
-    ActiveTheme, Sizable as _, WindowExt as _, h_resizable, resizable_panel, v_flex,
+    ActiveTheme, ResizableState, Sizable as _, WindowExt as _, h_flex, h_resizable,
+    resizable_panel, v_flex,
 };
 use gpui_kit::{
     AnyElement, App, Context, Div, Entity, FocusHandle, IntoElement, Render, Subscription,
@@ -35,6 +37,8 @@ pub struct WorkspaceView {
     ob_dialog_id: Option<DialogId>,
     tc_dialog_id: Option<DialogId>,
     last_notice_seq: u64,
+    sidebar_animation: PanelAnimation,
+    sidebar_split: Entity<ResizableState>,
     focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -81,6 +85,9 @@ impl WorkspaceView {
             this.sync_overlays(window, cx);
         });
 
+        let sidebar_visible = workspace.read(cx).store.data().sidebar_visible;
+        let sidebar_split = cx.new(|_| ResizableState::default());
+
         Self {
             flash: cx.new(|cx| WorkbenchView::new(Target::Flash, workspace.clone(), window, cx)),
             serial: cx.new(|cx| WorkbenchView::new(Target::Serial, workspace.clone(), window, cx)),
@@ -92,6 +99,8 @@ impl WorkspaceView {
             ob_dialog_id: None,
             tc_dialog_id: None,
             last_notice_seq: 0,
+            sidebar_animation: PanelAnimation::new(sidebar_visible),
+            sidebar_split,
             focus_handle,
             _subscriptions: vec![sub_ws, sub_app],
         }
@@ -221,6 +230,9 @@ impl WorkspaceView {
         }))
         .on_action(cx.listener(|v, _: &commands::StopWorkflow, _, cx| {
             v.workspace.update(cx, Workspace::stop_active_task);
+        }))
+        .on_action(cx.listener(|v, _: &commands::ToggleSidebar, _, cx| {
+            v.workspace.update(cx, Workspace::toggle_sidebar);
         }))
         .on_action(cx.listener(|v, _: &commands::OpenSettings, _, cx| {
             v.workspace.update(cx, |w, cx| {
@@ -409,32 +421,64 @@ impl Render for WorkspaceView {
             }
         };
 
+        let sidebar_visible = self.workspace.read(cx).store.data().sidebar_visible;
+        let sidebar_fraction = self.sidebar_animation.fraction(sidebar_visible, window, cx);
         let ws = self.workspace.read(cx);
+        let sidebar_width = ws.store.data().sidebar_width;
         let content = div()
             .id("main-detail")
             .test_support()
             .size_full()
             .overflow_hidden()
             .child(content);
+        let body: AnyElement = if sidebar_visible || self.sidebar_animation.transition.is_some() {
+            let side_el = sidebar::render_sidebar(ws, &ws_entity, cx);
+            if self.sidebar_animation.transition.is_some() {
+                h_flex()
+                    .size_full()
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .w(px(sidebar_width * sidebar_fraction))
+                            .h_full()
+                            .overflow_hidden()
+                            .child(div().w(px(sidebar_width)).h_full().child(side_el)),
+                    )
+                    .child(div().flex_1().h_full().overflow_hidden().child(content))
+                    .into_any_element()
+            } else {
+                let owner = self.workspace.clone();
+                h_resizable("main-split-layout")
+                    .on_resize(move |state, _, cx| {
+                        if let Some(width) = state.read(cx).sizes().first().copied() {
+                            owner.update(cx, |w, _| {
+                                w.store.data_mut().sidebar_width =
+                                    f32::from(width).clamp(204., 340.);
+                                w.save_preferences();
+                            });
+                        }
+                    })
+                    .with_state(&self.sidebar_split)
+                    .child(
+                        resizable_panel()
+                            .size(px(sidebar_width))
+                            .size_range(px(204.)..px(340.))
+                            .child(side_el),
+                    )
+                    .child(resizable_panel().child(content))
+                    .into_any_element()
+            }
+        } else {
+            content.into_any_element()
+        };
         let root = root
             .size_full()
             .font_family(ui_font_family())
             .text_size(type_scale::BODY)
             .bg(cx.theme().sidebar)
             .text_color(cx.theme().foreground)
-            .child(title_bar::render(cx))
-            .child(
-                div().flex_1().overflow_hidden().child(
-                    h_resizable("main-split-layout")
-                        .child(
-                            resizable_panel()
-                                .size(px(260.))
-                                .size_range(px(204.)..px(340.))
-                                .child(sidebar::render_sidebar(ws, &ws_entity, cx)),
-                        )
-                        .child(resizable_panel().child(content)),
-                ),
-            )
+            .child(title_bar::render(sidebar_visible, &ws_entity, cx))
+            .child(div().flex_1().overflow_hidden().child(body))
             .child(status_bar::render_status_bar(ws, &ws_entity, cx));
 
         Self::bind_actions(root, cx)

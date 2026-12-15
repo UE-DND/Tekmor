@@ -77,6 +77,7 @@ fn main() {
             };
             l10n::set_language(store.data().language);
             theme::sync_component_locale(store.data().language);
+            workspace::commands::register_menus(cx);
             theme::apply_theme(store.data().appearance, store.data().text_scale, None, cx);
 
             let mut options = TitleBar::window_options();

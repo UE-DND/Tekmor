@@ -56,6 +56,10 @@ pub enum ProjectSort {
     Recent,
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "persisted independent user preference flags"
+)]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SettingsData {
@@ -67,6 +71,8 @@ pub struct SettingsData {
     pub serial_preferences: ProjectPreferences,
     pub last_page: Option<Page>,
     pub workbench_layout: WorkbenchLayout,
+    pub sidebar_visible: bool,
+    pub sidebar_width: f32,
     pub inspector_visible: bool,
     pub inspector_width: f32,
     pub console_font_size: f32,
@@ -94,6 +100,8 @@ impl Default for SettingsData {
             serial_preferences: ProjectPreferences::default(),
             last_page: None,
             workbench_layout: WorkbenchLayout::default(),
+            sidebar_visible: true,
+            sidebar_width: 260.0,
             inspector_visible: false,
             inspector_width: 296.0,
             console_font_size: type_scale::MONO_PX,
@@ -135,6 +143,7 @@ impl PreferencesStore {
                     || !(8.0..=40.0).contains(&parsed.console_font_size)
                     || !(8.0..=40.0).contains(&parsed.terminal_font_size)
                     || !(0.0..=106.0).contains(&parsed.terminal_minimum_contrast)
+                    || !(204.0..=340.0).contains(&parsed.sidebar_width)
                     || !(240.0..=400.0).contains(&parsed.inspector_width)
                     || parsed
                         .projects

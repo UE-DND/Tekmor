@@ -876,6 +876,7 @@ impl Workspace {
         self.store.data_mut().language = lang;
         l10n::set_language(lang);
         theme::sync_component_locale(lang);
+        commands::register_menus(cx);
         self.save_preferences();
         cx.notify();
     }

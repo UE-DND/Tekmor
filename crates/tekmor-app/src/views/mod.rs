@@ -35,6 +35,11 @@ impl PanelAnimation {
         window: &mut Window,
         cx: &Context<'_, T>,
     ) -> f32 {
+        if cx.reduce_motion() {
+            self.visible = visible;
+            self.transition = None;
+            return f32::from(visible);
+        }
         let now = Instant::now();
         let target = f32::from(self.visible);
         let mut fraction = target;

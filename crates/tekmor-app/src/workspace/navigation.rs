@@ -1,6 +1,12 @@
 use super::{ConsoleKind, ConsolePane, Context, Page, ProjectState, Target, Workspace, output};
 
 impl Workspace {
+    pub fn toggle_sidebar(&mut self, cx: &mut Context<'_, Self>) {
+        self.store.data_mut().sidebar_visible.toggle();
+        self.save_preferences();
+        cx.notify();
+    }
+
     pub fn toggle_inspector(&mut self, cx: &mut Context<'_, Self>) {
         if !matches!(self.active_page, Page::Project(_)) {
             return;
