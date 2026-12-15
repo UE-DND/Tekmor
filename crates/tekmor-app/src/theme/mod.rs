@@ -36,6 +36,7 @@ icon_assets!(
         Hammer,
         Link,
         Package,
+        Regex,
         RotateCcw,
         Send,
         Share,
@@ -43,6 +44,7 @@ icon_assets!(
         Unlink,
         Upload,
         Usb,
+        WholeWord,
         Wrench,
     ]
 );
