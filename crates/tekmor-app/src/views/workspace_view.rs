@@ -215,24 +215,9 @@ impl WorkspaceView {
         created
     }
 
-    fn step_console_match(&self, forward: bool, cx: &mut App) {
-        self.workspace.update(cx, |w, cx| {
-            if let Some(tab) = w.active_tab_mut() {
-                tab.step_match(forward);
-                cx.notify();
-            }
-        });
-    }
-
     fn bind_actions(this: Div, cx: &Context<'_, Self>) -> Div {
         this.on_action(cx.listener(|v, _: &commands::OpenProject, _, cx| {
             Workspace::choose_path(&v.workspace, true, cx, Workspace::add_project);
-        }))
-        .on_action(cx.listener(|v, _: &commands::FindNextMatch, _, cx| {
-            v.step_console_match(true, cx);
-        }))
-        .on_action(cx.listener(|v, _: &commands::FindPrevMatch, _, cx| {
-            v.step_console_match(false, cx);
         }))
         .on_action(cx.listener(|v, _: &commands::StopWorkflow, _, cx| {
             v.workspace.update(cx, Workspace::stop_active_task);
@@ -761,5 +746,161 @@ mod tests {
             std::fs::read_to_string(project.join("CMakePresets.json")).unwrap(),
             presets
         );
+    }
+
+    #[gpui_kit::test]
+    fn console_find_bar_supports_options_history_navigation_and_focus_restoration(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::preferences::Page;
+        use tekmor_workbench::console_buffer::LineKind;
+
+        let root = std::env::temp_dir().join(format!("tekmor-find-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let _cleanup =
+            std::mem::DropGuard::new(root.clone(), |dir| std::fs::remove_dir_all(dir).unwrap());
+        let (handle, owner) = open_workspace(cx, root.join("settings.json"));
+
+        #[cfg(target_os = "windows")]
+        let (find_key, next_key, prev_key) = ("ctrl-f", "ctrl-g", "ctrl-shift-g");
+        #[cfg(target_os = "macos")]
+        let (find_key, next_key, prev_key) = ("cmd-f", "cmd-g", "cmd-shift-g");
+
+        cx.update_window(handle.into(), |_, window, cx| {
+            owner.update(cx, |w, cx| {
+                w.flash
+                    .output
+                    .append_direct("err one\nerror two\nERR three", LineKind::Info);
+                w.navigate(Page::Flash, cx);
+            });
+            window.render_frame(cx);
+        })
+        .unwrap();
+
+        cx.simulate_keystrokes(handle.into(), find_key);
+        cx.run_until_parked();
+
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(owner.read(cx).flash.output.find_open);
+            assert_eq!(window.find("find-input").focused(), Some(true));
+            window.input("err", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let out = &owner.read(cx).flash.output;
+            assert_eq!(out.search_results.matches.len(), 3);
+            assert_eq!(out.search_results.index_of(out.selected_match.as_ref()), 1);
+
+            window.click("find-case-btn", cx);
+            window.render_frame(cx);
+            assert_eq!(owner.read(cx).flash.output.search_results.matches.len(), 2);
+
+            window.click("find-word-btn", cx);
+            window.render_frame(cx);
+            assert_eq!(owner.read(cx).flash.output.search_results.matches.len(), 1);
+
+            window.click("find-case-btn", cx);
+            window.click("find-word-btn", cx);
+            window.render_frame(cx);
+            assert_eq!(owner.read(cx).flash.output.search_results.matches.len(), 3);
+
+            window.press("enter", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let out = &owner.read(cx).flash.output;
+            assert_eq!(out.search_results.index_of(out.selected_match.as_ref()), 2);
+
+            window.press("shift-enter", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+
+        cx.update(|cx| {
+            let out = &owner.read(cx).flash.output;
+            assert_eq!(out.search_results.index_of(out.selected_match.as_ref()), 1);
+        });
+
+        cx.simulate_keystrokes(handle.into(), next_key);
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let out = &owner.read(cx).flash.output;
+            assert_eq!(out.search_results.index_of(out.selected_match.as_ref()), 2);
+        });
+
+        cx.simulate_keystrokes(handle.into(), prev_key);
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let out = &owner.read(cx).flash.output;
+            assert_eq!(out.search_results.index_of(out.selected_match.as_ref()), 1);
+        });
+
+        // Re-invoking Ctrl+F selects existing text so typing overwrites it.
+        cx.simulate_keystrokes(handle.into(), find_key);
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.input("two", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let out = &owner.read(cx).flash.output;
+            assert_eq!(out.search_query, "two");
+            assert_eq!(out.search_results.matches.len(), 1);
+
+            // Up recalls previous submitted query; Down restores draft.
+            window.press("up", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(owner.read(cx).flash.output.search_query, "err");
+
+            window.press("down", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(owner.read(cx).flash.output.search_query, "two");
+
+            // Invalid regex surfaces error without panicking.
+            window.click("find-regex-btn", cx);
+            window.press("secondary-a", cx);
+            window.input("[bad", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let out = &owner.read(cx).flash.output;
+            assert!(out.search_error.is_some());
+            assert_eq!(out.search_results.matches, []);
+
+            // Escape closes find bar and restores focus out of find input.
+            window.press("escape", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(!owner.read(cx).flash.output.find_open);
+            assert!(window.try_find("find-input").is_none());
+        })
+        .unwrap();
     }
 }

@@ -1,4 +1,4 @@
-use crate::components::console_find_bar::ConsoleFindBar;
+use crate::components::console_find_bar::{ConsoleFindBar, FindTarget};
 use crate::theme::type_scale;
 use crate::theme::{FIND_CURRENT, FIND_HIGHLIGHT, hexa, icon, mono_font_family};
 use crate::ui;
@@ -30,8 +30,9 @@ pub struct ConsoleViewport {
     ws: Entity<Workspace>,
     scroll_handle: VirtualListScrollHandle,
     find_bar: Entity<ConsoleFindBar>,
+    focus_handle: FocusHandle,
     last_line_count: usize,
-    last_jump: Option<usize>,
+    last_nav_seq: u64,
     following: bool,
     prev_metrics: Option<ScrollMetrics>,
     _sub: Subscription,
@@ -75,7 +76,16 @@ impl ConsoleViewport {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
-        let find_bar = cx.new(|cx| ConsoleFindBar::new(kind, target, ws.clone(), window, cx));
+        let focus_handle = cx.focus_handle();
+        let find_bar = cx.new(|cx| {
+            ConsoleFindBar::new(
+                FindTarget::Console { kind, target },
+                ws.clone(),
+                focus_handle.clone(),
+                window,
+                cx,
+            )
+        });
         let sub = cx.observe(&ws, |this, _, cx| {
             this.sync_scroll_on_update(cx);
             cx.notify();
@@ -86,20 +96,22 @@ impl ConsoleViewport {
             ws,
             scroll_handle: VirtualListScrollHandle::new(),
             find_bar,
+            focus_handle,
             last_line_count: 0,
-            last_jump: None,
+            last_nav_seq: 0,
             following: false,
             prev_metrics: None,
             _sub: sub,
         }
     }
 
-    pub fn find_focus_handle(&self, cx: &App) -> FocusHandle {
-        self.find_bar.read(cx).focus_handle(cx)
+    pub fn focus_find(&self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.find_bar
+            .update(cx, |bar, cx| bar.focus_and_select(window, cx));
     }
 
     fn sync_scroll_on_update(&mut self, cx: &mut App) {
-        let (count, auto_follow, jump_row) = {
+        let (count, auto_follow, jump_row, match_nav_seq) = {
             let w = self.ws.read(cx);
             let Some(t) = self.get_tab(w) else { return };
             let (rows, gap) = t.buffer.raw_rows();
@@ -113,6 +125,7 @@ impl ConsoleViewport {
                 jump_row
                     .filter(|_| t.find_open)
                     .map(|x| x + usize::from(gap)),
+                t.match_nav_seq,
             )
         };
 
@@ -148,12 +161,12 @@ impl ConsoleViewport {
         if auto_follow && count > 0 && (count != self.last_line_count || !self.following) {
             self.scroll_handle.scroll_to_bottom();
         } else if let Some(pos) = jump_row
-            && self.last_jump != jump_row
+            && self.last_nav_seq != match_nav_seq
         {
             self.scroll_handle
                 .scroll_to_item(pos, ScrollStrategy::Center);
         }
-        self.last_jump = jump_row;
+        self.last_nav_seq = match_nav_seq;
         self.following = auto_follow;
         self.last_line_count = count;
     }
@@ -231,24 +244,36 @@ fn build_line_highlights(
     }
 
     for m in matches {
-        if m.line_id == line.id && m.field == MatchField::Text {
-            let start = prefix_len + m.range.start;
-            let end = (prefix_len + m.range.end).min(prefix_len + line.text.len());
-            if end > start {
-                let is_curr = selected == Some(m);
-                let bg = hexa(if is_curr {
-                    FIND_CURRENT
-                } else {
-                    FIND_HIGHLIGHT
-                });
-                highlights.push((
-                    start..end,
-                    HighlightStyle {
-                        background_color: Some(bg),
-                        ..Default::default()
-                    },
-                ));
-            }
+        if m.line_id != line.id {
+            continue;
+        }
+        let (start, end) = match m.field {
+            MatchField::Timestamp => (
+                m.range.start,
+                m.range
+                    .end
+                    .min(line.timestamp.as_ref().map_or(0, String::len))
+                    .min(prefix_len),
+            ),
+            MatchField::Text => (
+                prefix_len + m.range.start,
+                (prefix_len + m.range.end).min(prefix_len + line.text.len()),
+            ),
+        };
+        if end > start {
+            let is_curr = selected == Some(m);
+            let bg = hexa(if is_curr {
+                FIND_CURRENT
+            } else {
+                FIND_HIGHLIGHT
+            });
+            highlights.push((
+                start..end,
+                HighlightStyle {
+                    background_color: Some(bg),
+                    ..Default::default()
+                },
+            ));
         }
     }
 
@@ -317,6 +342,7 @@ impl Render for ConsoleViewport {
         let pid_jump = self.target;
         let scroll_owner = cx.weak_entity();
         v_flex()
+            .track_focus(&self.focus_handle)
             .on_scroll(move |_, window, _| {
                 let weak = scroll_owner.clone();
                 window.on_next_frame(move |_, cx| {
@@ -446,11 +472,19 @@ impl Render for ConsoleViewport {
                                                 String::new()
                                             };
                                             let full = format!("{ts_prefix}{}", line.text);
+                                            let (matches, selected) = if tab.find_open {
+                                                (
+                                                    tab.search_results.matches.as_slice(),
+                                                    tab.selected_match.as_ref(),
+                                                )
+                                            } else {
+                                                (&[][..], None)
+                                            };
                                             let highlights = build_line_highlights(
                                                 line,
                                                 ts_prefix.len(),
-                                                &tab.search_results.matches,
-                                                tab.selected_match.as_ref(),
+                                                matches,
+                                                selected,
                                                 cx,
                                             );
                                             let diag =

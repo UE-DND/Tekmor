@@ -7,7 +7,9 @@ use crate::workspace::output::ConsoleKind;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::separator::Separator;
-use gpui_kit::component::{ActiveTheme, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme, Selectable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
+};
 use gpui_kit::{
     App, ClipboardItem, Context, Entity, IntoElement, Render, Window, div, prelude::*, px,
 };
@@ -27,9 +29,28 @@ impl ToolLogView {
     ) -> gpui_kit::Div {
         use crate::workspace::commands;
         let find = view.clone();
+        let next = ws.clone();
+        let prev = ws.clone();
         let clear = ws.clone();
+        let step = |ws: &Entity<Workspace>, forward: bool, cx: &mut App| {
+            ws.update(cx, |w, cx| {
+                if w.tool_log.find_open || !w.tool_log.search_query.is_empty() {
+                    if !w.tool_log.find_open {
+                        w.tool_log.open_find(false);
+                    }
+                    w.tool_log.step_match(forward);
+                    cx.notify();
+                }
+            });
+        };
         root.on_action(move |_: &commands::FindInConsole, window, cx| {
             find.update(cx, |log, cx| log.find(false, window, cx));
+        })
+        .on_action(move |_: &commands::FindNextMatch, _, cx| {
+            step(&next, true, cx);
+        })
+        .on_action(move |_: &commands::FindPrevMatch, _, cx| {
+            step(&prev, false, cx);
         })
         .on_action(move |_: &commands::ClearActiveConsole, _, cx| {
             clear.update(cx, |w, cx| {
@@ -40,15 +61,13 @@ impl ToolLogView {
     }
     fn find(&self, toggle: bool, window: &mut Window, cx: &mut App) {
         let open = self.ws.update(cx, |w, cx| {
-            w.tool_log.find_open = !toggle || !w.tool_log.find_open;
+            let open = w.tool_log.open_find(toggle);
             cx.notify();
-            w.tool_log.find_open
+            open
         });
         if open {
             self.console
-                .read(cx)
-                .find_focus_handle(cx)
-                .focus(window, cx);
+                .update(cx, |view, cx| view.focus_find(window, cx));
         }
     }
 
@@ -62,6 +81,7 @@ impl ToolLogView {
 impl Render for ToolLogView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let ws_copy = self.ws.clone();
+        let find_open = self.ws.read(cx).tool_log.find_open;
         let this = cx.entity();
 
         v_flex()
@@ -93,6 +113,8 @@ impl Render for ToolLogView {
                                     l10n::tr("action.searchActiveConsole"),
                                 )
                                 .small()
+                                .selected(find_open)
+                                .toggled(find_open)
                                 .on_click(move |_, window, cx| {
                                     this.update(cx, |v, cx| v.find(true, window, cx));
                                 }),

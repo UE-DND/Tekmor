@@ -4,7 +4,7 @@ use tekmor_workbench::auto_follow::ScrollMetrics;
 use tekmor_workbench::console_buffer::{ConsoleBuffer, ConsoleInbox, ConsoleMode, LineKind};
 use tekmor_workbench::diagnostic::BuildDiagnosticLocation;
 use tekmor_workbench::layout::ConsolePane;
-use tekmor_workbench::search::{ConsoleSearchMatch, ConsoleSearchResults};
+use tekmor_workbench::search::{ConsoleSearchMatch, ConsoleSearchResults, SearchOptions};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ConsoleKind {
@@ -30,8 +30,11 @@ pub struct ConsoleTabState {
     pub auto_follow: bool,
     pub find_open: bool,
     pub search_query: String,
+    pub search_options: SearchOptions,
+    pub search_error: Option<String>,
     pub search_results: ConsoleSearchResults,
     pub selected_match: Option<ConsoleSearchMatch>,
+    pub match_nav_seq: u64,
     pub show_timestamps: bool,
 }
 
@@ -44,8 +47,11 @@ impl ConsoleTabState {
             auto_follow: true,
             find_open: false,
             search_query: String::new(),
+            search_options: SearchOptions::default(),
+            search_error: None,
             search_results: ConsoleSearchResults::default(),
             selected_match: None,
+            match_nav_seq: 0,
             show_timestamps: false,
         }
     }
@@ -92,17 +98,52 @@ impl ConsoleTabState {
         self.auto_follow = true;
     }
 
+    pub const fn open_find(&mut self, toggle: bool) -> bool {
+        self.find_open = !toggle || !self.find_open;
+        if self.find_open && self.selected_match.is_some() {
+            self.match_nav_seq = self.match_nav_seq.wrapping_add(1);
+        }
+        self.find_open
+    }
+
+    pub const fn close_find(&mut self) {
+        self.find_open = false;
+    }
+
     pub fn set_query(&mut self, query: String) {
+        if self.search_query == query {
+            return;
+        }
         self.search_query = query;
         if !self.search_query.is_empty() {
             self.auto_follow = false;
         }
         self.refresh_search();
+        if self.selected_match.is_some() {
+            self.match_nav_seq = self.match_nav_seq.wrapping_add(1);
+        }
+    }
+
+    pub fn set_search_options(&mut self, options: SearchOptions) {
+        if self.search_options == options {
+            return;
+        }
+        self.search_options = options;
+        self.refresh_search();
+        if self.selected_match.is_some() {
+            self.match_nav_seq = self.match_nav_seq.wrapping_add(1);
+        }
     }
 
     pub fn refresh_search(&mut self) {
         let lines = self.buffer.lines();
-        let next = ConsoleSearchResults::new(&lines, &self.search_query, self.show_timestamps);
+        let next = ConsoleSearchResults::with_options(
+            &lines,
+            &self.search_query,
+            self.search_options,
+            self.show_timestamps,
+        );
+        self.search_error.clone_from(&next.error);
         self.selected_match = next.current_match(self.selected_match.as_ref()).cloned();
         self.search_results = next;
     }
@@ -113,6 +154,7 @@ impl ConsoleTabState {
             .next_match(self.selected_match.as_ref(), !forward);
         if self.selected_match.is_some() {
             self.auto_follow = false;
+            self.match_nav_seq = self.match_nav_seq.wrapping_add(1);
         }
     }
 
@@ -166,5 +208,33 @@ mod tests {
         tab.clear();
         assert_eq!(index(&tab), 0);
         assert!(tab.auto_follow);
+    }
+
+    #[test]
+    fn same_line_match_navigation_and_options_update_seq_and_errors() {
+        let mut tab = ConsoleTabState::new(ConsoleMode::Build);
+        tab.append_stream("err Err\n");
+        tab.set_query("err".into());
+        let seq1 = tab.match_nav_seq;
+        assert_eq!(tab.search_results.matches.len(), 2);
+
+        tab.step_match(true);
+        assert!(tab.match_nav_seq > seq1);
+
+        tab.set_search_options(SearchOptions {
+            case_sensitive: true,
+            whole_word: false,
+            regex: false,
+        });
+        assert_eq!(tab.search_results.matches.len(), 1);
+
+        tab.set_search_options(SearchOptions {
+            case_sensitive: false,
+            whole_word: false,
+            regex: true,
+        });
+        tab.set_query("[unclosed".into());
+        assert!(tab.search_error.is_some());
+        assert_eq!(tab.search_results.matches, []);
     }
 }

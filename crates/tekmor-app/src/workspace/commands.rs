@@ -19,6 +19,10 @@ actions!(
         FindInConsole,
         FindNextMatch,
         FindPrevMatch,
+        ToggleSearchCaseSensitive,
+        ToggleSearchWholeWord,
+        ToggleSearchRegex,
+        CloseFindBar,
         ClearActiveConsole,
         OpenSettings,
         CloseWindow,
@@ -36,7 +40,22 @@ pub fn register_keybindings(cx: &mut App) {
         }};
     }
     #[cfg(target_os = "macos")]
-    cx.bind_keys([KeyBinding::new("cmd-w", CloseWindow, None)]);
+    cx.bind_keys([
+        KeyBinding::new("cmd-w", CloseWindow, None),
+        KeyBinding::new("cmd-alt-c", ToggleSearchCaseSensitive, Some("FindBar")),
+        KeyBinding::new("cmd-alt-w", ToggleSearchWholeWord, Some("FindBar")),
+        KeyBinding::new("cmd-alt-r", ToggleSearchRegex, Some("FindBar")),
+        KeyBinding::new("escape", CloseFindBar, Some("FindBar")),
+    ]);
+    #[cfg(target_os = "windows")]
+    cx.bind_keys([
+        KeyBinding::new("f3", FindNextMatch, None),
+        KeyBinding::new("shift-f3", FindPrevMatch, None),
+        KeyBinding::new("alt-c", ToggleSearchCaseSensitive, Some("FindBar")),
+        KeyBinding::new("alt-w", ToggleSearchWholeWord, Some("FindBar")),
+        KeyBinding::new("alt-r", ToggleSearchRegex, Some("FindBar")),
+        KeyBinding::new("escape", CloseFindBar, Some("FindBar")),
+    ]);
     bind!(
         "o" => OpenProject,
         "b" => BuildProject,

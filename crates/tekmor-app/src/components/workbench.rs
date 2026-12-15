@@ -8,7 +8,6 @@ use crate::workspace::Target;
 use crate::workspace::Workspace;
 use crate::workspace::output::ConsoleKind;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::Input;
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::separator::Separator;
 use gpui_kit::component::{
@@ -183,10 +182,22 @@ impl WorkbenchView {
     pub fn bind_actions(root: Div, view: &Entity<Self>) -> Div {
         use crate::workspace::commands;
         let find = view.clone();
+        let next = view.clone();
+        let prev = view.clone();
         let clear = view.clone();
         root.on_action(move |_: &commands::FindInConsole, window, cx| {
             find.update(cx, |wb, cx| {
                 wb.search_pane(wb.ws.read(cx).active_pane(), false, window, cx);
+            });
+        })
+        .on_action(move |_: &commands::FindNextMatch, window, cx| {
+            next.update(cx, |wb, cx| {
+                wb.step_pane_match(wb.ws.read(cx).active_pane(), true, window, cx);
+            });
+        })
+        .on_action(move |_: &commands::FindPrevMatch, window, cx| {
+            prev.update(cx, |wb, cx| {
+                wb.step_pane_match(wb.ws.read(cx).active_pane(), false, window, cx);
             });
         })
         .on_action(move |_: &commands::ClearActiveConsole, _, cx| {
@@ -214,16 +225,46 @@ impl WorkbenchView {
         let pid = self.target;
         let open = self.ws.update(cx, |w, cx| {
             let tab = w.console_tab_mut(kind, Some(pid))?;
-            tab.find_open = !toggle || !tab.find_open;
-            let open = tab.find_open;
+            let open = tab.open_find(toggle);
             cx.notify();
             Some(open)
         });
         if open == Some(true)
             && let Some(console) = console
         {
-            console.read(cx).find_focus_handle(cx).focus(window, cx);
+            console.update(cx, |view, cx| view.focus_find(window, cx));
         }
+    }
+
+    fn step_pane_match(&self, pane: ConsolePane, forward: bool, window: &mut Window, cx: &mut App) {
+        if pane == ConsolePane::Terminal {
+            if let Some(term) = &self.terminal {
+                term.update(cx, |term, cx| {
+                    if term.is_search_open() {
+                        term.step_match(forward, cx);
+                    } else if !term.search_query().is_empty() {
+                        term.find(false, window, cx);
+                        term.step_match(forward, cx);
+                    }
+                });
+            }
+            return;
+        }
+        let Some(kind) = ConsoleKind::from_pane(pane) else {
+            return;
+        };
+        let pid = self.target;
+        self.ws.update(cx, |w, cx| {
+            if let Some(tab) = w.console_tab_mut(kind, Some(pid))
+                && (tab.find_open || !tab.search_query.is_empty())
+            {
+                if !tab.find_open {
+                    tab.open_find(false);
+                }
+                tab.step_match(forward);
+                cx.notify();
+            }
+        });
     }
 
     fn clear_pane(&self, pane: ConsolePane, cx: &mut App) {
@@ -349,9 +390,9 @@ impl WorkbenchView {
                 } else {
                     ConsoleKind::Serial
                 };
-                let empty = ws
-                    .console_tab(kind, Some(self.target))
-                    .is_none_or(|t| t.buffer.transcript().is_empty());
+                let tab = ws.console_tab(kind, Some(self.target));
+                let empty = tab.is_none_or(|t| t.buffer.transcript().is_empty());
+                let find_open = tab.is_some_and(|t| t.find_open);
                 let pid = self.target;
                 let view = entity.clone();
                 let clear = entity.clone();
@@ -371,6 +412,8 @@ impl WorkbenchView {
                             l10n::tr("action.searchActiveConsole"),
                         )
                         .small()
+                        .selected(find_open)
+                        .toggled(find_open)
                         .on_click(move |_, window, cx| {
                             view.update(cx, |v, cx| v.search_pane(selected, true, window, cx));
                         }),
@@ -442,15 +485,10 @@ impl WorkbenchView {
                 };
                 let term = terminal.read(cx);
                 let search_open = term.is_search_open();
-                let search_input = term.search_input().clone();
                 let term_search = terminal.clone();
                 let term_output = terminal.clone();
                 let term_restart = terminal.clone();
 
-                if search_open {
-                    tools =
-                        tools.child(div().w(px(164.)).child(Input::new(&search_input).xsmall()));
-                }
                 tools = tools
                     .child(
                         ui::icon_button(

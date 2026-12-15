@@ -1,5 +1,6 @@
+use crate::components::console_find_bar::{ConsoleFindBar, FindSnapshot, FindTarget};
 use crate::theme::type_scale;
-use crate::theme::{FIND_HIGHLIGHT, hex, hexa, mono_font_family, palette};
+use crate::theme::{FIND_CURRENT, FIND_HIGHLIGHT, hex, hexa, mono_font_family, palette};
 use crate::workspace::Workspace;
 use crate::workspace::terminal_sessions::TerminalSessionHandle;
 use alacritty_terminal::Term;
@@ -15,19 +16,19 @@ use alacritty_terminal::vte::ansi::{Color as TermColor, NamedColor};
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
-use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::separator::Separator;
 use gpui_kit::component::{ActiveTheme, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::{
-    App, ClipboardItem, Context, Entity, FocusHandle, Focusable, FontStyle, FontWeight,
-    HighlightStyle, Hsla, IntoElement, KeyDownEvent, MouseButton, Render, Rgba, StyledText,
-    Subscription, Window, canvas, combine_highlights, div, prelude::*, px,
+    App, ClipboardItem, Context, Entity, FocusHandle, FontStyle, FontWeight, HighlightStyle, Hsla,
+    IntoElement, KeyDownEvent, MouseButton, Render, Rgba, StyledText, Window, canvas,
+    combine_highlights, div, prelude::*, px,
 };
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tekmor_core::l10n;
+use tekmor_workbench::search::{SearchOptions, TextSearchMatch, TextSearchResults};
 use uuid::Uuid;
 
 #[derive(Clone, Copy)]
@@ -91,12 +92,14 @@ pub struct ProjectTerminalView {
     ws: Entity<Workspace>,
     handle: Option<Arc<TerminalSessionHandle>>,
     pty: Option<ActivePty>,
+    find_bar: Entity<ConsoleFindBar>,
     search_open: bool,
-    search_input: Entity<InputState>,
     search_query: String,
+    search_options: SearchOptions,
+    search_results: TextSearchResults,
+    selected_match: Option<TextSearchMatch>,
     error_message: Option<String>,
     focus_handle: FocusHandle,
-    _sub_search: Subscription,
 }
 
 impl ProjectTerminalView {
@@ -106,27 +109,32 @@ impl ProjectTerminalView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
-        let search_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(l10n::tr("action.searchActiveConsole"))
-        });
-        let sub_search = cx.subscribe(&search_input, |this, input_ent, ev, cx| {
-            if matches!(ev, InputEvent::Change) {
-                this.search_query = input_ent.read(cx).value().to_string();
-                cx.notify();
-            }
-        });
         let focus_handle = cx.focus_handle().tab_stop(true);
+        let term_weak = cx.weak_entity();
+        let ws_find = ws.clone();
+        let return_focus = focus_handle.clone();
+        let find_bar = cx.new(|cx| {
+            ConsoleFindBar::new(
+                FindTarget::Terminal(term_weak),
+                ws_find,
+                return_focus,
+                window,
+                cx,
+            )
+        });
         Self {
             project_id,
             ws,
             handle: None,
             pty: None,
+            find_bar,
             search_open: false,
-            search_input,
             search_query: String::new(),
+            search_options: SearchOptions::default(),
+            search_results: TextSearchResults::default(),
+            selected_match: None,
             error_message: None,
             focus_handle,
-            _sub_search: sub_search,
         }
     }
 
@@ -134,8 +142,85 @@ impl ProjectTerminalView {
         self.search_open
     }
 
-    pub const fn search_input(&self) -> &Entity<InputState> {
-        &self.search_input
+    pub fn search_query(&self) -> &str {
+        &self.search_query
+    }
+
+    pub fn search_snapshot(&self) -> FindSnapshot {
+        FindSnapshot {
+            query: self.search_query.clone(),
+            options: self.search_options,
+            error: self.search_results.error.clone(),
+            total: self.search_results.matches.len(),
+            active_idx: self.search_results.index_of(self.selected_match.as_ref()),
+        }
+    }
+
+    pub fn set_search_query(&mut self, query: String, cx: &mut Context<'_, Self>) {
+        if self.search_query == query {
+            return;
+        }
+        self.search_query = query;
+        self.refresh_search(true);
+        cx.notify();
+    }
+
+    pub fn set_search_options(&mut self, options: SearchOptions, cx: &mut Context<'_, Self>) {
+        if self.search_options == options {
+            return;
+        }
+        self.search_options = options;
+        self.refresh_search(true);
+        cx.notify();
+    }
+
+    pub fn step_match(&mut self, forward: bool, cx: &mut Context<'_, Self>) {
+        self.selected_match = self
+            .search_results
+            .next_match(self.selected_match.as_ref(), !forward);
+        self.scroll_to_selected_match();
+        cx.notify();
+    }
+
+    pub fn close_find(&mut self, cx: &mut Context<'_, Self>) {
+        self.search_open = false;
+        cx.notify();
+    }
+
+    fn refresh_search(&mut self, scroll_into_view: bool) {
+        let Some(ref pty) = self.pty else {
+            self.search_results = TextSearchResults::default();
+            self.selected_match = None;
+            return;
+        };
+        let rows = extract_grid_rows(&pty.term.lock());
+        let next = TextSearchResults::new(&rows, &self.search_query, self.search_options);
+        self.selected_match = next.current_match(self.selected_match.as_ref()).cloned();
+        self.search_results = next;
+        if scroll_into_view {
+            self.scroll_to_selected_match();
+        }
+    }
+
+    fn scroll_to_selected_match(&self) {
+        let (Some(pty), Some(sel)) = (&self.pty, &self.selected_match) else {
+            return;
+        };
+        let mut guard = pty.term.lock();
+        let grid = guard.grid();
+        let history_size = grid.history_size();
+        let screen_lines = grid.screen_lines();
+        let display_offset = grid.display_offset();
+        let visible_start = history_size.saturating_sub(display_offset);
+        let visible_end = visible_start + screen_lines;
+        if sel.row < visible_start || sel.row >= visible_end {
+            let target_top = sel.row.saturating_sub(screen_lines / 2).min(history_size);
+            let target_offset = history_size - target_top;
+            let delta = target_offset as i32 - display_offset as i32;
+            if delta != 0 {
+                guard.scroll_display(Scroll::Delta(delta));
+            }
+        }
     }
 
     pub fn open_output_snapshot_dialog(entity: &Entity<Self>, window: &mut Window, cx: &mut App) {
@@ -194,10 +279,9 @@ impl ProjectTerminalView {
     pub fn find(&mut self, toggle: bool, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.search_open = !toggle || !self.search_open;
         if self.search_open {
-            self.search_input
-                .read(cx)
-                .focus_handle(cx)
-                .focus(window, cx);
+            self.refresh_search(true);
+            self.find_bar
+                .update(cx, |bar, cx| bar.focus_and_select(window, cx));
         } else {
             self.focus_terminal(window, cx);
         }
@@ -358,6 +442,9 @@ impl ProjectTerminalView {
                         pty.exited = Some(code);
                         view.handle = None;
                     }
+                    if view.search_open && !view.search_query.is_empty() {
+                        view.refresh_search(false);
+                    }
                     cx.notify();
                 });
                 if ok.is_err() || finished {
@@ -440,6 +527,26 @@ impl ProjectTerminalView {
             }
         }
     }
+}
+
+fn extract_grid_rows(term: &Term<TerminalListener>) -> Vec<String> {
+    let grid = term.grid();
+    let history_size = grid.history_size();
+    let screen_lines = grid.screen_lines();
+    let cols = grid.columns();
+    let mut rows = Vec::with_capacity(history_size + screen_lines);
+    for idx in -(history_size as i32)..(screen_lines as i32) {
+        let row = &grid[Line(idx)];
+        let mut line = String::with_capacity(cols);
+        for c in 0..cols {
+            let cell = &row[alacritty_terminal::index::Column(c)];
+            if !cell.flags.contains(CellFlags::WIDE_CHAR_SPACER) {
+                line.push(if cell.c == '\0' { ' ' } else { cell.c });
+            }
+        }
+        rows.push(line);
+    }
+    rows
 }
 
 fn default_shell_command(env: &HashMap<String, String>, managed: bool) -> (String, Vec<String>) {
@@ -838,25 +945,38 @@ impl Render for ProjectTerminalView {
                 }
             }
 
+            let history_size = guard.grid().history_size();
+            let display_offset = guard.grid().display_offset();
             drop(guard);
-            let search = self
-                .search_open
-                .then_some(self.search_query.as_str())
-                .filter(|q| !q.is_empty());
+            let top_visible_row = history_size.saturating_sub(display_offset);
+            let show_matches = self.search_open && !self.search_results.matches.is_empty();
             texts
                 .into_iter()
                 .zip(row_highlights)
-                .map(|(line, mut hl)| {
+                .enumerate()
+                .map(|(r, (line, mut hl))| {
                     hl.retain(|(rng, _)| rng.end <= line.len());
-                    if let Some(q) = search {
-                        for m in tekmor_workbench::search::find_case_insensitive_ranges(&line, q) {
-                            hl.push((
-                                m,
-                                HighlightStyle {
-                                    background_color: Some(hexa(FIND_HIGHLIGHT)),
-                                    ..Default::default()
-                                },
-                            ));
+                    if show_matches {
+                        let abs_row = top_visible_row + r;
+                        for m in &self.search_results.matches {
+                            if m.row != abs_row {
+                                continue;
+                            }
+                            let end = m.range.end.min(line.len());
+                            if end > m.range.start {
+                                let is_curr = self.selected_match.as_ref() == Some(m);
+                                hl.push((
+                                    m.range.start..end,
+                                    HighlightStyle {
+                                        background_color: Some(hexa(if is_curr {
+                                            FIND_CURRENT
+                                        } else {
+                                            FIND_HIGHLIGHT
+                                        })),
+                                        ..Default::default()
+                                    },
+                                ));
+                            }
                         }
                     }
                     (line, hl)
@@ -941,6 +1061,7 @@ impl Render for ProjectTerminalView {
                         ),
                 )
             })
+            .when(self.search_open, |d| d.child(self.find_bar.clone()))
             .child(
                 v_flex()
                     .id("terminal-screen")
