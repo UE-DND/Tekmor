@@ -14,6 +14,62 @@ use tekmor_core::l10n;
 
 pub fn render_toolchains(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App) -> AnyElement {
     let busy = ws.busy();
+    let actions = h_flex()
+        .items_center()
+        .gap(px(5.))
+        .when(ws.cube_cli.is_some(), |b| {
+            let b = if ws.tool_status.as_ref().is_some_and(|status| {
+                status.build_issue.is_none() && status.programmer_issue.is_none()
+            }) {
+                b.child(ui::outline_tag(
+                    Tag::success(),
+                    l10n::tr("tools.status.allInstalled"),
+                ))
+            } else {
+                b.child(
+                    Button::new("tools-prepare-btn")
+                        .primary()
+                        .small()
+                        .icon(icon(IconName::Download))
+                        .label(l10n::tr("tools.action.installMissing"))
+                        .tooltip(l10n::tr("help.installMissingTools"))
+                        .disabled(busy)
+                        .on_click(ui::ws_click(ws_entity, Workspace::prepare_all_tools)),
+                )
+            };
+            // Revealing the installed CLI folder opens its parent, Toolchains.
+            let path = ws.cube_install.directory.join("cube");
+            b.child(
+                ui::icon_button(
+                    "tools-open-folder-btn",
+                    IconName::FolderOpen,
+                    l10n::tr("help.openToolchainsFolder"),
+                )
+                .on_click(move |_, _, cx| cx.reveal_path(&path)),
+            )
+        })
+        .child(
+            ui::icon_button(
+                "tools-refresh-btn",
+                IconName::RefreshCw,
+                l10n::tr("help.refreshTools"),
+            )
+            .disabled(busy)
+            .on_click(ui::ws_click(ws_entity, |w, cx| {
+                w.refresh_tool_status(cx);
+                w.refresh_online_bundles(cx);
+            })),
+        );
+    ui::page(
+        l10n::tr("sidebar.tools"),
+        actions,
+        render_sections(ws, ws_entity, cx),
+        cx,
+    )
+}
+
+fn render_sections(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App) -> AnyElement {
+    let busy = ws.busy();
     ui::list_page("toolchains-scroll", cx, |mut c| {
         c = c.when(ws.cube_cli.is_none(), |d| {
             d.child(ui::action_banner(

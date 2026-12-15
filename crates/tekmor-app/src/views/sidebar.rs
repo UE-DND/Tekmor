@@ -1,8 +1,7 @@
-use crate::preferences::{ProjectSort, SidebarSection};
+use crate::preferences::{Page, ProjectSort};
 use crate::theme::type_scale;
 use crate::theme::{flat_section_header, icon, inline_status_dot};
 use crate::ui;
-use crate::views::title_bar::TITLE_BAR_HEIGHT;
 use crate::workspace::Workspace;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
@@ -15,20 +14,11 @@ use gpui_kit::{
 use tekmor_core::l10n;
 use tekmor_core::updater::UpdateAvailability;
 
-pub fn render_sidebar(
-    ws: &Workspace,
-    ws_entity: &Entity<Workspace>,
-    window: &Window,
-    cx: &App,
-) -> impl IntoElement {
-    let active = ws.active_section.clone();
+pub fn render_sidebar(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App) -> impl IntoElement {
+    let active = ws.active_page.clone();
     let prefs = ws.store.data();
     let current_sort = prefs.project_sort;
-    let mut projects: Vec<_> = ws
-        .projects
-        .iter()
-        .filter(|p| !p.entry.id.is_nil())
-        .collect();
+    let mut projects: Vec<_> = ws.projects.iter().collect();
     match current_sort {
         ProjectSort::Added => {}
         ProjectSort::Name => projects.sort_by_cached_key(|p| p.entry.name.to_lowercase()),
@@ -51,20 +41,11 @@ pub fn render_sidebar(
     v_flex()
         .size_full()
         .bg(cx.theme().sidebar)
-        .when(cfg!(target_os = "macos") && !window.is_fullscreen(), |d| {
-            d.child(
-                div()
-                    .id("sidebar-drag")
-                    .flex_shrink_0()
-                    .w_full()
-                    .child(super::title_bar::draggable_title_area().bg(cx.theme().sidebar)),
-            )
-        })
         .child(
             h_flex()
                 .items_center()
                 .justify_between()
-                .h(px(TITLE_BAR_HEIGHT))
+                .h(px(44.))
                 .flex_shrink_0()
                 .px(px(10.))
                 .child(
@@ -133,7 +114,7 @@ pub fn render_sidebar(
                 })
                 .children(projects.into_iter().map(|proj| {
                     let id = proj.entry.id;
-                    let selected = active == SidebarSection::Project(id);
+                    let selected = active == Page::Project(id);
                     let path = proj.entry.path.clone();
                     let ws_menu = ws_entity.clone();
                     let row_uid = id.as_u128() as u64;
@@ -145,7 +126,7 @@ pub fn render_sidebar(
                         None,
                         cx,
                         ui::ws_click(ws_entity, move |w, cx| {
-                            w.select_section(SidebarSection::Project(id), cx);
+                            w.navigate(Page::Project(id), cx);
                         }),
                     )
                     .context_menu(move |menu, _, _| {
@@ -200,7 +181,27 @@ pub fn render_sidebar(
                     "nav-devices",
                     IconName::Usb,
                     l10n::tr("sidebar.devices"),
-                    SidebarSection::Devices,
+                    Page::Devices,
+                    &active,
+                    false,
+                    ws_entity,
+                    cx,
+                ))
+                .child(section_nav_row(
+                    "nav-flash",
+                    IconName::Upload,
+                    l10n::tr("action.flashFirmware"),
+                    Page::Flash,
+                    &active,
+                    false,
+                    ws_entity,
+                    cx,
+                ))
+                .child(section_nav_row(
+                    "nav-monitor",
+                    IconName::Cable,
+                    l10n::tr("pane.serial"),
+                    Page::Serial,
                     &active,
                     false,
                     ws_entity,
@@ -210,7 +211,7 @@ pub fn render_sidebar(
                     "nav-toolchains",
                     IconName::Package,
                     l10n::tr("sidebar.tools"),
-                    SidebarSection::Toolchains,
+                    Page::Toolchains,
                     &active,
                     false,
                     ws_entity,
@@ -223,22 +224,11 @@ pub fn render_sidebar(
             v_flex()
                 .gap(px(2.))
                 .p(px(6.))
-                .child(sidebar_row(
-                    "nav-monitor",
-                    IconName::Cable,
-                    l10n::tr("pane.serial"),
-                    active == SidebarSection::Project(uuid::Uuid::nil()),
-                    None,
-                    cx,
-                    ui::ws_click(ws_entity, |w, cx| {
-                        w.select_section(SidebarSection::Project(uuid::Uuid::nil()), cx);
-                    }),
-                ))
                 .child(section_nav_row(
                     "nav-tool-log",
                     IconName::FileText,
                     l10n::tr("toolLog.title"),
-                    SidebarSection::ToolLog,
+                    Page::ToolLog,
                     &active,
                     false,
                     ws_entity,
@@ -248,7 +238,7 @@ pub fn render_sidebar(
                     "nav-settings",
                     IconName::Settings,
                     l10n::tr("sidebar.settings"),
-                    SidebarSection::Settings,
+                    Page::Settings,
                     &active,
                     has_update,
                     ws_entity,
@@ -262,8 +252,8 @@ fn section_nav_row(
     id: &'static str,
     icon_name: IconName,
     label: String,
-    section: SidebarSection,
-    active: &SidebarSection,
+    section: Page,
+    active: &Page,
     show_dot: bool,
     ws: &Entity<Workspace>,
     cx: &App,
@@ -277,7 +267,7 @@ fn section_nav_row(
         selected,
         trailing,
         cx,
-        ui::ws_click(ws, move |w, cx| w.select_section(section.clone(), cx)),
+        ui::ws_click(ws, move |w, cx| w.navigate(section.clone(), cx)),
     )
 }
 

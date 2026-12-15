@@ -1,5 +1,6 @@
 use crate::theme::icon;
 use crate::ui;
+use crate::workspace::Target;
 use crate::workspace::Workspace;
 use crate::workspace::output::{ConsoleKind, ConsoleTabState};
 use gpui_kit::assets::IconName;
@@ -9,12 +10,11 @@ use gpui_kit::{
     App, Context, Entity, FocusHandle, Focusable, Subscription, Window, div, prelude::*, px,
 };
 use tekmor_core::l10n;
-use uuid::Uuid;
 
 pub struct ConsoleFindBar {
     input: Entity<InputState>,
     kind: ConsoleKind,
-    project_id: Option<Uuid>,
+    target: Option<Target>,
     ws: Entity<Workspace>,
     _sub: Subscription,
 }
@@ -22,12 +22,12 @@ pub struct ConsoleFindBar {
 fn update_tab(
     ws: &Entity<Workspace>,
     kind: ConsoleKind,
-    project_id: Option<Uuid>,
+    target: Option<Target>,
     cx: &mut App,
     f: impl FnOnce(&mut ConsoleTabState),
 ) {
     ws.update(cx, |w, cx| {
-        if let Some(tab) = w.console_tab_mut(kind, project_id) {
+        if let Some(tab) = w.console_tab_mut(kind, target) {
             f(tab);
         }
         cx.notify();
@@ -37,7 +37,7 @@ fn update_tab(
 impl ConsoleFindBar {
     pub fn new(
         kind: ConsoleKind,
-        project_id: Option<Uuid>,
+        target: Option<Target>,
         ws: Entity<Workspace>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
@@ -49,12 +49,12 @@ impl ConsoleFindBar {
         let sub = cx.subscribe(&input, move |this, input_entity, event, cx| match event {
             InputEvent::Change => {
                 let query = input_entity.read(cx).value().to_string();
-                update_tab(&ws_sub, this.kind, this.project_id, cx, |t| {
+                update_tab(&ws_sub, this.kind, this.target, cx, |t| {
                     t.set_query(query);
                 });
             }
             InputEvent::PressEnter { shift, .. } => {
-                update_tab(&ws_sub, this.kind, this.project_id, cx, |t| {
+                update_tab(&ws_sub, this.kind, this.target, cx, |t| {
                     t.step_match(!*shift);
                 });
             }
@@ -63,7 +63,7 @@ impl ConsoleFindBar {
         Self {
             input,
             kind,
-            project_id,
+            target,
             ws,
             _sub: sub,
         }
@@ -79,7 +79,7 @@ impl Render for ConsoleFindBar {
         let (total, active_idx) = self
             .ws
             .read(cx)
-            .console_tab(self.kind, self.project_id)
+            .console_tab(self.kind, self.target)
             .map_or_default(|t| {
                 (
                     t.search_results.matches.len(),
@@ -88,7 +88,7 @@ impl Render for ConsoleFindBar {
             });
 
         let kind = self.kind;
-        let pid = self.project_id;
+        let pid = self.target;
         let escape = self.ws.clone();
 
         h_flex()

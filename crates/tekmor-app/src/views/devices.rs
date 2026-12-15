@@ -1,12 +1,12 @@
-use crate::preferences::SidebarSection;
+use crate::preferences::Page;
 use crate::theme::icon;
 use crate::theme::type_scale;
 use crate::ui;
-use crate::workspace::{PendingSafetyAction, Workspace};
+use crate::workspace::{Target, Workspace};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::menu::DropdownMenu as _;
+
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex};
 use gpui_kit::{AnyElement, App, Div, Entity, div, prelude::*, px};
@@ -14,17 +14,6 @@ use tekmor_core::cube_cli::ChipConnection;
 use tekmor_core::hardware::ChipReadStatus;
 use tekmor_core::l10n;
 use tekmor_core::project::FlashMethod;
-use uuid::Uuid;
-
-fn select_swd_probe(w: &mut Workspace, project_id: Uuid, probe_id: u64) {
-    if let Some(p) = w.projects.iter_mut().find(|p| p.entry.id == project_id) {
-        p.auto_selection
-            .record_manual_flash_method(FlashMethod::Swd);
-        p.prefs.configuration.flash = FlashMethod::Swd;
-        p.prefs.selected_probe_id = Some(probe_id);
-        w.persist_project_prefs(project_id);
-    }
-}
 
 #[expect(clippy::too_many_arguments)]
 fn flash_device_row(
@@ -35,11 +24,11 @@ fn flash_device_row(
     can_id: bool,
     is_selected: bool,
     reading: Option<&ChipReadStatus>,
-    active_pid: Option<Uuid>,
+
     busy: bool,
     conn: ChipConnection,
     use_label_key: &'static str,
-    more: Option<AnyElement>,
+
     ws_entity: &Entity<Workspace>,
     method: FlashMethod,
     cx: &App,
@@ -82,36 +71,33 @@ fn flash_device_row(
                 w.read_chip_info(conn.clone(), cx);
             })),
         )
-        .when_some(active_pid, |b, proj_id| {
-            b.child(
-                ui::choice_button(
-                    (
-                        if prefix == "probe" {
-                            "sel-probe"
-                        } else {
-                            "sel-dfu"
-                        },
-                        dev_id,
-                    ),
-                    is_selected,
-                    l10n::tr(use_label_key),
-                )
-                .disabled(busy)
-                .on_click(ui::ws_click(ws_entity, move |w, cx| {
-                    w.update_project_prefs(proj_id, cx, |p| {
-                        p.auto_selection.record_manual_flash_method(method);
-                        p.prefs.configuration.flash = method;
-                        if method == FlashMethod::Swd {
-                            p.prefs.selected_probe_id = Some(dev_id);
-                        } else {
-                            p.prefs.selected_dfu_id = Some(dev_id);
-                        }
-                    });
-                    w.open_flash_target(proj_id, cx);
-                })),
+        .child(
+            ui::choice_button(
+                (
+                    if prefix == "probe" {
+                        "sel-probe"
+                    } else {
+                        "sel-dfu"
+                    },
+                    dev_id,
+                ),
+                is_selected,
+                l10n::tr(use_label_key),
             )
-        })
-        .when_some(more, ParentElement::child);
+            .disabled(busy)
+            .on_click(ui::ws_click(ws_entity, move |w, cx| {
+                w.update_target_prefs(Target::Flash, cx, |p| {
+                    p.auto_selection.record_manual_flash_method(method);
+                    p.prefs.configuration.flash = method;
+                    if method == FlashMethod::Swd {
+                        p.prefs.selected_probe_id = Some(dev_id);
+                    } else {
+                        p.prefs.selected_dfu_id = Some(dev_id);
+                    }
+                });
+                w.navigate(Page::Flash, cx);
+            })),
+        );
 
     ui::titled_row(
         (prefix, dev_id),
@@ -127,57 +113,16 @@ fn flash_device_row(
 
 pub fn render_devices(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App) -> AnyElement {
     let busy = ws.busy();
-    let active_pid = ws.active_project_id().or(Some(Uuid::nil()));
-    let active_proj = active_pid.and_then(|id| ws.project(id));
-
+    let flash = &ws.flash.state.prefs;
     let probe_rows = ws
         .probes
         .iter()
         .map(|probe| {
             let pid = probe.id;
-            let conn = ChipConnection::Swd(probe.clone());
-            let can_id = probe.can_identify(&ws.probes);
-            let is_selected = active_proj.is_some_and(|p| {
-                p.prefs.configuration.flash == FlashMethod::Swd
-                    && p.prefs.selected_probe_id == Some(pid)
-            });
-            let ws_menu = ws_entity.clone();
-            let more = ui::icon_button(
-                ("probe-more", pid),
-                IconName::Ellipsis,
-                l10n::tr("action.more"),
-            )
-            .small()
-            .disabled(busy || !can_id)
-            .dropdown_menu(move |menu, _, _| {
-                let c_ob = conn.clone();
-                menu.item(ui::menu_item(
-                    l10n::tr("action.optionBytesEllipsis"),
-                    busy || !can_id,
-                    &ws_menu,
-                    move |w, cx| w.read_option_bytes(c_ob.clone(), cx),
-                ))
-                .separator()
-                .item(
-                    ui::menu_item(
-                        l10n::tr("action.eraseFlashEllipsis"),
-                        busy || !can_id,
-                        &ws_menu,
-                        move |w, cx| {
-                            let Some(id) = active_pid else { return };
-                            select_swd_probe(w, id, pid);
-                            w.request_confirmed_safety_action(
-                                id,
-                                PendingSafetyAction::EraseFlash,
-                                cx,
-                            );
-                        },
-                    )
-                    .danger(),
-                )
-            })
-            .into_any_element();
 
+            let can_id = probe.can_identify(&ws.probes);
+            let is_selected = flash.configuration.flash == FlashMethod::Swd
+                && flash.selected_probe_id == Some(pid);
             flash_device_row(
                 "probe",
                 pid,
@@ -186,11 +131,9 @@ pub fn render_devices(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App) -
                 can_id,
                 is_selected,
                 ws.chip_readings.get(pid),
-                active_pid,
                 busy,
                 ChipConnection::Swd(probe.clone()),
                 "devices.action.useProbeForFlashing",
-                Some(more),
                 ws_entity,
                 FlashMethod::Swd,
                 cx,
@@ -204,10 +147,8 @@ pub fn render_devices(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App) -
         .map(|dfu| {
             let did = dfu.id;
             let can_id = dfu.can_identify(&ws.dfu_devices);
-            let is_selected = active_proj.is_some_and(|p| {
-                p.prefs.configuration.flash == FlashMethod::Dfu
-                    && p.prefs.selected_dfu_id == Some(did)
-            });
+            let is_selected =
+                flash.configuration.flash == FlashMethod::Dfu && flash.selected_dfu_id == Some(did);
             flash_device_row(
                 "dfu",
                 did,
@@ -216,11 +157,9 @@ pub fn render_devices(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App) -
                 can_id,
                 is_selected,
                 ws.chip_readings.get(did),
-                active_pid,
                 busy,
                 ChipConnection::Dfu(dfu.clone()),
                 "devices.action.useDFUForFlashing",
-                None,
                 ws_entity,
                 FlashMethod::Dfu,
                 cx,
@@ -234,22 +173,24 @@ pub fn render_devices(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App) -
         .map(|dev| {
             let port_id = dev.id.clone();
             let sub = dev.product_name.clone().unwrap_or_else(|| dev.id.clone());
-            let is_listening = active_proj.is_some_and(|p| {
-                p.serial.is_connected() && p.serial.active_port.as_deref() == Some(port_id.as_str())
-            });
-            let is_monitor_port = active_proj.is_some_and(|p| {
-                p.prefs.selected_monitor_port.as_deref() == Some(port_id.as_str())
-            });
-            let is_flash_port = active_proj.is_some_and(|p| {
-                p.prefs.configuration.flash == FlashMethod::Uart
-                    && p.prefs.selected_flash_port.as_deref() == Some(port_id.as_str())
-            });
+            let monitor = ws.monitor_owner(&port_id);
+            let is_monitor_port =
+                ws.serial.state.prefs.selected_monitor_port.as_ref() == Some(&port_id);
+            let is_flash_port = flash.configuration.flash == FlashMethod::Uart
+                && flash.selected_flash_port.as_deref() == Some(port_id.as_str());
 
             let mut tags = Vec::new();
-            if is_listening {
+            if let Some(id) = monitor {
                 tags.push(
-                    ui::outline_tag(Tag::success(), l10n::tr("devices.status.monitoring"))
-                        .into_any_element(),
+                    ui::outline_tag(
+                        Tag::success(),
+                        format!(
+                            "{} · {}",
+                            l10n::tr("devices.status.monitoring"),
+                            ws.owner_label(id)
+                        ),
+                    )
+                    .into_any_element(),
                 );
             } else if is_monitor_port {
                 tags.push(
@@ -264,51 +205,41 @@ pub fn render_devices(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App) -
                 );
             }
 
-            let actions =
-                h_flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .when_some(active_pid, |b, proj_id| {
-                        let p1 = port_id.clone();
-                        let p2 = port_id;
-                        b.child(
-                            Button::new("dev-open-mon")
-                                .disabled(busy)
-                                .outline()
-                                .small()
-                                .label(l10n::tr("devices.action.useForMonitor"))
-                                .on_click(ui::ws_click(ws_entity, move |w, cx| {
-                                    w.update_project_prefs(proj_id, cx, |p| {
-                                        if p.serial.is_connected()
-                                            && p.serial.active_port.as_ref() != Some(&p1)
-                                        {
-                                            p.serial.disconnect();
-                                        }
-                                        p.auto_selection.record_manual_monitor_port(Some(&p1));
-                                        p.prefs.selected_monitor_port = Some(p1.clone());
-                                    });
-                                    w.select_section(SidebarSection::Project(proj_id), cx);
-                                    w.show_pane(tekmor_workbench::layout::ConsolePane::Serial, cx);
-                                })),
-                        )
-                        .child(
-                            Button::new("dev-use-flash")
-                                .disabled(busy)
-                                .outline()
-                                .small()
-                                .label(l10n::tr("devices.action.useForFlashing"))
-                                .on_click(ui::ws_click(ws_entity, move |w, cx| {
-                                    w.update_project_prefs(proj_id, cx, |p| {
-                                        p.auto_selection
-                                            .record_manual_flash_method(FlashMethod::Uart);
-                                        p.auto_selection.record_manual_flash_port(Some(&p2));
-                                        p.prefs.configuration.flash = FlashMethod::Uart;
-                                        p.prefs.selected_flash_port = Some(p2.clone());
-                                    });
-                                    w.open_flash_target(proj_id, cx);
-                                })),
-                        )
-                    });
+            let actions = h_flex().items_center().gap(px(6.)).map(|b| {
+                let p1 = port_id.clone();
+                let p2 = port_id;
+                b.child(
+                    Button::new("dev-open-mon")
+                        .disabled(busy && monitor.is_none())
+                        .outline()
+                        .small()
+                        .label(l10n::tr(if monitor.is_some() {
+                            "devices.action.goToSession"
+                        } else {
+                            "devices.action.useForMonitor"
+                        }))
+                        .on_click(ui::ws_click(ws_entity, move |w, cx| {
+                            w.open_monitor(&p1, cx);
+                        })),
+                )
+                .child(
+                    Button::new("dev-use-flash")
+                        .disabled(busy)
+                        .outline()
+                        .small()
+                        .label(l10n::tr("devices.action.useForFlashing"))
+                        .on_click(ui::ws_click(ws_entity, move |w, cx| {
+                            w.update_target_prefs(Target::Flash, cx, |p| {
+                                p.auto_selection
+                                    .record_manual_flash_method(FlashMethod::Uart);
+                                p.auto_selection.record_manual_flash_port(Some(&p2));
+                                p.prefs.configuration.flash = FlashMethod::Uart;
+                                p.prefs.selected_flash_port = Some(p2.clone());
+                            });
+                            w.navigate(Page::Flash, cx);
+                        })),
+                )
+            });
 
             ui::titled_row(
                 format!("serial-dev-{}", dev.id),
@@ -323,48 +254,87 @@ pub fn render_devices(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App) -
         })
         .collect();
 
-    ui::list_page("devices-scroll", cx, |d| {
-        d.child(device_section(
-            "devices.section.usbSerial",
-            "devices.empty.serialGeneric",
-            IconName::Unlink,
-            serial_rows,
-            cx,
-        ))
-        .when(ws.probes.len() > 1, |d| {
-            d.child(
-                Alert::warning(
-                    "devices-multi-probe-warn",
-                    l10n::tr("devices.warning.multipleProbes"),
-                )
-                .small(),
-            )
+    let refresh = ui::icon_button(
+        "dev-refresh-btn",
+        IconName::RefreshCw,
+        l10n::tr("help.scanDevices"),
+    )
+    .on_click(ui::ws_click(ws_entity, |w, _| w.refresh_hardware()));
+    let owner = ws_entity.clone();
+    let body = div()
+        .id("devices-root")
+        .size_full()
+        .on_drop::<gpui_kit::ExternalPaths>(move |paths, _, cx| {
+            super::flash::drop_firmware(&owner, Target::Flash, paths, cx);
         })
-        .child(device_section(
-            "devices.section.stlink",
-            "devices.empty.stlink",
-            IconName::ZapOff,
-            probe_rows,
-            cx,
-        ))
-        .when(ws.dfu_devices.len() > 1, |d| {
-            d.child(
-                Alert::warning(
-                    "devices-multi-dfu-warn",
-                    l10n::tr("devices.warning.multipleDFU"),
+        .child(ui::list_page("devices-scroll", cx, |d| {
+            d.child(device_section(
+                "devices.section.usbSerial",
+                "devices.empty.serialGeneric",
+                IconName::Unlink,
+                serial_rows,
+                cx,
+            ))
+            .when(ws.probes.len() > 1, |d| {
+                d.child(
+                    Alert::warning(
+                        "devices-multi-probe-warn",
+                        l10n::tr("devices.warning.multipleProbes"),
+                    )
+                    .small(),
                 )
-                .small(),
-            )
-        })
-        .child(device_section(
-            "devices.section.dfu",
-            "devices.empty.dfu",
-            IconName::Cpu,
-            dfu_rows,
-            cx,
-        ))
-    })
-    .into_any_element()
+            })
+            .child(device_section(
+                "devices.section.stlink",
+                "devices.empty.stlink",
+                IconName::ZapOff,
+                probe_rows,
+                cx,
+            ))
+            .when(ws.dfu_devices.len() > 1, |d| {
+                d.child(
+                    Alert::warning(
+                        "devices-multi-dfu-warn",
+                        l10n::tr("devices.warning.multipleDFU"),
+                    )
+                    .small(),
+                )
+            })
+            .child(device_section(
+                "devices.section.dfu",
+                "devices.empty.dfu",
+                IconName::Cpu,
+                dfu_rows,
+                cx,
+            ))
+        }));
+    let mut counts = Vec::new();
+    if !(ws.serial_devices.is_empty() && ws.probes.is_empty() && ws.dfu_devices.is_empty()) {
+        counts.push(l10n::tr_plural(
+            "devices.subtitle.serialCount",
+            ws.serial_devices.len(),
+        ));
+        counts.push(l10n::tr_plural(
+            "devices.subtitle.probeCount",
+            ws.probes.len(),
+        ));
+        if !ws.dfu_devices.is_empty() {
+            counts.push(l10n::tr_plural(
+                "devices.subtitle.dfuCount",
+                ws.dfu_devices.len(),
+            ));
+        }
+    }
+    ui::page(
+        l10n::tr("sidebar.devices"),
+        h_flex()
+            .gap(px(8.))
+            .items_center()
+            .child(ui::caption(counts.join(" · "), cx))
+            .child(refresh),
+        body,
+        cx,
+    )
 }
 
 fn device_section(

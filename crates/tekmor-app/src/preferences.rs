@@ -13,11 +13,14 @@ use uuid::Uuid;
 
 pub const SETTINGS_SCHEMA_VERSION: u32 = 1;
 
+/// Restorable navigation destination. Only real projects carry a directory ID.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind", content = "id")]
-pub enum SidebarSection {
+pub enum Page {
     Project(Uuid),
     Devices,
+    Flash,
+    Serial,
     Toolchains,
     ToolLog,
     Settings,
@@ -60,8 +63,9 @@ pub struct SettingsData {
     pub language: AppLanguage,
     pub appearance: AppearanceMode,
     pub text_scale: f32,
-    pub selected_project_id: Option<Uuid>,
-    pub sidebar_section: Option<SidebarSection>,
+    pub flash_preferences: ProjectPreferences,
+    pub serial_preferences: ProjectPreferences,
+    pub last_page: Option<Page>,
     pub workbench_layout: WorkbenchLayout,
     pub inspector_visible: bool,
     pub inspector_width: f32,
@@ -86,8 +90,9 @@ impl Default for SettingsData {
             language: AppLanguage::System,
             appearance: AppearanceMode::System,
             text_scale: 1.0,
-            selected_project_id: None,
-            sidebar_section: None,
+            flash_preferences: ProjectPreferences::default(),
+            serial_preferences: ProjectPreferences::default(),
+            last_page: None,
             workbench_layout: WorkbenchLayout::default(),
             inspector_visible: false,
             inspector_width: 296.0,
@@ -138,6 +143,8 @@ impl PreferencesStore {
                 {
                     return Err(TekmorError::tr("error.invalidLayout"));
                 }
+                parsed.flash_preferences.configuration.validate()?;
+                parsed.serial_preferences.configuration.validate()?;
                 parsed
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => SettingsData::default(),
@@ -191,13 +198,12 @@ impl PreferencesStore {
         self.data.projects.retain(|p| p.id != id);
         self.data.recent_projects.retain(|entry| *entry != id);
         self.data.project_preferences.remove(&id.to_string());
-        if self.data.selected_project_id == Some(id) {
-            self.data.selected_project_id = self.data.projects.first().map(|p| p.id);
-        }
         before != self.data.projects.len()
     }
 
     pub fn save(&self) -> Result<()> {
+        self.data.flash_preferences.configuration.validate()?;
+        self.data.serial_preferences.configuration.validate()?;
         if let Some(parent) = self.file.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -245,6 +251,47 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
     }
 
+    #[test]
+    fn standalone_preferences_round_trip_without_creating_a_project() {
+        let file = std::env::temp_dir().join(format!("standalone-{}.json", Uuid::new_v4()));
+        let mut store = PreferencesStore::load_or_default(file.clone()).unwrap();
+        let data = store.data_mut();
+        data.last_page = Some(Page::Flash);
+        data.serial_preferences.selected_monitor_port = Some("COM3".into());
+        data.flash_preferences.configuration.flash = FlashMethod::Uart;
+        data.flash_preferences.selected_flash_port = Some("COM7".into());
+        store.save().unwrap();
+        store
+            .data_mut()
+            .serial_preferences
+            .configuration
+            .serial
+            .baud = 0;
+        assert!(store.save().is_err());
+        let saved = PreferencesStore::load_or_default(file.clone()).unwrap();
+        assert_eq!(saved.data().last_page, Some(Page::Flash));
+        assert_eq!(
+            saved
+                .data()
+                .serial_preferences
+                .selected_monitor_port
+                .as_deref(),
+            Some("COM3")
+        );
+        assert_eq!(
+            saved
+                .data()
+                .flash_preferences
+                .selected_flash_port
+                .as_deref(),
+            Some("COM7")
+        );
+        assert_eq!(saved.data().serial_preferences.selected_flash_port, None);
+        assert_eq!(saved.data().flash_preferences.selected_monitor_port, None);
+        assert_eq!(saved.data().projects.len(), 0);
+        assert_eq!(saved.data().project_preferences.len(), 0);
+        std::fs::remove_file(file).unwrap();
+    }
     #[test]
     fn older_settings_use_default_terminal_contrast_without_schema_migration() {
         let file = std::env::temp_dir().join(format!("settings-{}.json", Uuid::new_v4()));

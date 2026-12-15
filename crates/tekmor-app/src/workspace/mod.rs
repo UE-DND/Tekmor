@@ -1,15 +1,19 @@
+mod hardware;
+mod monitor;
+mod navigation;
+mod tools;
+mod workflow;
+use hardware::{select_connection_from_inventory, uart_port};
 pub mod commands;
 mod dialogs;
 pub mod output;
 pub mod serial_session;
 pub mod terminal_sessions;
 
-use crate::preferences::{
-    PreferencesStore, ProjectPreferences, SidebarSection, StoredProjectEntry,
-};
+use crate::preferences::{Page, PreferencesStore, ProjectPreferences, StoredProjectEntry};
 use crate::theme::{self, AppearanceMode};
 use gpui_kit::{Context, Window};
-use output::{ConsoleKind, WorkspaceOutput};
+use output::{ConsoleKind, ConsoleTabState};
 use serial_session::SerialMonitorSession;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -41,6 +45,7 @@ use tekmor_core::stm32_workflow::{
 use tekmor_core::updater::{
     self, AppUpdaterState, ReleaseArtifact, UpdateAvailability, UpdateStatus,
 };
+use tekmor_workbench::console_buffer::ConsoleMode;
 use tekmor_workbench::console_buffer::LineKind;
 use tekmor_workbench::layout::ConsolePane;
 use terminal_sessions::ProjectTerminalSessions;
@@ -127,7 +132,7 @@ pub enum PendingSafetyAction {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingHardwareConfirmation {
-    pub project_id: Uuid,
+    pub target: Target,
     pub action: PendingSafetyAction,
     pub connection: ChipConnection,
     pub chip: ChipInformation,
@@ -190,21 +195,52 @@ pub struct ActiveTask {
     pub stage: Option<WorkflowStage>,
     pub cancel: CancelToken,
     pub blocks_quit: bool,
+    pub uart_port: Option<String>,
+    pub owner: Option<Target>,
+    started_application: bool,
+    last_flash_progress: Option<FlashProgress>,
 }
 
+impl ActiveTask {
+    /// A write or erase must finish before the task can be stopped.
+    pub const fn can_cancel(&self) -> bool {
+        !matches!(
+            self.stage,
+            Some(WorkflowStage::Writing | WorkflowStage::Erasing)
+        )
+    }
+}
+/// Stable destination for device operations and console output, independent of navigation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    Project(Uuid),
+    Flash,
+    Serial,
+}
+impl From<Uuid> for Target {
+    fn from(id: Uuid) -> Self {
+        Self::Project(id)
+    }
+}
+
+/// A real project with a directory and its own device state.
 pub struct ProjectState {
     pub entry: StoredProjectEntry,
-    pub prefs: ProjectPreferences,
-    pub corrupt_prefs_error: Option<String>,
+    pub monitor: MonitorState,
+    pub build: ConsoleTabState,
+    pub state: TargetState,
     pub needs_discovery: bool,
     pub presets: Vec<String>,
     pub targets: Vec<String>,
     pub last_artifact: Option<PathBuf>,
     pub firmware_usage: Option<FirmwareUsage>,
-    pub started_application: bool,
-    pub last_flash_progress: Option<FlashProgress>,
-    pub output: WorkspaceOutput,
-    pub serial: SerialMonitorSession,
+}
+
+/// Per-owner settings, output and interaction state.
+pub struct TargetState {
+    pub prefs: ProjectPreferences,
+    pub corrupt_prefs_error: Option<String>,
+
     pub auto_selection: HardwareAutoSelection,
 }
 
@@ -214,20 +250,24 @@ impl ProjectState {
         prefs: ProjectPreferences,
         corrupt_prefs_error: Option<String>,
     ) -> Self {
-        let needs_discovery = !entry.id.is_nil();
         Self {
             entry,
-            prefs,
-            corrupt_prefs_error,
-            needs_discovery,
+            state: TargetState::new(prefs, corrupt_prefs_error),
+            monitor: MonitorState::new(),
+            build: ConsoleTabState::new(ConsoleMode::Build),
+            needs_discovery: true,
             presets: Vec::new(),
             targets: Vec::new(),
             last_artifact: None,
             firmware_usage: None,
-            started_application: false,
-            last_flash_progress: None,
-            output: WorkspaceOutput::new(),
-            serial: SerialMonitorSession::new(),
+        }
+    }
+}
+impl TargetState {
+    fn new(prefs: ProjectPreferences, corrupt_prefs_error: Option<String>) -> Self {
+        Self {
+            prefs,
+            corrupt_prefs_error,
             auto_selection: HardwareAutoSelection::new(),
         }
     }
@@ -251,11 +291,37 @@ impl ProjectState {
     }
 }
 
+/// The connection and transcript belong to one monitor, independent of its view.
+pub struct MonitorState {
+    pub session: SerialMonitorSession,
+    pub output: ConsoleTabState,
+}
+impl MonitorState {
+    fn new() -> Self {
+        Self {
+            session: SerialMonitorSession::new(),
+            output: ConsoleTabState::new(ConsoleMode::Serial),
+        }
+    }
+}
+/// Standalone programming has no `CMake` project or monitor.
+pub struct FlashState {
+    pub state: TargetState,
+    pub file: Option<PathBuf>,
+    pub output: ConsoleTabState,
+}
+/// The standalone monitor survives switching pages.
+pub struct SerialState {
+    pub state: TargetState,
+    pub monitor: MonitorState,
+}
+/// Coordinates navigation, open projects and ongoing work on the `GPUI` thread.
 pub struct Workspace {
     pub store: PreferencesStore,
     pub projects: Vec<ProjectState>,
-    pub active_section: SidebarSection,
-    pub device_flash: bool,
+    pub active_page: Page,
+    pub flash: FlashState,
+    pub serial: SerialState,
     pub tool_log: output::ConsoleTabState,
     pub serial_devices: Vec<SerialDevice>,
     pub probes: Vec<STLinkProbe>,
@@ -294,51 +360,41 @@ impl Workspace {
         for entry in &store.data().projects {
             let (prefs, err) = decode_prefs(entry.id);
             let mut p = ProjectState::new(entry.clone(), prefs, err);
-            p.auto_selection
-                .reset_overrides(Some(p.prefs.configuration.flash));
+            p.state
+                .auto_selection
+                .reset_overrides(Some(p.state.prefs.configuration.flash));
             projects.push(p);
         }
 
-        // The standalone workbench has preferences and a serial session but no
-        // CMake directory and never appears among persisted project folders.
-        let standalone = Uuid::nil();
-        let (prefs, err) = decode_prefs(standalone);
-        projects.push(ProjectState::new(
-            StoredProjectEntry {
-                id: standalone,
-                name: l10n::tr("pane.serial"),
-                path: PathBuf::new(),
-            },
-            prefs,
-            err,
-        ));
-
-        let active_section = store
+        let active_page = store
             .data()
-            .sidebar_section
+            .last_page
             .clone()
             .filter(|sec| match sec {
-                SidebarSection::Project(id) => projects.iter().any(|p| p.entry.id == *id),
+                Page::Project(id) => projects.iter().any(|p| p.entry.id == *id),
                 _ => true,
             })
-            .or_else(|| {
-                store
-                    .data()
-                    .projects
-                    .first()
-                    .map(|p| SidebarSection::Project(p.id))
-            })
-            .unwrap_or(SidebarSection::Devices);
+            .or_else(|| store.data().projects.first().map(|p| Page::Project(p.id)))
+            .unwrap_or(Page::Devices);
 
         let (event_tx, event_rx) = workspace_channel();
         let hw_tx = event_tx.clone();
         let monitor = DeviceMonitor::new(move || hw_tx.post(|w, _| w.refresh_hardware()));
 
         let mut ws = Self {
+            flash: FlashState {
+                file: None,
+                output: ConsoleTabState::new(ConsoleMode::Build),
+                state: TargetState::new(store.data().flash_preferences.clone(), None),
+            },
+            serial: SerialState {
+                monitor: MonitorState::new(),
+                state: TargetState::new(store.data().serial_preferences.clone(), None),
+            },
             store,
             projects,
-            active_section,
-            device_flash: false,
+            active_page,
+
             tool_log: output::ConsoleTabState::new(
                 tekmor_workbench::console_buffer::ConsoleMode::Build,
             ),
@@ -368,7 +424,7 @@ impl Workspace {
             event_task: None,
         };
 
-        if let SidebarSection::Project(id) = ws.active_section {
+        if let Page::Project(id) = ws.active_page {
             ws.load_project(id, cx);
         }
         ws.refresh_hardware();
@@ -431,6 +487,10 @@ impl Workspace {
             stage,
             cancel: cancel.clone(),
             blocks_quit,
+            uart_port: None,
+            owner: None,
+            started_application: false,
+            last_flash_progress: None,
         });
         (id, cancel)
     }
@@ -443,160 +503,85 @@ impl Workspace {
         self.projects.iter_mut().find(|p| p.entry.id == id)
     }
 
-    fn serial_project_mut(&mut self, id: Uuid, session: Uuid) -> Option<&mut ProjectState> {
-        self.projects
-            .iter_mut()
-            .find(|p| p.entry.id == id && p.serial.connection_id == Some(session))
+    /// Resolve the owner captured by the initiating control.
+    pub fn target(&self, id: impl Into<Target>) -> Option<&TargetState> {
+        match id.into() {
+            Target::Project(id) => self.project(id).map(|p| &p.state),
+            Target::Serial => Some(&self.serial.state),
+            Target::Flash => Some(&self.flash.state),
+        }
+    }
+    pub fn target_mut(&mut self, id: impl Into<Target>) -> Option<&mut TargetState> {
+        match id.into() {
+            Target::Project(id) => self.project_mut(id).map(|p| &mut p.state),
+            Target::Serial => Some(&mut self.serial.state),
+            Target::Flash => Some(&mut self.flash.state),
+        }
     }
 
+    /// Resolve only consoles the requested owner actually provides.
     pub fn console_tab(
         &self,
         kind: ConsoleKind,
-        project_id: Option<Uuid>,
-    ) -> Option<&output::ConsoleTabState> {
-        if kind == ConsoleKind::ToolLog {
-            return Some(&self.tool_log);
+        owner: Option<Target>,
+    ) -> Option<&ConsoleTabState> {
+        match kind {
+            ConsoleKind::ToolLog => Some(&self.tool_log),
+            ConsoleKind::Serial => Some(&self.monitor(owner?)?.output),
+            ConsoleKind::Build => match owner? {
+                Target::Project(id) => Some(&self.project(id)?.build),
+                Target::Flash => Some(&self.flash.output),
+                Target::Serial => None,
+            },
         }
-        self.project(project_id?)?.output.tab(kind)
     }
-
     pub fn console_tab_mut(
         &mut self,
         kind: ConsoleKind,
-        project_id: Option<Uuid>,
-    ) -> Option<&mut output::ConsoleTabState> {
-        if kind == ConsoleKind::ToolLog {
-            return Some(&mut self.tool_log);
+        owner: Option<Target>,
+    ) -> Option<&mut ConsoleTabState> {
+        match kind {
+            ConsoleKind::ToolLog => Some(&mut self.tool_log),
+            ConsoleKind::Serial => Some(&mut self.monitor_mut(owner?)?.output),
+            ConsoleKind::Build => match owner? {
+                Target::Project(id) => Some(&mut self.project_mut(id)?.build),
+                Target::Flash => Some(&mut self.flash.output),
+                Target::Serial => None,
+            },
         }
-        self.project_mut(project_id?)?.output.tab_mut(kind)
     }
-
-    pub fn update_project_prefs(
+    pub fn update_target_prefs(
         &mut self,
-        id: Uuid,
+        id: impl Into<Target>,
         cx: &mut Context<'_, Self>,
-        f: impl FnOnce(&mut ProjectState),
+        f: impl FnOnce(&mut TargetState),
     ) {
-        if let Some(p) = self.project_mut(id) {
+        let id = id.into();
+        if let Some(p) = self.target_mut(id) {
+            let format = p.prefs.receive_format;
+            let previous = p.prefs.configuration.cmake.clone();
             f(p);
-            self.persist_project_prefs(id);
+            let reset_decoder = format != p.prefs.receive_format;
+            let next = &p.prefs.configuration.cmake;
+            if previous != *next
+                && let Target::Project(pid) = id
+            {
+                let reset_targets = previous.configure_preset != next.configure_preset
+                    || previous.build_type != next.build_type;
+                if let Some(project) = self.project_mut(pid) {
+                    project.last_artifact = None;
+                    project.firmware_usage = None;
+                    if reset_targets {
+                        project.targets.clear();
+                    }
+                }
+            }
+            if reset_decoder && let Some(m) = self.monitor_mut(id) {
+                m.session.reset_decoder();
+            }
+            self.persist_target_prefs(id);
             cx.notify();
         }
-    }
-
-    pub fn toggle_inspector(&mut self, cx: &mut Context<'_, Self>) {
-        if !matches!(self.active_section, SidebarSection::Project(id) if !id.is_nil()) {
-            return;
-        }
-        self.store.data_mut().inspector_visible.toggle();
-        self.save_preferences();
-        cx.notify();
-    }
-
-    pub fn toggle_workbench_split(&mut self, cx: &mut Context<'_, Self>) {
-        if !matches!(self.active_section, SidebarSection::Project(id) if !id.is_nil()) {
-            return;
-        }
-        self.store.data_mut().workbench_layout.toggle_split();
-        self.save_preferences();
-        cx.notify();
-    }
-
-    fn default_section(&self) -> SidebarSection {
-        self.store
-            .data()
-            .projects
-            .first()
-            .map_or(SidebarSection::Devices, |p| SidebarSection::Project(p.id))
-    }
-
-    pub fn active_project_id(&self) -> Option<Uuid> {
-        match self.active_section {
-            SidebarSection::Project(id) => Some(id),
-            SidebarSection::Devices if self.device_flash => Some(Uuid::nil()),
-            _ => self
-                .store
-                .data()
-                .selected_project_id
-                .filter(|id| self.project(*id).is_some()),
-        }
-    }
-
-    /// Show the selected target in its project or the standalone device view.
-    pub fn open_flash_target(&mut self, id: Uuid, cx: &mut Context<'_, Self>) {
-        if id.is_nil() {
-            self.device_flash = true;
-            cx.notify();
-        } else {
-            self.select_section(SidebarSection::Project(id), cx);
-        }
-    }
-
-    /// Standalone views never change the saved project layout.
-    pub const fn active_pane(&self) -> ConsolePane {
-        match self.active_section {
-            SidebarSection::Project(id) if id.is_nil() => ConsolePane::Serial,
-            SidebarSection::Devices if self.device_flash => ConsolePane::BuildLog,
-            _ => self.store.data().workbench_layout.active_pane,
-        }
-    }
-
-    pub fn active_tab_mut(&mut self) -> Option<&mut output::ConsoleTabState> {
-        if self.active_section == SidebarSection::ToolLog {
-            return Some(&mut self.tool_log);
-        }
-        let id = self.visible_project()?.entry.id;
-        let kind = ConsoleKind::from_pane(self.active_pane())?;
-        self.console_tab_mut(kind, Some(id))
-    }
-
-    pub fn show_pane(
-        &mut self,
-        pane: tekmor_workbench::layout::ConsolePane,
-        cx: &mut Context<'_, Self>,
-    ) {
-        if !matches!(self.active_section, SidebarSection::Project(id) if !id.is_nil()) {
-            return;
-        }
-        self.store.data_mut().workbench_layout.select(pane, true);
-        self.save_preferences();
-        cx.notify();
-    }
-
-    pub fn visible_project(&self) -> Option<&ProjectState> {
-        if self.device_flash {
-            return self.project(Uuid::nil());
-        }
-        let SidebarSection::Project(id) = self.active_section else {
-            return None;
-        };
-        self.project(id)
-    }
-
-    pub fn active_project(&self) -> Option<&ProjectState> {
-        self.project(self.active_project_id()?)
-    }
-
-    pub fn select_section(&mut self, section: SidebarSection, cx: &mut Context<'_, Self>) {
-        if let SidebarSection::Project(id) = section {
-            if self.project(id).is_none() {
-                return;
-            }
-            self.store.data_mut().selected_project_id = Some(id);
-            if !id.is_nil() {
-                let recent = &mut self.store.data_mut().recent_projects;
-                recent.retain(|other| *other != id);
-                recent.insert(0, id);
-            }
-        }
-        self.store.data_mut().sidebar_section = Some(section.clone());
-        self.device_flash = false;
-        self.active_section = section;
-        if let SidebarSection::Project(id) = self.active_section {
-            self.load_project(id, cx);
-        }
-        self.save_preferences();
-        cx.notify();
     }
 
     pub fn save_preferences(&mut self) {
@@ -612,20 +597,20 @@ impl Workspace {
         let Some(p) = self.project_mut(id) else {
             return;
         };
-        if let Some(err) = p.corrupt_prefs_error.clone() {
+        if let Some(err) = p.state.corrupt_prefs_error.clone() {
             self.report_error(err, cx);
             return;
         }
-        if id.is_nil() || !p.needs_discovery {
+        if !p.needs_discovery {
             return;
         }
         match CMakeBuild::project_presets(&p.entry.path) {
             Ok(names) => {
                 let (names, selected) =
-                    CMakeBuild::select_preset(&names, &p.prefs.configuration.cmake, true);
+                    CMakeBuild::select_preset(&names, &p.state.prefs.configuration.cmake, true);
                 p.presets = names;
-                p.prefs.configuration.cmake.configure_preset = selected;
-                self.persist_project_prefs(id);
+                p.state.prefs.configuration.cmake.configure_preset = selected;
+                self.persist_target_prefs(id);
                 self.discover_if_ready(cx);
             }
             Err(err) => self.report_error(err, cx),
@@ -633,20 +618,19 @@ impl Workspace {
     }
 
     fn discover_if_ready(&mut self, cx: &mut Context<'_, Self>) {
-        if let SidebarSection::Project(id) = self.active_section
-            && !id.is_nil()
+        if let Page::Project(id) = self.active_page
             && !self.busy()
             && self
                 .tool_status
                 .as_ref()
                 .is_some_and(|s| s.build_issue.is_none())
             && let Some(p) = self.projects.iter_mut().find(|p| p.entry.id == id)
-            && p.corrupt_prefs_error.is_none()
+            && p.state.corrupt_prefs_error.is_none()
             && p.needs_discovery
             && p.entry.path.join("CMakeLists.txt").is_file()
         {
             p.needs_discovery = false;
-            self.run_project_workflow(id, WorkflowAction::Inspect, None, None, cx);
+            self.run_workflow(id, WorkflowAction::Inspect, None, None, cx);
         }
     }
 
@@ -666,7 +650,7 @@ impl Workspace {
             Err(e) => return self.report_error(e, cx),
         };
         if let Some(existing) = self.projects.iter().find(|p| p.entry.path == canonical) {
-            self.select_section(SidebarSection::Project(existing.entry.id), cx);
+            self.navigate(Page::Project(existing.entry.id), cx);
             return;
         }
         let id = Uuid::new_v4();
@@ -687,11 +671,11 @@ impl Workspace {
             None,
         ));
         self.refresh_hardware();
-        self.select_section(SidebarSection::Project(id), cx);
+        self.navigate(Page::Project(id), cx);
     }
 
     pub fn relocate_project(&mut self, id: Uuid, new_path: &Path, cx: &mut Context<'_, Self>) {
-        if self.busy() || id.is_nil() {
+        if self.busy() {
             return;
         }
         let canonical = match Self::validated_folder(new_path) {
@@ -720,16 +704,21 @@ impl Workspace {
             return;
         };
         if let Some(p) = self.project_mut(id) {
-            p.serial.disconnect();
-            *p = ProjectState::new(entry, p.prefs.clone(), p.corrupt_prefs_error.clone());
-            p.auto_selection
-                .reset_overrides(Some(p.prefs.configuration.flash));
+            p.monitor.session.disconnect();
+            *p = ProjectState::new(
+                entry,
+                p.state.prefs.clone(),
+                p.state.corrupt_prefs_error.clone(),
+            );
+            p.state
+                .auto_selection
+                .reset_overrides(Some(p.state.prefs.configuration.flash));
         }
-        self.select_section(SidebarSection::Project(id), cx);
+        self.navigate(Page::Project(id), cx);
     }
 
     pub fn clean_project_cache(&mut self, id: Uuid, cx: &mut Context<'_, Self>) {
-        if self.busy() || id.is_nil() {
+        if self.busy() {
             return;
         }
         let Some(p) = self.project_mut(id) else {
@@ -764,37 +753,52 @@ impl Workspace {
     }
 
     pub fn remove_project(&mut self, id: Uuid, cx: &mut Context<'_, Self>) {
-        if self.busy() || id.is_nil() {
+        if self.busy() {
             return;
         }
         if let Some(proj) = self.project_mut(id) {
-            proj.serial.disconnect();
+            proj.monitor.session.disconnect();
         }
         self.terminal_sessions.close_project(id);
         self.projects.retain(|p| p.entry.id != id);
         self.store.remove_project(id);
-        if self.active_section == SidebarSection::Project(id) {
-            self.select_section(self.default_section(), cx);
+        if self.active_page == Page::Project(id) {
+            self.navigate(self.default_page(), cx);
         } else {
             self.save_preferences();
             cx.notify();
         }
     }
 
-    pub fn persist_project_prefs(&mut self, id: Uuid) {
-        if let Some(proj) = self.projects.iter().find(|p| p.entry.id == id) {
-            if let Some(err) = &proj.corrupt_prefs_error {
-                self.set_banner(theme::CalloutKind::Danger, err.clone());
-                return;
+    pub fn persist_target_prefs(&mut self, id: impl Into<Target>) {
+        match id.into() {
+            Target::Flash => {
+                self.store.data_mut().flash_preferences = self.flash.state.prefs.clone();
             }
-            if let Err(err) = self.store.set_project_prefs(id, &proj.prefs) {
-                self.set_banner(theme::CalloutKind::Danger, err.to_string());
-                return;
+            Target::Serial => {
+                self.store.data_mut().serial_preferences = self.serial.state.prefs.clone();
             }
-            self.save_preferences();
+            Target::Project(id) => {
+                let Some(proj) = self
+                    .projects
+                    .iter()
+                    .find(|p| p.entry.id == id)
+                    .map(|p| &p.state)
+                else {
+                    return;
+                };
+                if let Some(err) = &proj.corrupt_prefs_error {
+                    self.set_banner(theme::CalloutKind::Danger, err.clone());
+                    return;
+                }
+                if let Err(err) = self.store.set_project_prefs(id, &proj.prefs) {
+                    self.set_banner(theme::CalloutKind::Danger, err.to_string());
+                    return;
+                }
+            }
         }
+        self.save_preferences();
     }
-
     pub fn busy(&self) -> bool {
         self.active_task.is_some()
             || matches!(self.updater.status, UpdateStatus::Installing)
@@ -805,7 +809,7 @@ impl Workspace {
     }
 
     pub fn choose_toolchain(&mut self, id: Uuid, path: PathBuf, cx: &mut Context<'_, Self>) {
-        if self.busy() || id.is_nil() {
+        if self.busy() {
             return;
         }
         let Some(p) = self.project_mut(id) else {
@@ -828,18 +832,18 @@ impl Workspace {
         else {
             return self.report_error(l10n::tr("core.project.invalidToolchainPath"), cx);
         };
-        let mut config = p.prefs.configuration.clone();
+        let mut config = p.state.prefs.configuration.clone();
         config.cmake.toolchain_file = Some(rel.to_string());
         config.cmake.configure_preset = None;
         config.cmake.target = None;
         if let Err(e) = config.validate() {
             return self.report_error(e, cx);
         }
-        p.prefs.configuration = config;
+        p.state.prefs.configuration = config;
         p.targets.clear();
         p.last_artifact = None;
         p.needs_discovery = true;
-        self.persist_project_prefs(id);
+        self.persist_target_prefs(id);
         self.discover_if_ready(cx);
         cx.notify();
     }
@@ -874,716 +878,9 @@ impl Workspace {
         cx.notify();
     }
 
-    fn read_inventory(&mut self) -> Result<()> {
-        (self.serial_devices, self.probes, self.dfu_devices) = (
-            DeviceDiscovery::serial()?,
-            DeviceDiscovery::probes()?,
-            DeviceDiscovery::dfu_devices()?,
-        );
-        Ok(())
-    }
-
-    pub fn refresh_hardware(&mut self) {
-        // Reconcile only a complete snapshot. An enumeration error must not
-        // erase a manual selection or look like an unplug event.
-        if let Err(err) = self.read_inventory() {
-            self.set_banner(theme::CalloutKind::Danger, err.to_string());
-            return;
-        }
-
-        let mut active_ids: HashSet<u64> = self.probes.iter().map(|p| p.id).collect();
-        active_ids.extend(self.dfu_devices.iter().map(|d| d.id));
-        self.chip_readings.retain_connections(&active_ids);
-
-        let projects_len = self.projects.len();
-        for idx in 0..projects_len {
-            let state = self.projects[idx].selection_state();
-            let monitor_connected = self.projects[idx].serial.is_connected();
-            let resolved = self.projects[idx].auto_selection.resolve(
-                &state,
-                &self.serial_devices,
-                &self.probes,
-                &self.dfu_devices,
-                SelectionScope::ALL,
-                monitor_connected,
-            );
-            if resolved != state {
-                let id = self.projects[idx].entry.id;
-                self.projects[idx].apply_selection_state(resolved);
-                self.persist_project_prefs(id);
-            }
-        }
-    }
-
-    pub fn refresh_tool_status(&mut self, cx: &mut Context<'_, Self>) {
-        self.cube_cli = match self.cube_install.cli() {
-            Ok(cli) => cli,
-            Err(e) => {
-                self.tool_status = None;
-                self.cube_cli = None;
-                return self.report_error(e, cx);
-            }
-        };
-        let Some(cli) = self.cube_cli.clone() else {
-            self.tool_status = None;
-            return;
-        };
-        self.spawn_thread(
-            move || cli.tool_status(&CancelToken::new()),
-            |w, res, cx| match res {
-                Ok(status) => {
-                    w.tool_status = Some(status);
-                    w.discover_if_ready(cx);
-                }
-                Err(err) => w.set_banner(theme::CalloutKind::Warning, err.to_string()),
-            },
-        );
-        cx.notify();
-    }
-
-    pub fn refresh_online_bundles(&self, cx: &mut Context<'_, Self>) {
-        let Some(cli) = self.cube_cli.clone() else {
-            return;
-        };
-        let log = self.tool_log_sink();
-        self.spawn_thread(
-            move || cli.latest_online_bundles(&CancelToken::new(), &log),
-            |w, res, _| match res {
-                Ok(bundles) => w.online_bundles = bundles,
-                Err(err) => w.set_banner(theme::CalloutKind::Warning, err.to_string()),
-            },
-        );
-        cx.notify();
-    }
-
-    fn spawn_toolchain_op(
-        &mut self,
-        label: String,
-        cx: &mut Context<'_, Self>,
-        op: impl FnOnce(&CancelToken, &ToolLog) -> Result<()> + Send + 'static,
-    ) {
-        if self.busy() {
-            return;
-        }
-        let (task_id, cancel) = self.start_task(label, None, true);
-        let log = self.tool_log_sink();
-        self.spawn_thread(
-            move || op(&cancel, &log),
-            move |w, result, cx| {
-                if w.active_task.as_ref().is_some_and(|t| t.id == task_id) {
-                    w.active_task = None;
-                }
-                if let Err(err) = result {
-                    w.set_banner(theme::CalloutKind::Danger, err.to_string());
-                } else {
-                    w.set_banner(
-                        theme::CalloutKind::Success,
-                        l10n::tr("tools.status.installed"),
-                    );
-                    w.refresh_tool_status(cx);
-                }
-            },
-        );
-        cx.notify();
-    }
-
-    pub fn bootstrap_cube_cli(&mut self, cx: &mut Context<'_, Self>) {
-        let install_dir = self.cube_install.directory.clone();
-        self.spawn_toolchain_op(l10n::tr("cube.installInTools"), cx, move |cancel, log| {
-            CubeInstallation::new(install_dir).install(cancel, log)
-        });
-    }
-
-    pub fn prepare_all_tools(&mut self, cx: &mut Context<'_, Self>) {
-        let Some(cli) = self.cube_cli.clone() else {
-            return self.bootstrap_cube_cli(cx);
-        };
-        self.spawn_toolchain_op(
-            l10n::tr("tools.action.installMissing"),
-            cx,
-            move |cancel, log| cli.prepare_all_tools(cancel, log),
-        );
-    }
-
-    pub fn request_bundle_update(
-        &mut self,
-        bundle: &CubeBundle,
-        target_version: &str,
-        cx: &mut Context<'_, Self>,
-    ) {
-        if bundle.name == "gnu-tools-for-stm32"
-            && bundle.installed
-            && let (Some(cur_m), Some(new_m)) = (
-                CubeCLI::major_version(&bundle.version),
-                CubeCLI::major_version(target_version),
-            )
-            && new_m > cur_m
-        {
-            self.pending_toolchain_modal = Some(PendingToolchainModal::GccMajorUpgrade {
-                name: bundle.name.clone(),
-                target_version: target_version.to_string(),
-                current_major: cur_m,
-                new_major: new_m,
-            });
-            cx.notify();
-            return;
-        }
-        self.execute_bundle_update(bundle.name.clone(), target_version.to_string(), cx);
-    }
-
-    pub fn execute_bundle_update(
-        &mut self,
-        name: String,
-        version: String,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let Some(cli) = self.cube_cli.clone() else {
-            return;
-        };
-        self.spawn_toolchain_op(format!("{name} -> {version}"), cx, move |cancel, log| {
-            cli.update_bundle(&name, &version, cancel, log)
-        });
-    }
-
-    pub fn execute_restore_bundle(
-        &mut self,
-        previous: CubeBundle,
-        current: CubeBundle,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let Some(cli) = self.cube_cli.clone() else {
-            return;
-        };
-        self.spawn_toolchain_op(
-            format!("{} -> {}", previous.name, previous.version),
-            cx,
-            move |cancel, log| cli.restore_previous_bundle(&previous, &current, cancel, log),
-        );
-    }
-
-    pub fn execute_remove_obsolete(
-        &mut self,
-        bundles: Vec<CubeBundle>,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let Some(cli) = self.cube_cli.clone() else {
-            return;
-        };
-        self.spawn_toolchain_op(
-            l10n::tr("tools.action.removeOldVersions"),
-            cx,
-            move |cancel, log| cli.remove_obsolete_bundles(&bundles, cancel, log),
-        );
-    }
-
-    pub fn toggle_serial_monitor(&mut self, project_id: Uuid, cx: &mut Context<'_, Self>) {
-        let Some(proj) = self.project_mut(project_id) else {
-            return;
-        };
-        if proj.serial.paused_port_to_resume.is_some() {
-            return;
-        }
-        if proj.serial.is_connected() {
-            proj.serial.disconnect();
-            proj.output
-                .serial
-                .append_direct(&l10n::tr("action.disconnect"), LineKind::Info);
-            cx.notify();
-            return;
-        }
-        let Some(port_id) = proj.prefs.selected_monitor_port.clone() else {
-            self.set_banner(
-                theme::CalloutKind::Warning,
-                l10n::tr("error.selectMonitorSerial"),
-            );
-            cx.notify();
-            return;
-        };
-        let Some(device) = self
-            .serial_devices
-            .iter()
-            .find(|d| d.id == port_id)
-            .cloned()
-        else {
-            self.set_banner(theme::CalloutKind::Warning, l10n::tr("issue.noSerialPort"));
-            cx.notify();
-            return;
-        };
-        let tx_rx = self.event_tx.clone();
-        let tx_disc = self.event_tx.clone();
-        let session = Uuid::new_v4();
-        let Some(proj) = self.project_mut(project_id) else {
-            return;
-        };
-        let settings = proj.prefs.configuration.serial.clone();
-        match proj.serial.connect(
-            session,
-            &device,
-            &settings,
-            move |bytes| {
-                let bytes = bytes.to_vec();
-                tx_rx.post(move |w, _| {
-                    if let Some(proj) = w.serial_project_mut(project_id, session) {
-                        let decoded = proj
-                            .serial
-                            .decode_received_bytes(&bytes, proj.prefs.receive_format);
-                        if !decoded.is_empty() {
-                            proj.output.serial.append_stream(&decoded);
-                        }
-                    }
-                });
-            },
-            move |reason| {
-                let reason = reason.to_string();
-                tx_disc.post(move |w, _| {
-                    if let Some(proj) = w.serial_project_mut(project_id, session) {
-                        proj.serial.disconnect();
-                        proj.output.serial.append_direct(&reason, LineKind::Warning);
-                    }
-                });
-            },
-        ) {
-            Ok(()) => {
-                proj.output.serial.append_direct(
-                    &format!("{} {}", l10n::tr("accessibility.connected"), device.label),
-                    LineKind::Success,
-                );
-            }
-            Err(err) => {
-                self.set_banner(theme::CalloutKind::Danger, err.to_string());
-            }
-        }
-        cx.notify();
-    }
-
-    pub fn send_serial_command(
-        &mut self,
-        project_id: Uuid,
-        command: SerialCommand,
-        cx: &mut Context<'_, Self>,
-    ) -> Option<gpui_kit::Task<bool>> {
-        let proj = self.project_mut(project_id)?;
-        let encoded = match command.payload() {
-            Ok(bytes) => bytes,
-            Err(e) => {
-                self.report_error(e, cx);
-                return None;
-            }
-        };
-        let (session, port) = proj.serial.begin_send()?;
-        cx.notify();
-        let write = cx.background_executor().spawn(async move {
-            port.send(&encoded)?;
-            Result::Ok(encoded)
-        });
-        Some(cx.spawn(async move |this, cx| {
-            let result = write.await;
-            this.update(cx, |w, cx| {
-                let Some(proj) = w.serial_project_mut(project_id, session) else {
-                    return false;
-                };
-                proj.serial.sending = false;
-                cx.notify();
-                match result {
-                    Ok(bytes) => {
-                        proj.serial.record_sent(bytes.len());
-                        proj.output
-                            .serial
-                            .append_direct(&command.echo_text(&bytes), LineKind::Tx);
-                        true
-                    }
-                    Err(e) => {
-                        w.report_error(e, cx);
-                        false
-                    }
-                }
-            })
-            .unwrap_or(false)
-        }))
-    }
-
-    fn check_connection(
-        selected: &ChipConnection,
-        confirmed: Option<&ChipConnection>,
-    ) -> Result<()> {
-        if confirmed.is_some_and(|c| c != selected) || !selected.present()? {
-            return Err(TekmorError::tr("error.confirmedTargetChanged"));
-        }
-        Ok(())
-    }
-
-    pub fn run_project_workflow(
-        &mut self,
-        project_id: Uuid,
-        action: WorkflowAction,
-        confirmed: Option<ConfirmedTarget>,
-        explicit_connection: Option<&ChipConnection>,
-        cx: &mut Context<'_, Self>,
-    ) {
-        if self.busy() {
-            return;
-        }
-        let Some(project) = self.project(project_id) else {
-            return;
-        };
-        if let Some(err) = project.corrupt_prefs_error.clone() {
-            return self.report_error(err, cx);
-        }
-        let building = matches!(
-            action,
-            WorkflowAction::Build
-                | WorkflowAction::Run
-                | WorkflowAction::Inspect
-                | WorkflowAction::Reconfigure
-        );
-        if building && project_id.is_nil() {
-            return self.report_error(l10n::tr("core.workflow.openProjectFirst"), cx);
-        }
-        let needs_hardware = !building || matches!(action, WorkflowAction::Run);
-        let selected_conn = if needs_hardware {
-            let connection = match self.resolve_project_connection_for(project_id) {
-                Ok((conn, _)) => conn,
-                Err(e) => return self.report_error(e, cx),
-            };
-            if let Err(e) = Self::check_connection(&connection, explicit_connection) {
-                return self.report_error(e, cx);
-            }
-            if matches!(action, WorkflowAction::ResetTarget)
-                && connection.flash_method() != FlashMethod::Swd
-            {
-                return self.report_error(l10n::tr("core.cube.requiresSWD"), cx);
-            }
-            self.pause_uart(&connection);
-            Some(connection)
-        } else {
-            None
-        };
-        if !project_id.is_nil() && !matches!(action, WorkflowAction::Inspect) {
-            self.store
-                .data_mut()
-                .workbench_layout
-                .select(tekmor_workbench::layout::ConsolePane::BuildLog, true);
-        }
-        let cube = self.cube_cli.clone();
-        let Some(proj) = self.project_mut(project_id) else {
-            return;
-        };
-        if building {
-            proj.needs_discovery = false;
-        }
-        proj.last_flash_progress = None;
-        proj.started_application = false;
-        let context = WorkflowContext {
-            project: (!project_id.is_nil()).then(|| proj.entry.path.clone()),
-            configuration: proj.prefs.configuration.clone(),
-            cube,
-            confirmed_target: confirmed,
-            target_connection: selected_conn,
-        };
-        let snapshot_sel = proj.selection_state();
-        let (task_id, cancel) = self.start_task(l10n::tr("status.preparing"), None, false);
-
-        let snapshot_devices = self.serial_devices.clone();
-        let snapshot_probes = self.probes.clone();
-        let snapshot_dfu = self.dfu_devices.clone();
-        let cli_opt = self.cube_cli.clone();
-        let tx = self.event_tx.clone();
-
-        std::thread::spawn(move || {
-            let inspecting = matches!(action, WorkflowAction::Inspect);
-            let tx_log = tx.clone();
-            let log: ToolLog = Arc::new(move |chunk| {
-                let line = chunk.to_string();
-                tx_log.post(move |w, _| {
-                    if !inspecting && let Some(proj) = w.project_mut(project_id) {
-                        proj.output.build.append_stream(&line);
-                    }
-                    w.tool_log.append_stream(&line);
-                });
-            });
-
-            let interaction = HostInteraction {
-                task_id,
-                project_id,
-                devices: snapshot_devices,
-                probes: snapshot_probes,
-                dfu: snapshot_dfu,
-                sel: snapshot_sel,
-                cli: cli_opt,
-                tx,
-            };
-
-            let result =
-                STM32Workflow::new().execute(action, &context, &interaction, &cancel, &log);
-            interaction
-                .tx
-                .post(move |w, cx| w.finish_workflow(task_id, project_id, result, cx));
-        });
-        cx.notify();
-    }
-
-    fn pause_uart(&mut self, connection: &ChipConnection) {
-        if let ChipConnection::Uart(dev) = connection {
-            for p in &mut self.projects {
-                p.serial.pause_for_flash(Some(&dev.id));
-            }
-        }
-    }
-
-    pub fn resume_uart(&mut self, cx: &mut Context<'_, Self>) {
-        let mut resume = Vec::new();
-        for p in &mut self.projects {
-            if let Some(port) = p.serial.take_paused_port_to_resume()
-                && p.prefs.selected_monitor_port.as_ref() == Some(&port)
-                && !p.serial.is_connected()
-            {
-                resume.push(p.entry.id);
-            }
-        }
-        for id in resume {
-            self.toggle_serial_monitor(id, cx);
-        }
-    }
-
-    pub fn dismiss_confirmation(&mut self, cx: &mut Context<'_, Self>) {
-        if self.pending_confirmation.take().is_some() {
-            self.resume_uart(cx);
-            cx.notify();
-        }
-    }
-
-    pub fn request_confirmed_safety_action(
-        &mut self,
-        project_id: Uuid,
-        action: PendingSafetyAction,
-        cx: &mut Context<'_, Self>,
-    ) {
-        if self.busy() {
-            return;
-        }
-        let Some(cli) = self.cube_cli.clone() else {
-            return self.report_error(l10n::tr("core.workflow.requireCube"), cx);
-        };
-        if let PendingSafetyAction::FlashFile { file, .. } = &action
-            && !file.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-                ["bin", "elf", "axf", "hex", "out"]
-                    .iter()
-                    .any(|fmt| e.eq_ignore_ascii_case(fmt))
-            })
-        {
-            return self.report_error(l10n::tr("core.image.invalidFile"), cx);
-        }
-        let conn = match self.resolve_project_connection_for(project_id) {
-            Ok((c, _)) => c,
-            Err(e) => return self.report_error(e, cx),
-        };
-        let Some(p) = self.project(project_id) else {
-            return;
-        };
-        if let Some(err) = p.corrupt_prefs_error.clone() {
-            return self.report_error(err, cx);
-        }
-        if let Err(e) = p.prefs.configuration.validate() {
-            return self.report_error(e, cx);
-        }
-        let options = p.prefs.configuration.flash_options.clone();
-        self.pause_uart(&conn);
-        let (task_id, cancel) = self.start_task(
-            l10n::tr("status.readingChip"),
-            Some(WorkflowStage::ReadingChip),
-            false,
-        );
-        let log = self.tool_log_sink();
-        self.spawn_thread(
-            move || {
-                CubeProgrammer::new(cli)
-                    .identify_target(&conn, &options, &cancel, &log)
-                    .and_then(|chip| {
-                        cancel.check()?;
-                        Ok((conn, chip))
-                    })
-            },
-            move |w, result, cx| {
-                w.finish_safety_identification(task_id, project_id, action, result, cx);
-            },
-        );
-        cx.notify();
-    }
-
-    fn spawn_chip_read<T: Send + 'static>(
-        &mut self,
-        conn: ChipConnection,
-        cx: &mut Context<'_, Self>,
-        work: impl FnOnce(
-            CubeProgrammer,
-            &ChipConnection,
-            &tekmor_core::project::FlashOptions,
-            &CancelToken,
-            &ToolLog,
-        ) -> T
-        + Send
-        + 'static,
-        finish: impl FnOnce(&mut Self, u64, T) + Send + 'static,
-    ) {
-        let Some(cli) = self.cube_cli.clone() else {
-            return self.report_error(l10n::tr("core.workflow.requireCube"), cx);
-        };
-        let id = conn.id();
-        if self.busy() || !self.reading_chips.insert(id) {
-            return;
-        }
-        let options = self
-            .active_project()
-            .map_or_default(|p| p.prefs.configuration.flash_options.clone());
-        let log = self.tool_log_sink();
-        self.spawn_thread(
-            move || {
-                work(
-                    CubeProgrammer::new(cli),
-                    &conn,
-                    &options,
-                    &CancelToken::new(),
-                    &log,
-                )
-            },
-            move |w, res, _| {
-                w.reading_chips.remove(&id);
-                finish(w, id, res);
-            },
-        );
-        cx.notify();
-    }
-
-    pub fn read_chip_info(&mut self, conn: ChipConnection, cx: &mut Context<'_, Self>) {
-        self.spawn_chip_read(
-            conn,
-            cx,
-            |prog, conn, options, cancel, log| match prog.read(conn, options, cancel, log) {
-                Ok(chip) => ChipReadStatus::Ready(chip),
-                Err(err) => ChipReadStatus::Failed(err.to_string()),
-            },
-            |w, id, status| {
-                w.chip_readings.insert(id, status);
-            },
-        );
-    }
-
-    pub fn read_option_bytes(&mut self, conn: ChipConnection, cx: &mut Context<'_, Self>) {
-        self.spawn_chip_read(
-            conn,
-            cx,
-            |prog, conn, options, cancel, log| {
-                let chip = prog.read(conn, options, cancel, log)?;
-                let info = prog.read_option_bytes(conn, options, cancel, log)?;
-                Ok((chip, info))
-            },
-            |w, _, res: Result<(ChipInformation, OptionBytesInfo)>| match res {
-                Ok((chip, info)) => {
-                    w.pending_option_bytes = Some(PendingOptionBytes { chip, info });
-                }
-                Err(err) => w.set_banner(theme::CalloutKind::Danger, err.to_string()),
-            },
-        );
-    }
-
-    pub fn check_for_updates(&mut self, cx: &mut Context<'_, Self>) {
-        if !self.updater.can_check() {
-            return;
-        }
-        let Some(public_key_b64) = self.updater.public_key_b64.clone() else {
-            self.updater.status = UpdateStatus::Unavailable;
-            return;
-        };
-        self.updater.status = UpdateStatus::Checking;
-        let manifest_url = self.updater.manifest_url.clone();
-        let current = self.updater.current_version.clone();
-        self.spawn_thread(
-            move || updater::check_for_updates(&manifest_url, &public_key_b64, &current),
-            |w, res, _| match res {
-                Ok(availability) => {
-                    w.updater.status = UpdateStatus::Idle;
-                    let skipped = w.store.data().skipped_update_version.as_deref();
-                    let suppressed = match &availability {
-                        UpdateAvailability::Downloadable { version, .. }
-                        | UpdateAvailability::Announcement { version, .. } => {
-                            skipped == Some(version.as_str())
-                        }
-                        UpdateAvailability::UpToDate => false,
-                    };
-                    w.updater.availability = (!suppressed).then_some(availability);
-                }
-                Err(failure) => w.updater.status = UpdateStatus::Failed(failure),
-            },
-        );
-        cx.notify();
-    }
-
-    pub fn download_and_stage_update(
-        &mut self,
-        version: String,
-        artifact: ReleaseArtifact,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let cancel = CancelToken::new();
-        self.updater.status = UpdateStatus::Downloading {
-            received: 0,
-            expected: (artifact.size > 0).then_some(artifact.size),
-        };
-        let tx_prog = self.event_tx.clone();
-        self.spawn_thread(
-            move || {
-                updater::download_and_verify_artifact(&artifact, &version, &cancel, |done, exp| {
-                    tx_prog.post(move |w, _| {
-                        w.updater.status = UpdateStatus::Downloading {
-                            received: done,
-                            expected: exp,
-                        };
-                    });
-                })
-            },
-            |w, res, _| match res {
-                Ok(path) => {
-                    w.updater.staged_package = Some(path);
-                    w.updater.status = UpdateStatus::WaitingToRestart;
-                }
-                Err(failure) => w.updater.status = UpdateStatus::Failed(failure),
-            },
-        );
-        cx.notify();
-    }
-
-    pub fn launch_update(&mut self, cx: &mut Context<'_, Self>) {
-        if self.busy() || !self.updater.can_restart() {
-            return;
-        }
-        let Some(path) = self.updater.staged_package.clone() else {
-            return;
-        };
-        self.updater.status = UpdateStatus::Installing;
-        self.spawn_thread(
-            move || updater::launch_staged_installer(&path),
-            |w, result, _| match result {
-                Ok(()) => {
-                    w.updater.staged_package = None;
-                    w.updater.availability = None;
-                    w.updater.status = UpdateStatus::Idle;
-                    w.set_banner(
-                        theme::CalloutKind::Success,
-                        l10n::tr("settings.updates.opened"),
-                    );
-                }
-                Err(e) => w.updater.status = UpdateStatus::Failed(e),
-            },
-        );
-        cx.notify();
-    }
-
     pub fn stop_active_task(&mut self, cx: &mut Context<'_, Self>) {
         if let Some(ref task) = self.active_task
-            && !matches!(
-                task.stage,
-                Some(WorkflowStage::Writing | WorkflowStage::Erasing)
-            )
+            && task.can_cancel()
         {
             task.cancel.cancel();
             cx.notify();
@@ -1606,8 +903,9 @@ impl Workspace {
         }
         self.stop_active_task(cx);
         for proj in &mut self.projects {
-            proj.serial.disconnect();
+            proj.monitor.session.disconnect();
         }
+        self.serial.monitor.session.disconnect();
         self.terminal_sessions.stop_all_bounded();
         true
     }
@@ -1615,302 +913,6 @@ impl Workspace {
     pub fn set_banner(&mut self, kind: theme::CalloutKind, msg: String) {
         self.status_notice = Some((kind, msg));
         self.notice_seq = self.notice_seq.wrapping_add(1);
-    }
-
-    pub fn add_snippet(&mut self, snippet: SerialSnippet, cx: &mut Context<'_, Self>) {
-        self.store.data_mut().serial_snippets.push(snippet);
-        self.save_preferences();
-        cx.notify();
-    }
-
-    pub fn remove_snippet(&mut self, id: Uuid, cx: &mut Context<'_, Self>) {
-        self.store.data_mut().serial_snippets.retain(|s| s.id != id);
-        self.save_preferences();
-        cx.notify();
-    }
-
-    pub fn resolve_project_connection_for(&self, id: Uuid) -> Result<(ChipConnection, usize)> {
-        let proj = self
-            .project(id)
-            .ok_or_else(|| TekmorError::tr("core.workflow.openProjectFirst"))?;
-        let sel = proj.selection_state();
-        select_connection_from_inventory(
-            proj.prefs.configuration.flash,
-            &sel,
-            &self.serial_devices,
-            &self.probes,
-            &self.dfu_devices,
-        )
-    }
-
-    fn handle_workflow_event(&mut self, task_id: Uuid, project_id: Uuid, event: WorkflowEvent) {
-        let Some(task) = self.active_task.as_mut().filter(|task| task.id == task_id) else {
-            return;
-        };
-        match &event {
-            WorkflowEvent::Stage(stage) => {
-                task.stage = Some(stage.clone());
-                task.blocks_quit = matches!(stage, WorkflowStage::Writing | WorkflowStage::Erasing);
-            }
-            WorkflowEvent::WriteEnded => {
-                task.blocks_quit = false;
-                task.stage = None;
-            }
-            _ => {}
-        }
-        if let WorkflowEvent::ChipRead(conn, chip) = event {
-            self.chip_readings
-                .insert(conn.id(), ChipReadStatus::Ready(*chip));
-            return;
-        }
-        let Some(proj) = self.project_mut(project_id) else {
-            return;
-        };
-        match event {
-            WorkflowEvent::ApplicationStarted => proj.started_application = true,
-            WorkflowEvent::ClearArtifact => {
-                proj.last_artifact = None;
-                proj.firmware_usage = None;
-            }
-            WorkflowEvent::Presets { names, selected } => {
-                proj.presets = names;
-                proj.prefs.configuration.cmake.configure_preset = selected;
-                proj.targets.clear();
-                self.persist_project_prefs(project_id);
-            }
-            WorkflowEvent::Targets { names, selected } => {
-                proj.targets = names;
-                proj.prefs.configuration.cmake.target = selected;
-                self.persist_project_prefs(project_id);
-            }
-            WorkflowEvent::BuiltArtifact { path, usage } => {
-                proj.last_artifact = Some(path);
-                if let Some(u) = usage {
-                    proj.firmware_usage = Some(u);
-                }
-            }
-            WorkflowEvent::FirmwareUsage(usage) => proj.firmware_usage = Some(usage),
-            WorkflowEvent::FlashProgress(fp) => proj.last_flash_progress = Some(fp),
-            _ => {}
-        }
-    }
-
-    fn finish_workflow(
-        &mut self,
-        task_id: Uuid,
-        project_id: Uuid,
-        result: Result<WorkflowOutcome>,
-        cx: &mut Context<'_, Self>,
-    ) {
-        if self.active_task.as_ref().is_none_or(|t| t.id != task_id) {
-            return;
-        }
-        self.active_task = None;
-        if let Some(p) = self.project_mut(project_id) {
-            match result {
-                Ok(outcome) => {
-                    let kind = if outcome == WorkflowOutcome::AwaitingTarget {
-                        LineKind::Warning
-                    } else {
-                        LineKind::Success
-                    };
-                    let text = match outcome {
-                        WorkflowOutcome::Inspected(_) => String::new(),
-                        WorkflowOutcome::AwaitingTarget => l10n::tr("status.selectTarget"),
-                        WorkflowOutcome::Built(path) => {
-                            l10n::tr_args("status.buildComplete", &[&path.display().to_string()])
-                        }
-                        WorkflowOutcome::TargetReset => l10n::tr("status.targetReset"),
-                        WorkflowOutcome::FlashErased => l10n::tr("status.flashErased"),
-                        WorkflowOutcome::FlashDumped { path, .. } => {
-                            l10n::tr_args("status.flashDumped", &[&path.display().to_string()])
-                        }
-                        WorkflowOutcome::Flashed if p.started_application => {
-                            l10n::tr("status.verifiedAndStarted")
-                        }
-                        WorkflowOutcome::Flashed
-                            if p.last_flash_progress.is_some_and(|fp| {
-                                fp.reset == tekmor_core::error::ResetState::Confirmed
-                            }) =>
-                        {
-                            l10n::tr("status.verifiedAndReset")
-                        }
-                        WorkflowOutcome::Flashed => l10n::tr("status.verifiedNeedsReset"),
-                    };
-                    if !text.is_empty() {
-                        p.output.build.append_direct(&text, kind);
-                    }
-                }
-                Err(TekmorError::Cancelled) => {
-                    p.output
-                        .build
-                        .append_direct(&l10n::tr("status.cancelled"), LineKind::Info);
-                }
-                Err(err) => {
-                    p.output
-                        .build
-                        .append_direct(&err.to_string(), LineKind::Error);
-                    self.set_banner(theme::CalloutKind::Danger, err.to_string());
-                }
-            }
-        }
-        self.resume_uart(cx);
-        self.discover_if_ready(cx);
-    }
-
-    fn finish_safety_identification(
-        &mut self,
-        task_id: Uuid,
-        project_id: Uuid,
-        action: PendingSafetyAction,
-        result: Result<(ChipConnection, ChipInformation)>,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let Some(task) = self.active_task.as_ref().filter(|t| t.id == task_id) else {
-            return;
-        };
-        let cancelled = task.cancel.is_cancelled();
-        self.active_task = None;
-        if cancelled {
-            self.resume_uart(cx);
-            return;
-        }
-        match result {
-            Ok((connection, chip)) => {
-                let check = self
-                    .resolve_project_connection_for(project_id)
-                    .and_then(|(selected, _)| Self::check_connection(&selected, Some(&connection)));
-                if let Err(error) = check {
-                    self.resume_uart(cx);
-                    return self.report_error(error, cx);
-                }
-                let require_bin_address = matches!(
-                    &action,
-                    PendingSafetyAction::FlashFile { file, .. }
-                        if file.extension().is_some_and(|e| e.eq_ignore_ascii_case("bin"))
-                );
-                self.pending_confirmation = Some(PendingHardwareConfirmation {
-                    project_id,
-                    action,
-                    connection,
-                    chip,
-                    require_bin_address,
-                    address_input: String::new(),
-                    error: None,
-                });
-            }
-            Err(err) => {
-                self.resume_uart(cx);
-                self.report_error(err, cx);
-            }
-        }
-    }
-}
-
-struct HostInteraction {
-    task_id: Uuid,
-    project_id: Uuid,
-    devices: Vec<SerialDevice>,
-    probes: Vec<STLinkProbe>,
-    dfu: Vec<DFUDevice>,
-    sel: HardwareSelectionState,
-    cli: Option<CubeCLI>,
-    tx: WorkspaceEventTx<BgCallback>,
-}
-
-impl WorkflowInteraction for HostInteraction {
-    fn select_flash_connection(&self, method: FlashMethod) -> Result<(ChipConnection, usize)> {
-        select_connection_from_inventory(method, &self.sel, &self.devices, &self.probes, &self.dfu)
-    }
-
-    fn prepare_programmer_connection(
-        &self,
-        connection: &ChipConnection,
-        cancel: &CancelToken,
-    ) -> Result<()> {
-        cancel.check()?;
-        let (selected, _) = select_connection_from_inventory(
-            connection.flash_method(),
-            &self.sel,
-            &DeviceDiscovery::serial()?,
-            &DeviceDiscovery::probes()?,
-            &DeviceDiscovery::dfu_devices()?,
-        )?;
-        if &selected != connection {
-            return Err(TekmorError::tr("error.confirmedTargetChanged"));
-        }
-        Ok(())
-    }
-
-    fn check_tools(&self, build: bool, programmer: bool, cancel: &CancelToken) -> Result<()> {
-        let Some(ref cli) = self.cli else {
-            return Err(TekmorError::tr("core.workflow.requireCube"));
-        };
-        let status = cli.tool_status(cancel)?;
-        if build && let Some(issue) = status.build_issue {
-            return Err(TekmorError::msg(issue));
-        }
-        if programmer && let Some(issue) = status.programmer_issue {
-            return Err(TekmorError::msg(issue));
-        }
-        Ok(())
-    }
-
-    fn receive(&self, event: WorkflowEvent) {
-        let (task_id, project_id) = (self.task_id, self.project_id);
-        self.tx
-            .post(move |w, _| w.handle_workflow_event(task_id, project_id, event));
-    }
-}
-
-pub fn select_connection_from_inventory(
-    method: FlashMethod,
-    sel: &HardwareSelectionState,
-    serial_devices: &[SerialDevice],
-    probes: &[STLinkProbe],
-    dfu_devices: &[DFUDevice],
-) -> Result<(ChipConnection, usize)> {
-    match method {
-        FlashMethod::Swd => {
-            if probes.is_empty() {
-                return Err(TekmorError::tr("issue.noSTLink"));
-            }
-            let p = probes
-                .iter()
-                .find(|p| Some(p.id) == sel.selected_probe_id)
-                .ok_or_else(|| TekmorError::tr("issue.selectSTLink"))?;
-            if !p.can_identify(probes) {
-                return Err(TekmorError::tr("issue.ambiguousSTLink"));
-            }
-            Ok((ChipConnection::Swd(p.clone()), probes.len()))
-        }
-        FlashMethod::Dfu => {
-            if dfu_devices.is_empty() {
-                return Err(TekmorError::tr("issue.noDFU"));
-            }
-            let d = dfu_devices
-                .iter()
-                .find(|d| Some(d.id) == sel.selected_dfu_id)
-                .ok_or_else(|| TekmorError::tr("issue.selectDFU"))?;
-            if !d.can_identify(dfu_devices) {
-                return Err(TekmorError::tr("issue.ambiguousDFU"));
-            }
-            Ok((ChipConnection::Dfu(d.clone()), dfu_devices.len()))
-        }
-        FlashMethod::Uart => {
-            if serial_devices.is_empty() {
-                return Err(TekmorError::tr("issue.noSerialPort"));
-            }
-            let port = sel
-                .flash_port
-                .as_ref()
-                .ok_or_else(|| TekmorError::tr("quickbar.selectFlashPort"))?;
-            serial_devices
-                .iter()
-                .find(|d| &d.id == port)
-                .map(|d| (ChipConnection::Uart(d.clone()), serial_devices.len()))
-                .ok_or_else(|| TekmorError::tr("issue.serialDisconnected"))
-        }
     }
 }
 

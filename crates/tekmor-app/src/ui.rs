@@ -1,6 +1,6 @@
 use crate::theme::type_scale;
 use crate::theme::{icon, mono_font_family};
-use crate::workspace::{ProjectState, Workspace};
+use crate::workspace::{Target, TargetState, Workspace};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::group_box::{GroupBox, GroupBoxVariants as _};
@@ -13,7 +13,6 @@ use gpui_kit::{
     Stateful, StyleRefinement, TestSupportExt, Window, div, prelude::*, px,
 };
 use tekmor_core::l10n;
-use uuid::Uuid;
 
 pub fn ws_click(
     ws: &Entity<Workspace>,
@@ -42,20 +41,20 @@ pub fn menu_item(
         .on_click(ws_click(ws, f))
 }
 
-pub fn project_pref_item(
+pub fn target_pref_item(
     label: impl Into<SharedString>,
     checked: bool,
     disabled: bool,
     ws: &Entity<Workspace>,
-    project_id: Uuid,
-    f: impl Fn(&mut ProjectState) + 'static,
+    target: impl Into<Target> + Copy + 'static,
+    f: impl Fn(&mut TargetState) + 'static,
 ) -> PopupMenuItem {
     let owner = ws.clone();
     PopupMenuItem::new(label)
         .disabled(disabled)
         .checked(checked)
         .on_click(move |_, _, cx| {
-            owner.update(cx, |w, cx| w.update_project_prefs(project_id, cx, &f));
+            owner.update(cx, |w, cx| w.update_target_prefs(target, cx, &f));
         })
 }
 
@@ -309,7 +308,7 @@ pub fn connection_rate_label(swd: bool, v: Option<u32>) -> String {
 pub fn connection_rates(
     mut menu: gpui_kit::component::menu::PopupMenu,
     ws_entity: &Entity<Workspace>,
-    project_id: Uuid,
+    target: impl Into<Target> + Copy + 'static,
     swd: bool,
     selected: Option<u32>,
     busy: bool,
@@ -323,12 +322,12 @@ pub fn connection_rates(
         FlashOptions::UART_BAUD_RATES.map(Some).to_vec()
     };
     for &value in &choices {
-        menu = menu.item(project_pref_item(
+        menu = menu.item(target_pref_item(
             connection_rate_label(swd, value),
             selected == value,
             busy,
             ws_entity,
-            project_id,
+            target,
             move |p| {
                 let options = &mut p.prefs.configuration.flash_options;
                 if swd {
@@ -340,4 +339,42 @@ pub fn connection_rates(
         ));
     }
     menu
+}
+
+/// Lay out a page's own header and body without consulting navigation.
+pub fn page(
+    title: String,
+    actions: impl IntoElement,
+    body: impl IntoElement,
+    cx: &App,
+) -> gpui_kit::AnyElement {
+    use gpui_kit::TestSupportExt as _;
+    v_flex()
+        .size_full()
+        .child(
+            h_flex()
+                .id("page-toolbar")
+                .test_support()
+                .h(px(44.))
+                .flex_shrink_0()
+                .items_center()
+                .px(px(18.))
+                .gap(px(8.))
+                .bg(cx.theme().background)
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .child(
+                    div()
+                        .id("detail-title")
+                        .test_support()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .truncate()
+                        .child(title),
+                )
+                .child(actions),
+        )
+        .child(div().flex_1().overflow_hidden().child(body))
+        .into_any_element()
 }

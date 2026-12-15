@@ -1,0 +1,260 @@
+use super::{
+    CancelToken, Context, CubeBundle, CubeCLI, CubeInstallation, PendingToolchainModal,
+    ReleaseArtifact, Result, ToolLog, UpdateAvailability, UpdateStatus, Workspace, l10n, theme,
+    updater,
+};
+
+impl Workspace {
+    pub fn refresh_tool_status(&mut self, cx: &mut Context<'_, Self>) {
+        self.cube_cli = match self.cube_install.cli() {
+            Ok(cli) => cli,
+            Err(e) => {
+                self.tool_status = None;
+                self.cube_cli = None;
+                return self.report_error(e, cx);
+            }
+        };
+        let Some(cli) = self.cube_cli.clone() else {
+            self.tool_status = None;
+            return;
+        };
+        self.spawn_thread(
+            move || cli.tool_status(&CancelToken::new()),
+            |w, res, cx| match res {
+                Ok(status) => {
+                    w.tool_status = Some(status);
+                    w.discover_if_ready(cx);
+                }
+                Err(err) => w.set_banner(theme::CalloutKind::Warning, err.to_string()),
+            },
+        );
+        cx.notify();
+    }
+
+    pub fn refresh_online_bundles(&self, cx: &mut Context<'_, Self>) {
+        let Some(cli) = self.cube_cli.clone() else {
+            return;
+        };
+        let log = self.tool_log_sink();
+        self.spawn_thread(
+            move || cli.latest_online_bundles(&CancelToken::new(), &log),
+            |w, res, _| match res {
+                Ok(bundles) => w.online_bundles = bundles,
+                Err(err) => w.set_banner(theme::CalloutKind::Warning, err.to_string()),
+            },
+        );
+        cx.notify();
+    }
+
+    fn spawn_toolchain_op(
+        &mut self,
+        label: String,
+        cx: &mut Context<'_, Self>,
+        op: impl FnOnce(&CancelToken, &ToolLog) -> Result<()> + Send + 'static,
+    ) {
+        if self.busy() {
+            return;
+        }
+        let (task_id, cancel) = self.start_task(label, None, true);
+        let log = self.tool_log_sink();
+        self.spawn_thread(
+            move || op(&cancel, &log),
+            move |w, result, cx| {
+                if w.active_task.as_ref().is_some_and(|t| t.id == task_id) {
+                    w.active_task = None;
+                }
+                if let Err(err) = result {
+                    w.set_banner(theme::CalloutKind::Danger, err.to_string());
+                } else {
+                    w.set_banner(
+                        theme::CalloutKind::Success,
+                        l10n::tr("tools.status.installed"),
+                    );
+                    w.refresh_tool_status(cx);
+                }
+            },
+        );
+        cx.notify();
+    }
+
+    pub fn bootstrap_cube_cli(&mut self, cx: &mut Context<'_, Self>) {
+        let install_dir = self.cube_install.directory.clone();
+        self.spawn_toolchain_op(l10n::tr("cube.installInTools"), cx, move |cancel, log| {
+            CubeInstallation::new(install_dir).install(cancel, log)
+        });
+    }
+
+    pub fn prepare_all_tools(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(cli) = self.cube_cli.clone() else {
+            return self.bootstrap_cube_cli(cx);
+        };
+        self.spawn_toolchain_op(
+            l10n::tr("tools.action.installMissing"),
+            cx,
+            move |cancel, log| cli.prepare_all_tools(cancel, log),
+        );
+    }
+
+    pub fn request_bundle_update(
+        &mut self,
+        bundle: &CubeBundle,
+        target_version: &str,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if bundle.name == "gnu-tools-for-stm32"
+            && bundle.installed
+            && let (Some(cur_m), Some(new_m)) = (
+                CubeCLI::major_version(&bundle.version),
+                CubeCLI::major_version(target_version),
+            )
+            && new_m > cur_m
+        {
+            self.pending_toolchain_modal = Some(PendingToolchainModal::GccMajorUpgrade {
+                name: bundle.name.clone(),
+                target_version: target_version.to_string(),
+                current_major: cur_m,
+                new_major: new_m,
+            });
+            cx.notify();
+            return;
+        }
+        self.execute_bundle_update(bundle.name.clone(), target_version.to_string(), cx);
+    }
+
+    pub fn execute_bundle_update(
+        &mut self,
+        name: String,
+        version: String,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(cli) = self.cube_cli.clone() else {
+            return;
+        };
+        self.spawn_toolchain_op(format!("{name} -> {version}"), cx, move |cancel, log| {
+            cli.update_bundle(&name, &version, cancel, log)
+        });
+    }
+
+    pub fn execute_restore_bundle(
+        &mut self,
+        previous: CubeBundle,
+        current: CubeBundle,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(cli) = self.cube_cli.clone() else {
+            return;
+        };
+        self.spawn_toolchain_op(
+            format!("{} -> {}", previous.name, previous.version),
+            cx,
+            move |cancel, log| cli.restore_previous_bundle(&previous, &current, cancel, log),
+        );
+    }
+
+    pub fn execute_remove_obsolete(
+        &mut self,
+        bundles: Vec<CubeBundle>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(cli) = self.cube_cli.clone() else {
+            return;
+        };
+        self.spawn_toolchain_op(
+            l10n::tr("tools.action.removeOldVersions"),
+            cx,
+            move |cancel, log| cli.remove_obsolete_bundles(&bundles, cancel, log),
+        );
+    }
+
+    pub fn check_for_updates(&mut self, cx: &mut Context<'_, Self>) {
+        if !self.updater.can_check() {
+            return;
+        }
+        let Some(public_key_b64) = self.updater.public_key_b64.clone() else {
+            self.updater.status = UpdateStatus::Unavailable;
+            return;
+        };
+        self.updater.status = UpdateStatus::Checking;
+        let manifest_url = self.updater.manifest_url.clone();
+        let current = self.updater.current_version.clone();
+        self.spawn_thread(
+            move || updater::check_for_updates(&manifest_url, &public_key_b64, &current),
+            |w, res, _| match res {
+                Ok(availability) => {
+                    w.updater.status = UpdateStatus::Idle;
+                    let skipped = w.store.data().skipped_update_version.as_deref();
+                    let suppressed = match &availability {
+                        UpdateAvailability::Downloadable { version, .. }
+                        | UpdateAvailability::Announcement { version, .. } => {
+                            skipped == Some(version.as_str())
+                        }
+                        UpdateAvailability::UpToDate => false,
+                    };
+                    w.updater.availability = (!suppressed).then_some(availability);
+                }
+                Err(failure) => w.updater.status = UpdateStatus::Failed(failure),
+            },
+        );
+        cx.notify();
+    }
+
+    pub fn download_and_stage_update(
+        &mut self,
+        version: String,
+        artifact: ReleaseArtifact,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let cancel = CancelToken::new();
+        self.updater.status = UpdateStatus::Downloading {
+            received: 0,
+            expected: (artifact.size > 0).then_some(artifact.size),
+        };
+        let tx_prog = self.event_tx.clone();
+        self.spawn_thread(
+            move || {
+                updater::download_and_verify_artifact(&artifact, &version, &cancel, |done, exp| {
+                    tx_prog.post(move |w, _| {
+                        w.updater.status = UpdateStatus::Downloading {
+                            received: done,
+                            expected: exp,
+                        };
+                    });
+                })
+            },
+            |w, res, _| match res {
+                Ok(path) => {
+                    w.updater.staged_package = Some(path);
+                    w.updater.status = UpdateStatus::WaitingToRestart;
+                }
+                Err(failure) => w.updater.status = UpdateStatus::Failed(failure),
+            },
+        );
+        cx.notify();
+    }
+
+    pub fn launch_update(&mut self, cx: &mut Context<'_, Self>) {
+        if self.busy() || !self.updater.can_restart() {
+            return;
+        }
+        let Some(path) = self.updater.staged_package.clone() else {
+            return;
+        };
+        self.updater.status = UpdateStatus::Installing;
+        self.spawn_thread(
+            move || updater::launch_staged_installer(&path),
+            |w, result, _| match result {
+                Ok(()) => {
+                    w.updater.staged_package = None;
+                    w.updater.availability = None;
+                    w.updater.status = UpdateStatus::Idle;
+                    w.set_banner(
+                        theme::CalloutKind::Success,
+                        l10n::tr("settings.updates.opened"),
+                    );
+                }
+                Err(e) => w.updater.status = UpdateStatus::Failed(e),
+            },
+        );
+        cx.notify();
+    }
+}

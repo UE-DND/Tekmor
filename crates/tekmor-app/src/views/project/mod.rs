@@ -1,8 +1,12 @@
 use super::PanelAnimation;
-use crate::components::quick_config_bar;
+use crate::workspace::commands;
+use gpui_kit::Div;
+use tekmor_core::stm32_workflow::WorkflowAction;
+mod toolbar;
 use crate::components::workbench::WorkbenchView;
-use crate::views::project_inspector;
-use crate::workspace::{PendingSafetyAction, Workspace};
+mod inspector;
+use crate::workspace::Target;
+use crate::workspace::Workspace;
 use gpui_kit::component::{
     ActiveTheme, ResizableState, h_flex, h_resizable, resizable_panel, v_flex,
 };
@@ -11,7 +15,7 @@ use gpui_kit::{
 };
 use uuid::Uuid;
 
-pub struct ProjectDetailView {
+pub struct ProjectPage {
     project_id: Uuid,
     pub directory: std::path::PathBuf,
     ws: Entity<Workspace>,
@@ -20,18 +24,19 @@ pub struct ProjectDetailView {
     inspector_split: Entity<ResizableState>,
 }
 
-impl ProjectDetailView {
+impl ProjectPage {
     pub fn new(
         project_id: Uuid,
         ws: Entity<Workspace>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
-        let workbench = cx.new(|cx| WorkbenchView::new(project_id, ws.clone(), window, cx));
+        let workbench =
+            cx.new(|cx| WorkbenchView::new(Target::Project(project_id), ws.clone(), window, cx));
         let inspector_split = cx.new(|_| ResizableState::default());
         #[expect(
             clippy::expect_used,
-            reason = "ProjectDetailView is only constructed for an open project"
+            reason = "ProjectPage is only constructed for an open project"
         )]
         let directory = ws
             .read(cx)
@@ -53,24 +58,23 @@ impl ProjectDetailView {
     }
 }
 
-impl Render for ProjectDetailView {
+impl Render for ProjectPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        if self.project_id.is_nil() && !self.ws.read(cx).device_flash {
-            return v_flex()
-                .size_full()
-                .child(self.workbench.clone())
-                .into_any_element();
-        }
-        let inspector_visible =
-            self.project_id.is_nil() || self.ws.read(cx).store.data().inspector_visible;
+        let inspector_visible = self.ws.read(cx).store.data().inspector_visible;
         let fraction = self.animation.fraction(inspector_visible, window, cx);
         let ws = self.ws.read(cx);
         let pid = self.project_id;
         let inspector_width = ws.store.data().inspector_width;
 
-        let quick_bar = quick_config_bar::render_quick_config_bar(ws, pid, &self.ws, cx);
+        let quick_bar = toolbar::render_toolbar(
+            ws,
+            window.viewport_size().width < px(1180.),
+            pid,
+            &self.ws,
+            cx,
+        );
         let inspector_el = (inspector_visible || self.animation.transition.is_some())
-            .then(|| project_inspector::render_project_inspector(ws, pid, self.ws.clone(), cx));
+            .then(|| inspector::render_project_inspector(ws, pid, self.ws.clone(), cx));
 
         let main_area: AnyElement = if let Some(insp) = inspector_el {
             if self.animation.transition.is_some() {
@@ -125,40 +129,38 @@ impl Render for ProjectDetailView {
             .size_full()
             .bg(cx.theme().background)
             .on_drop::<ExternalPaths>(move |paths, _, cx| {
-                drop_firmware(&ws_drop, pid, paths, cx);
+                super::flash::drop_firmware(&ws_drop, Target::Project(pid), paths, cx);
             })
             .child(quick_bar)
+            .when_some(ws.flash_conflict(pid), |d, msg| {
+                d.child(div().px(px(12.)).child(crate::ui::caption(msg, cx)))
+            })
             .child(div().flex_1().overflow_hidden().child(main_area))
             .into_any_element()
     }
 }
 
-pub(super) fn drop_firmware(
-    ws_drop: &Entity<Workspace>,
-    pid: Uuid,
-    paths: &ExternalPaths,
-    cx: &mut gpui_kit::App,
-) {
-    if let Some(first) = paths.0.iter().find(|p| {
-        p.extension().is_some_and(|e| {
-            e.eq_ignore_ascii_case("elf")
-                || e.eq_ignore_ascii_case("hex")
-                || e.eq_ignore_ascii_case("bin")
+/// Attach only the active project's shortcuts to the window dispatch path.
+pub(super) fn bind_actions(root: Div, id: Uuid, ws: &Entity<Workspace>) -> Div {
+    let build = ws.clone();
+    let run = ws.clone();
+    let inspector = ws.clone();
+    let split = ws.clone();
+    super::serial::bind_actions(root, Target::Project(id), ws)
+        .on_action(move |_: &commands::BuildProject, _, cx| {
+            build.update(cx, |w, cx| {
+                w.run_workflow(id, WorkflowAction::Build, None, None, cx);
+            });
         })
-    }) {
-        let file = first.clone();
-        ws_drop.update(cx, |w, cx| {
-            if pid.is_nil() {
-                w.open_flash_target(pid, cx);
-            }
-            w.request_confirmed_safety_action(
-                pid,
-                PendingSafetyAction::FlashFile {
-                    file,
-                    standalone: true,
-                },
-                cx,
-            );
-        });
-    }
+        .on_action(move |_: &commands::BuildAndFlash, _, cx| {
+            run.update(cx, |w, cx| {
+                w.run_workflow(id, WorkflowAction::Run, None, None, cx);
+            });
+        })
+        .on_action(move |_: &commands::ToggleInspector, _, cx| {
+            inspector.update(cx, Workspace::toggle_inspector);
+        })
+        .on_action(move |_: &commands::ToggleWorkbench, _, cx| {
+            split.update(cx, Workspace::toggle_workbench_split);
+        })
 }

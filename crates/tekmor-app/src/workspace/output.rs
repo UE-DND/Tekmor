@@ -144,36 +144,6 @@ impl ConsoleTabState {
     }
 }
 
-pub struct WorkspaceOutput {
-    pub build: ConsoleTabState,
-    pub serial: ConsoleTabState,
-}
-
-impl WorkspaceOutput {
-    pub fn new() -> Self {
-        Self {
-            build: ConsoleTabState::new(ConsoleMode::Build),
-            serial: ConsoleTabState::new(ConsoleMode::Serial),
-        }
-    }
-
-    pub const fn tab(&self, kind: ConsoleKind) -> Option<&ConsoleTabState> {
-        match kind {
-            ConsoleKind::Build => Some(&self.build),
-            ConsoleKind::Serial => Some(&self.serial),
-            ConsoleKind::ToolLog => None,
-        }
-    }
-
-    pub const fn tab_mut(&mut self, kind: ConsoleKind) -> Option<&mut ConsoleTabState> {
-        match kind {
-            ConsoleKind::Build => Some(&mut self.build),
-            ConsoleKind::Serial => Some(&mut self.serial),
-            ConsoleKind::ToolLog => None,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -2,6 +2,7 @@ use crate::components::console_find_bar::ConsoleFindBar;
 use crate::theme::type_scale;
 use crate::theme::{FIND_CURRENT, FIND_HIGHLIGHT, hexa, icon, mono_font_family};
 use crate::ui;
+use crate::workspace::Target;
 use crate::workspace::Workspace;
 use crate::workspace::output::ConsoleKind;
 use gpui_kit::assets::IconName;
@@ -22,11 +23,10 @@ use tekmor_workbench::ansi::AnsiColor;
 use tekmor_workbench::auto_follow::ScrollMetrics;
 use tekmor_workbench::console_buffer::LineKind;
 use tekmor_workbench::search::MatchField;
-use uuid::Uuid;
 
 pub struct ConsoleViewport {
     kind: ConsoleKind,
-    project_id: Option<Uuid>,
+    target: Option<Target>,
     ws: Entity<Workspace>,
     scroll_handle: VirtualListScrollHandle,
     find_bar: Entity<ConsoleFindBar>,
@@ -63,26 +63,26 @@ impl ConsoleViewport {
                 button("view-devices", "action.viewDevices")
                     .custom(style.foreground(cx.theme().secondary_foreground))
                     .on_click(ui::ws_click(&self.ws, |w, cx| {
-                        w.select_section(crate::preferences::SidebarSection::Devices, cx);
+                        w.navigate(crate::preferences::Page::Devices, cx);
                     })),
             )
     }
 
     pub fn new(
         kind: ConsoleKind,
-        project_id: Option<Uuid>,
+        target: Option<Target>,
         ws: Entity<Workspace>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
-        let find_bar = cx.new(|cx| ConsoleFindBar::new(kind, project_id, ws.clone(), window, cx));
+        let find_bar = cx.new(|cx| ConsoleFindBar::new(kind, target, ws.clone(), window, cx));
         let sub = cx.observe(&ws, |this, _, cx| {
             this.sync_scroll_on_update(cx);
             cx.notify();
         });
         Self {
             kind,
-            project_id,
+            target,
             ws,
             scroll_handle: VirtualListScrollHandle::new(),
             find_bar,
@@ -130,7 +130,7 @@ impl ConsoleViewport {
         {
             let ws_e = self.ws.clone();
             let k = self.kind;
-            let pid = self.project_id;
+            let pid = self.target;
             cx.defer(move |cx| {
                 ws_e.update(cx, |w, cx| {
                     if let Some(tab) = w.console_tab_mut(k, pid) {
@@ -162,7 +162,7 @@ impl ConsoleViewport {
         &self,
         ws: &'a Workspace,
     ) -> Option<&'a crate::workspace::output::ConsoleTabState> {
-        ws.console_tab(self.kind, self.project_id)
+        ws.console_tab(self.kind, self.target)
     }
 }
 
@@ -259,21 +259,24 @@ impl Render for ConsoleViewport {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let workspace = self.ws.read(cx);
         let build =
-            self.kind == ConsoleKind::Build && self.project_id.is_some_and(|id| !id.is_nil());
+            self.kind == ConsoleKind::Build && matches!(self.target, Some(Target::Project(_)));
         let serial = self.kind == ConsoleKind::Serial;
         let ready = workspace
             .tool_status
             .as_ref()
             .is_some_and(|s| s.build_issue.is_none());
         let busy = workspace.busy();
-        let selected = workspace.visible_project();
+        let selected = self.target.and_then(|id| workspace.target(id));
         let can_listen = selected.is_some_and(|p| {
             workspace
                 .serial_devices
                 .iter()
                 .any(|d| Some(&d.id) == p.prefs.selected_monitor_port.as_ref())
         });
-        let connected = selected.is_some_and(|p| p.serial.is_connected());
+        let connected = self
+            .target
+            .and_then(|id| workspace.monitor(id))
+            .is_some_and(|m| m.session.is_connected());
         let font_size = workspace.store.data().console_font_size;
         let row_height = (font_size * 1.55).ceil();
 
@@ -311,7 +314,7 @@ impl Render for ConsoleViewport {
             .and_then(|t| t.buffer.longest_row_index())
             .unwrap_or(0);
         let view_entity = cx.entity();
-        let pid_jump = self.project_id;
+        let pid_jump = self.target;
         let scroll_owner = cx.weak_entity();
         v_flex()
             .on_scroll(move |_, window, _| {
@@ -370,7 +373,7 @@ impl Render for ConsoleViewport {
                                 d.child(
                                     Button::new("start-build")
                                         .small()
-                                        .disabled(ready && busy)
+                                        .disabled(ready && !matches!(pid_jump,Some(Target::Project(id)) if workspace.can_build(id,false)))
                                         .custom(ButtonCustomVariant::new(cx)
                                             .color(cx.theme().info.opacity(0.08))
                                             .foreground(cx.theme().info)
@@ -382,14 +385,14 @@ impl Render for ConsoleViewport {
                                         .text_size(type_scale::BODY)
                                         .on_click(ui::ws_click(&self.ws, move |w, cx| {
                                             if !ready {
-                                                w.select_section(
-                                                    crate::preferences::SidebarSection::Toolchains,
+                                                w.navigate(
+                                                    crate::preferences::Page::Toolchains,
                                                     cx,
                                                 );
                                             } else if !busy
                                                 && let Some(id) = pid_jump
                                             {
-                                                w.run_project_workflow(
+                                                w.run_workflow(
                                                     id,
                                                     tekmor_core::stm32_workflow::WorkflowAction::Build,
                                                     None,
@@ -419,8 +422,8 @@ impl Render for ConsoleViewport {
                                     };
                                     let (rows, gap) = tab.buffer.raw_rows();
                                     let project_root = this
-                                        .project_id
-                                        .and_then(|pid| w.project(pid))
+                                        .target
+                                        .and_then(|pid|match pid{Target::Project(id)=>w.project(id),_=>None})
                                         .map(|p| p.entry.path.clone());
 
                                     range

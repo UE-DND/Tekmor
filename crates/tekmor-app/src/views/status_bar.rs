@@ -1,4 +1,4 @@
-use crate::preferences::SidebarSection;
+use crate::preferences::Page;
 use crate::theme::{icon, inline_status_dot, mono_font_family};
 use crate::ui;
 use crate::workspace::Workspace;
@@ -9,7 +9,7 @@ use gpui_kit::component::separator::Separator;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::status_bar::StatusBar;
 use gpui_kit::component::tag::Tag;
-use gpui_kit::component::{ActiveTheme, Selectable as _, Sizable as _};
+use gpui_kit::component::{ActiveTheme, Disableable as _, Selectable as _, Sizable as _};
 use gpui_kit::{AnyElement, App, Entity, div, prelude::*, px};
 use tekmor_core::l10n;
 use tekmor_core::project::FlashMethod;
@@ -18,19 +18,20 @@ use tekmor_core::updater::{UpdateAvailability, UpdateStatus};
 use tekmor_workbench::layout::ConsolePane;
 
 pub fn render_status_bar(ws: &Workspace, owner: &Entity<Workspace>, cx: &App) -> AnyElement {
-    let tab = if ws.active_section == SidebarSection::ToolLog {
+    let target = ws.active_target();
+    let selected = target.and_then(|id| ws.target(id));
+    let monitor = target.and_then(|id| ws.monitor(id));
+    let tab = if ws.active_page == Page::ToolLog {
         Some(&ws.tool_log)
     } else {
-        ws.visible_project().and_then(|p| {
-            ConsoleKind::from_pane(ws.active_pane()).and_then(|kind| p.output.tab(kind))
-        })
+        ConsoleKind::from_pane(ws.active_pane()).and_then(|kind| ws.console_tab(kind, target))
     };
     let (label, status_color) = ws.active_task.as_ref().map_or_else(
         || {
-            ws.visible_project().map_or_else(
+            selected.map_or_else(
                 || (l10n::tr("status.ready"), cx.theme().success),
                 |p| {
-                    let key = if !p.entry.id.is_nil()
+                    let key = if ws.visible_project().is_some()
                         && ws
                             .tool_status
                             .as_ref()
@@ -38,12 +39,12 @@ pub fn render_status_bar(ws: &Workspace, owner: &Entity<Workspace>, cx: &App) ->
                     {
                         "statusBar.guidance.installBuildTools"
                     } else if ws.active_pane() == ConsolePane::Serial {
-                        if p.serial.is_connected() {
+                        if monitor.is_some_and(|m| m.session.is_connected()) {
                             "accessibility.connected"
                         } else {
                             "statusBar.guidance.connectSerial"
                         }
-                    } else if ws.resolve_project_connection_for(p.entry.id).is_err() {
+                    } else if target.is_some_and(|id| ws.resolve_connection(id).is_err()) {
                         match p.prefs.configuration.flash {
                             FlashMethod::Swd => "statusBar.guidance.connectProbe",
                             FlashMethod::Dfu => "statusBar.guidance.connectDFU",
@@ -55,7 +56,9 @@ pub fn render_status_bar(ws: &Workspace, owner: &Entity<Workspace>, cx: &App) ->
                         .is_none_or(|s| s.programmer_issue.is_some())
                     {
                         "statusBar.guidance.installProgrammer"
-                    } else if !p.entry.id.is_nil() && p.prefs.configuration.cmake.target.is_none() {
+                    } else if matches!(ws.active_page, Page::Project(_))
+                        && p.prefs.configuration.cmake.target.is_none()
+                    {
                         "statusBar.guidance.selectTarget"
                     } else {
                         "status.ready"
@@ -84,6 +87,11 @@ pub fn render_status_bar(ws: &Workspace, owner: &Entity<Workspace>, cx: &App) ->
                 Some(WorkflowStage::StartingApplication) => l10n::tr("status.startApplication"),
                 Some(WorkflowStage::Erasing) => l10n::tr("status.erasingFlash"),
                 None => task.label.clone(),
+            };
+            let label = if let Some(target) = task.owner {
+                format!("{} · {label}", ws.owner_label(target))
+            } else {
+                label
             };
             (label, cx.theme().info)
         },
@@ -120,14 +128,26 @@ pub fn render_status_bar(ws: &Workspace, owner: &Entity<Workspace>, cx: &App) ->
         })
         .left(div().truncate().text_color(status_color).child(label));
 
+    if let Some(task) = &ws.active_task {
+        bar = bar.left(
+            ui::icon_button(
+                "status-stop-btn",
+                IconName::Square,
+                l10n::tr("action.cancelTask"),
+            )
+            .small()
+            .tooltip(l10n::tr("help.cancelTask"))
+            .disabled(!task.can_cancel())
+            .on_click(ui::ws_click(owner, Workspace::stop_active_task)),
+        );
+    }
     if let Some(t) = update {
         bar = bar.right(ui::outline_tag(Tag::info(), t));
     }
 
     if let Some(t) = tab {
         let lines = l10n::tr_plural("count.lines", t.buffer.line_count());
-        let stats = ws
-            .visible_project()
+        let stats = monitor
             .filter(|_| ws.active_pane() == ConsolePane::Serial)
             .map_or_else(
                 || {
@@ -141,8 +161,8 @@ pub fn render_status_bar(ws: &Workspace, owner: &Entity<Workspace>, cx: &App) ->
                         "status.serialLines",
                         &[
                             &lines,
-                            &byte_count(p.serial.total_rx_bytes),
-                            &byte_count(p.serial.total_tx_bytes),
+                            &byte_count(p.session.total_rx_bytes),
+                            &byte_count(p.session.total_tx_bytes),
                         ],
                     )
                 },

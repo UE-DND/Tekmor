@@ -212,11 +212,7 @@ impl ProjectTerminalView {
         let p = w
             .project(self.project_id)
             .ok_or_else(|| l10n::tr("error.projectFolderMissing"))?;
-        let dir = if self.project_id.is_nil() {
-            std::env::home_dir().ok_or_else(|| l10n::tr("error.home"))?
-        } else {
-            p.entry.path.clone()
-        };
+        let dir = p.entry.path.clone();
         if !dir.is_dir() {
             return Err(l10n::tr("error.projectFolderMissing"));
         }

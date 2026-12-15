@@ -19,7 +19,26 @@ pub struct ToolLogView {
 }
 
 impl ToolLogView {
-    pub fn find(&self, toggle: bool, window: &mut Window, cx: &mut App) {
+    /// Keep log commands scoped to this page, even with an open project.
+    pub(super) fn bind_actions(
+        root: gpui_kit::Div,
+        view: &Entity<Self>,
+        ws: &Entity<Workspace>,
+    ) -> gpui_kit::Div {
+        use crate::workspace::commands;
+        let find = view.clone();
+        let clear = ws.clone();
+        root.on_action(move |_: &commands::FindInConsole, window, cx| {
+            find.update(cx, |log, cx| log.find(false, window, cx));
+        })
+        .on_action(move |_: &commands::ClearActiveConsole, _, cx| {
+            clear.update(cx, |w, cx| {
+                w.tool_log.clear();
+                cx.notify();
+            });
+        })
+    }
+    fn find(&self, toggle: bool, window: &mut Window, cx: &mut App) {
         let open = self.ws.update(cx, |w, cx| {
             w.tool_log.find_open = !toggle || !w.tool_log.find_open;
             cx.notify();

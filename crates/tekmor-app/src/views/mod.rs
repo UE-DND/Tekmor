@@ -1,9 +1,11 @@
 pub mod devices;
+pub mod flash;
 pub mod hardware_confirmation;
-pub mod main_split;
 pub mod option_bytes;
-pub mod project_detail;
-pub mod project_inspector;
+pub mod project;
+pub mod workspace_view;
+
+pub mod serial;
 pub mod settings;
 pub mod sidebar;
 pub mod status_bar;

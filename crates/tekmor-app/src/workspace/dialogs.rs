@@ -3,7 +3,6 @@ use crate::theme::CalloutKind;
 use gpui_kit::{App, Context, Entity, PathPromptOptions};
 use std::future::Future;
 use std::path::PathBuf;
-use uuid::Uuid;
 
 impl Workspace {
     fn finish_export(
@@ -54,10 +53,15 @@ impl Workspace {
         });
     }
 
-    pub fn choose_and_flash_firmware(ws: &Entity<Self>, project_id: Uuid, cx: &App) {
+    pub fn choose_and_flash_firmware(
+        ws: &Entity<Self>,
+        target: impl Into<super::Target>,
+        cx: &App,
+    ) {
+        let target = target.into();
         Self::choose_path(ws, false, cx, move |w, path, cx| {
             w.request_confirmed_safety_action(
-                project_id,
+                target,
                 PendingSafetyAction::FlashFile {
                     file: path,
                     standalone: true,

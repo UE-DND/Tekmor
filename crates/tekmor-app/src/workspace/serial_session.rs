@@ -9,7 +9,6 @@ pub struct SerialMonitorSession {
     pub connection_id: Option<Uuid>,
     pub sending: bool,
     pub active_port: Option<String>,
-    pub paused_port_to_resume: Option<String>,
     connection: Option<Arc<SerialConnection>>,
     decoder: SerialDecoder,
     hex_view: SerialHexView,
@@ -23,7 +22,6 @@ impl SerialMonitorSession {
             connection_id: None,
             sending: false,
             active_port: None,
-            paused_port_to_resume: None,
             connection: None,
             decoder: SerialDecoder::new(),
             hex_view: SerialHexView::new(),
@@ -44,7 +42,7 @@ impl SerialMonitorSession {
         on_rx: impl Fn(&[u8]) + Send + Sync + 'static,
         on_disconnect: impl Fn(&str) + Send + Sync + 'static,
     ) -> Result<()> {
-        self.disconnect();
+        debug_assert!(!self.is_connected());
         self.reset_decoder();
 
         let conn = SerialConnection::open(device.clone(), settings, on_rx, on_disconnect)?;
@@ -61,23 +59,6 @@ impl SerialMonitorSession {
         self.connection_id = None;
         self.sending = false;
         self.active_port = None;
-    }
-
-    /// Releases the serial port temporarily while flashing/erasing uses the same hardware port.
-    pub fn pause_for_flash(&mut self, flash_port: Option<&str>) -> Option<String> {
-        let active = self.active_port.clone()?;
-        if let Some(target) = flash_port
-            && target != active
-        {
-            return None;
-        }
-        self.disconnect();
-        self.paused_port_to_resume = Some(active.clone());
-        Some(active)
-    }
-
-    pub const fn take_paused_port_to_resume(&mut self) -> Option<String> {
-        self.paused_port_to_resume.take()
     }
 
     pub fn reset_decoder(&mut self) {
@@ -104,38 +85,5 @@ impl SerialMonitorSession {
 
     pub const fn record_sent(&mut self, len: usize) {
         self.total_tx_bytes = self.total_tx_bytes.saturating_add(len);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pause_for_flash_tracks_matching_port_and_restores_cleanly() {
-        let mut session = SerialMonitorSession::new();
-        session.active_port = Some("/dev/cu.usbmodem1".into());
-
-        // Non-matching flash port does not pause monitor
-        assert!(session.pause_for_flash(Some("/dev/cu.other")).is_none());
-        assert_eq!(session.active_port.as_deref(), Some("/dev/cu.usbmodem1"));
-
-        // Matching flash port pauses and remembers port to resume
-        assert_eq!(
-            session
-                .pause_for_flash(Some("/dev/cu.usbmodem1"))
-                .as_deref(),
-            Some("/dev/cu.usbmodem1")
-        );
-        assert!(session.active_port.is_none());
-        assert_eq!(
-            session.paused_port_to_resume.as_deref(),
-            Some("/dev/cu.usbmodem1")
-        );
-        assert_eq!(
-            session.take_paused_port_to_resume().as_deref(),
-            Some("/dev/cu.usbmodem1")
-        );
-        assert!(session.paused_port_to_resume.is_none());
     }
 }

@@ -1,12 +1,12 @@
-use crate::preferences::{PreferencesStore, SidebarSection};
+use crate::preferences::{Page, PreferencesStore};
 use crate::theme::type_scale;
 use crate::theme::{self, CalloutKind, ui_font_family};
 use crate::views::{
-    devices, hardware_confirmation::HardwareConfirmationModal, option_bytes,
-    project_detail::ProjectDetailView, settings::SettingsView, sidebar, status_bar, title_bar,
-    tool_log::ToolLogView, toolchains,
+    devices, hardware_confirmation::HardwareConfirmationModal, option_bytes, project::ProjectPage,
+    settings::SettingsView, sidebar, status_bar, title_bar, tool_log::ToolLogView, toolchains,
 };
 use crate::workspace::{PendingToolchainModal, Workspace, commands};
+use crate::{components::workbench::WorkbenchView, workspace::Target};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{DialogFooter, DialogId};
 use gpui_kit::component::notification::Notification;
@@ -19,14 +19,16 @@ use gpui_kit::{
     TestSupportExt, Window, div, prelude::*, px,
 };
 use tekmor_core::l10n;
-use tekmor_core::stm32_workflow::WorkflowAction;
+
 use uuid::Uuid;
 
 struct WorkspaceNotice;
 
-pub struct MainSplitView {
+pub struct WorkspaceView {
     pub workspace: Entity<Workspace>,
-    detail_views: Vec<(Uuid, Entity<ProjectDetailView>)>,
+    flash: Entity<WorkbenchView>,
+    serial: Entity<WorkbenchView>,
+    detail_views: Vec<(Uuid, Entity<ProjectPage>)>,
     tool_log_view: Entity<ToolLogView>,
     settings_view: Entity<SettingsView>,
     hw_dialog_id: Option<DialogId>,
@@ -54,7 +56,7 @@ fn sync_dialog<T>(
     }
 }
 
-impl MainSplitView {
+impl WorkspaceView {
     pub fn new(store: PreferencesStore, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let workspace = cx.new(|cx| Workspace::initialize(store, cx));
         let tool_log_view = cx.new(|cx| ToolLogView::new(workspace.clone(), window, cx));
@@ -80,6 +82,8 @@ impl MainSplitView {
         });
 
         Self {
+            flash: cx.new(|cx| WorkbenchView::new(Target::Flash, workspace.clone(), window, cx)),
+            serial: cx.new(|cx| WorkbenchView::new(Target::Serial, workspace.clone(), window, cx)),
             workspace,
             detail_views: Vec::new(),
             tool_log_view,
@@ -201,81 +205,28 @@ impl MainSplitView {
         id: Uuid,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
-    ) -> Entity<ProjectDetailView> {
+    ) -> Entity<ProjectPage> {
         if let Some((_, existing)) = self.detail_views.iter().find(|(pid, _)| *pid == id) {
             return existing.clone();
         }
         let ws = self.workspace.clone();
-        let created = cx.new(|cx| ProjectDetailView::new(id, ws, window, cx));
+        let created = cx.new(|cx| ProjectPage::new(id, ws, window, cx));
         self.detail_views.push((id, created.clone()));
         created
     }
 
-    fn workbench(&self, cx: &App) -> Option<Entity<crate::components::workbench::WorkbenchView>> {
-        let pid = self.workspace.read(cx).visible_project()?.entry.id;
-        Some(
-            self.detail_views
-                .iter()
-                .find(|(id, _)| *id == pid)?
-                .1
-                .read(cx)
-                .workbench
-                .clone(),
-        )
-    }
-
-    fn run_visible_workflow(&self, action: WorkflowAction, skip_nil: bool, cx: &mut App) {
+    fn step_console_match(&self, forward: bool, cx: &mut App) {
         self.workspace.update(cx, |w, cx| {
-            if let Some(id) = w
-                .visible_project()
-                .map(|p| p.entry.id)
-                .filter(|id| !id.is_nil() || (!skip_nil && w.device_flash))
-            {
-                w.run_project_workflow(id, action, None, None, cx);
+            if let Some(tab) = w.active_tab_mut() {
+                tab.step_match(forward);
+                cx.notify();
             }
         });
-    }
-
-    fn step_console_match(&self, forward: bool, cx: &mut App) {
-        if let Some(wb) = self.workbench(cx) {
-            wb.update(cx, |wb, cx| wb.change_match(forward, cx));
-        } else if self.workspace.read(cx).active_section == SidebarSection::ToolLog {
-            self.workspace.update(cx, |w, cx| {
-                w.tool_log.step_match(forward);
-                cx.notify();
-            });
-        }
     }
 
     fn bind_actions(this: Div, cx: &Context<'_, Self>) -> Div {
         this.on_action(cx.listener(|v, _: &commands::OpenProject, _, cx| {
             Workspace::choose_path(&v.workspace, true, cx, Workspace::add_project);
-        }))
-        .on_action(cx.listener(|v, _: &commands::BuildProject, _, cx| {
-            v.run_visible_workflow(WorkflowAction::Build, true, cx);
-        }))
-        .on_action(cx.listener(|v, _: &commands::BuildAndFlash, _, cx| {
-            v.run_visible_workflow(WorkflowAction::Run, true, cx);
-        }))
-        .on_action(cx.listener(|v, _: &commands::ResetTarget, _, cx| {
-            v.run_visible_workflow(WorkflowAction::ResetTarget, false, cx);
-        }))
-        .on_action(cx.listener(|v, _: &commands::ToggleSerialMonitor, _, cx| {
-            v.workspace.update(cx, |w, cx| {
-                if let Some(p) = w.visible_project().filter(|_| !w.device_flash) {
-                    let id = p.entry.id;
-                    w.show_pane(tekmor_workbench::layout::ConsolePane::Serial, cx);
-                    w.toggle_serial_monitor(id, cx);
-                }
-            });
-        }))
-        .on_action(cx.listener(|v, _: &commands::FindInConsole, window, cx| {
-            if let Some(wb) = v.workbench(cx) {
-                wb.update(cx, |wb, cx| wb.search(false, window, cx));
-            } else if v.workspace.read(cx).active_section == SidebarSection::ToolLog {
-                v.tool_log_view
-                    .update(cx, |log, cx| log.find(false, window, cx));
-            }
         }))
         .on_action(cx.listener(|v, _: &commands::FindNextMatch, _, cx| {
             v.step_console_match(true, cx);
@@ -283,28 +234,12 @@ impl MainSplitView {
         .on_action(cx.listener(|v, _: &commands::FindPrevMatch, _, cx| {
             v.step_console_match(false, cx);
         }))
-        .on_action(cx.listener(|v, _: &commands::ClearActiveConsole, _, cx| {
-            if let Some(wb) = v.workbench(cx) {
-                wb.update(cx, |wb, cx| wb.clear(cx));
-            } else if v.workspace.read(cx).active_section == SidebarSection::ToolLog {
-                v.workspace.update(cx, |w, cx| {
-                    w.tool_log.clear();
-                    cx.notify();
-                });
-            }
-        }))
         .on_action(cx.listener(|v, _: &commands::StopWorkflow, _, cx| {
             v.workspace.update(cx, Workspace::stop_active_task);
         }))
-        .on_action(cx.listener(|v, _: &commands::ToggleInspector, _, cx| {
-            v.workspace.update(cx, Workspace::toggle_inspector);
-        }))
-        .on_action(cx.listener(|v, _: &commands::ToggleWorkbench, _, cx| {
-            v.workspace.update(cx, Workspace::toggle_workbench_split);
-        }))
         .on_action(cx.listener(|v, _: &commands::OpenSettings, _, cx| {
             v.workspace.update(cx, |w, cx| {
-                w.select_section(SidebarSection::Settings, cx);
+                w.navigate(Page::Settings, cx);
             });
         }))
         .on_action(cx.listener(|v, _: &commands::CloseWindow, window, cx| {
@@ -447,7 +382,7 @@ fn open_toolchain_modal(
     })
 }
 
-impl Render for MainSplitView {
+impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let section = {
             let ws = self.workspace.read(cx);
@@ -456,62 +391,53 @@ impl Render for MainSplitView {
                     .iter()
                     .any(|p| p.entry.id == *pid && p.entry.path == view.read(cx).directory)
             });
-            ws.active_section.clone()
+            ws.active_page.clone()
         };
 
         let ws_entity = self.workspace.clone();
+        let mut root = v_flex().track_focus(&self.focus_handle);
         let content: AnyElement = match section {
-            SidebarSection::Settings => self.settings_view.clone().into_any_element(),
-            SidebarSection::Project(pid) => {
-                self.project_detail_for(pid, window, cx).into_any_element()
+            Page::Settings => self.settings_view.clone().into_any_element(),
+            Page::Project(pid) => {
+                root = super::project::bind_actions(root, pid, &ws_entity);
+                let project = self.project_detail_for(pid, window, cx);
+                root = WorkbenchView::bind_actions(root, &project.read(cx).workbench);
+                project.into_any_element()
             }
-            SidebarSection::Devices if self.workspace.read(cx).device_flash => self
-                .project_detail_for(Uuid::nil(), window, cx)
-                .into_any_element(),
-            SidebarSection::Devices => {
-                let owner = ws_entity.clone();
-                div()
-                    .id("devices-root")
-                    .size_full()
-                    .on_drop::<gpui_kit::ExternalPaths>(move |paths, _, cx| {
-                        super::project_detail::drop_firmware(&owner, Uuid::nil(), paths, cx);
-                    })
-                    .child(devices::render_devices(
-                        self.workspace.read(cx),
-                        &ws_entity,
-                        cx,
-                    ))
-                    .into_any_element()
+            Page::Flash => {
+                root = super::flash::bind_actions(root, &ws_entity);
+                root = WorkbenchView::bind_actions(root, &self.flash);
+                super::flash::render(ws_entity.read(cx), &ws_entity, self.flash.clone(), cx)
             }
-            SidebarSection::Toolchains => {
+            Page::Serial => {
+                root = super::serial::bind_actions(root, Target::Serial, &ws_entity);
+                root = WorkbenchView::bind_actions(root, &self.serial);
+                super::serial::render(self.serial.clone(), cx)
+            }
+            Page::Devices => devices::render_devices(ws_entity.read(cx), &ws_entity, cx),
+            Page::Toolchains => {
                 toolchains::render_toolchains(self.workspace.read(cx), &ws_entity, cx)
             }
-            SidebarSection::ToolLog => self.tool_log_view.clone().into_any_element(),
+            Page::ToolLog => {
+                root = ToolLogView::bind_actions(root, &self.tool_log_view, &ws_entity);
+                self.tool_log_view.clone().into_any_element()
+            }
         };
 
         let ws = self.workspace.read(cx);
-        let content = v_flex()
+        let content = div()
+            .id("main-detail")
+            .test_support()
             .size_full()
-            .child(title_bar::render_title_bar(ws, &ws_entity, cx))
-            .child(
-                div()
-                    .id("main-detail")
-                    .test_support()
-                    .flex_1()
-                    .overflow_hidden()
-                    .child(content),
-            )
-            .child(status_bar::render_status_bar(ws, &ws_entity, cx));
-        let root = v_flex()
-            .track_focus(&self.focus_handle)
+            .overflow_hidden()
+            .child(content);
+        let root = root
             .size_full()
             .font_family(ui_font_family())
             .text_size(type_scale::BODY)
             .bg(cx.theme().sidebar)
             .text_color(cx.theme().foreground)
-            .when(cfg!(target_os = "windows"), |root| {
-                root.child(title_bar::render_window_controls(window, cx))
-            })
+            .child(title_bar::render(window, cx))
             .child(
                 div().flex_1().overflow_hidden().child(
                     h_resizable("main-split-layout")
@@ -519,11 +445,12 @@ impl Render for MainSplitView {
                             resizable_panel()
                                 .size(px(260.))
                                 .size_range(px(204.)..px(340.))
-                                .child(sidebar::render_sidebar(ws, &ws_entity, window, cx)),
+                                .child(sidebar::render_sidebar(ws, &ws_entity, cx)),
                         )
                         .child(resizable_panel().child(content)),
                 ),
-            );
+            )
+            .child(status_bar::render_status_bar(ws, &ws_entity, cx));
 
         Self::bind_actions(root, cx)
     }
@@ -531,7 +458,7 @@ impl Render for MainSplitView {
 
 #[cfg(test)]
 mod tests {
-    use super::{MainSplitView, PreferencesStore, Uuid, commands, theme};
+    use super::{PreferencesStore, Uuid, WorkspaceView, commands, theme};
     use gpui_kit::{
         AppContext, Context, TestAppContext, base::Root, px, size, test::TestWindowExt,
     };
@@ -555,7 +482,7 @@ mod tests {
         let handle = cx.open_window(
             size(px(880.), px(560.)),
             |window, cx: &mut Context<'_, Root>| {
-                let view = cx.new(|cx| MainSplitView::new(store, window, cx));
+                let view = cx.new(|cx| WorkspaceView::new(store, window, cx));
                 owner = Some(view.read(cx).workspace.clone());
                 Root::new(view, window, cx)
             },
@@ -563,6 +490,93 @@ mod tests {
         (handle, owner.unwrap())
     }
 
+    #[gpui_kit::test]
+    fn clear_shortcut_only_affects_the_visible_console(cx: &mut TestAppContext) {
+        use crate::preferences::Page;
+        use tekmor_workbench::console_buffer::LineKind;
+        let root = std::env::temp_dir().join(format!("tekmor-commands-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let _cleanup =
+            std::mem::DropGuard::new(root.clone(), |dir| std::fs::remove_dir_all(dir).unwrap());
+        let (handle, owner) = open_workspace(cx, root.join("settings.json"));
+        #[cfg(target_os = "windows")]
+        let clear = "ctrl-k";
+        #[cfg(target_os = "macos")]
+        let clear = "cmd-k";
+        for page in [Page::Settings, Page::Flash, Page::Serial, Page::ToolLog] {
+            cx.update_window(handle.into(), |_, window, cx| {
+                owner.update(cx, |w, cx| {
+                    w.flash.output.append_direct("flash marker", LineKind::Info);
+                    w.serial
+                        .monitor
+                        .output
+                        .append_direct("serial marker", LineKind::Info);
+                    w.tool_log.append_direct("tools marker", LineKind::Info);
+                    w.navigate(page.clone(), cx);
+                });
+                window.render_frame(cx);
+            })
+            .unwrap();
+            cx.simulate_keystrokes(handle.into(), clear);
+            cx.run_until_parked();
+            cx.update(|cx| {
+                let w = owner.read(cx);
+                assert_eq!(
+                    w.flash.output.buffer.transcript().contains("flash marker"),
+                    page != Page::Flash
+                );
+                assert_eq!(
+                    w.serial
+                        .monitor
+                        .output
+                        .buffer
+                        .transcript()
+                        .contains("serial marker"),
+                    page != Page::Serial
+                );
+                assert_eq!(
+                    w.tool_log.buffer.transcript().contains("tools marker"),
+                    page != Page::ToolLog
+                );
+            });
+        }
+    }
+
+    #[gpui_kit::test]
+    fn window_controls_span_both_columns_across_navigation(cx: &mut TestAppContext) {
+        use crate::preferences::Page;
+        let root = std::env::temp_dir().join(format!("tekmor-window-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let _cleanup =
+            std::mem::DropGuard::new(root.clone(), |dir| std::fs::remove_dir_all(dir).unwrap());
+        let (handle, owner) = open_workspace(cx, root.join("settings.json"));
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let original = window.find("window-controls-bar").bounds();
+            for page in [
+                Page::Flash,
+                Page::Settings,
+                Page::Serial,
+                Page::Devices,
+                Page::Toolchains,
+                Page::ToolLog,
+            ] {
+                owner.update(cx, |w, cx| w.navigate(page, cx));
+                window.render_frame(cx);
+                let bar = window.find("window-controls-bar").bounds();
+                let body = window.find("main-detail").bounds();
+                let add = window.find("add-project-control").bounds();
+                assert_eq!(bar, original);
+                assert_eq!(body.top(), bar.bottom());
+                assert_eq!(body.right(), bar.right());
+                assert!(bar.left() < add.left());
+                assert!(add.top() >= body.top());
+            }
+        })
+        .unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
     // GPUI's headless platform stops at start_window_move with unimplemented!().
     #[gpui_kit::test]
     #[should_panic(expected = "not implemented")]
@@ -575,7 +589,7 @@ mod tests {
         let (handle, owner) = open_workspace(cx, root.join("settings.json"));
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
-            let at = window.find("detail-title").bounds().center();
+            let at = window.find("window-controls-bar").bounds().center();
             window.pointer_down(at, MouseButton::Left, cx);
             owner.update(cx, |_, cx| cx.notify());
             window.render_frame(cx);
@@ -622,7 +636,7 @@ mod tests {
         let settings = root.join("settings.json");
         let (handle, owner) = open_workspace(cx, settings.clone());
         cx.update_window(handle.into(), |_, window, cx| {
-            use crate::preferences::SidebarSection;
+            use crate::preferences::Page;
             use tekmor_core::l10n::{self, AppLanguage};
             let _restore = std::mem::DropGuard::new(l10n::language(), l10n::set_language);
             for appearance in [theme::AppearanceMode::Dark, theme::AppearanceMode::Light] {
@@ -630,14 +644,16 @@ mod tests {
                 for language in [AppLanguage::English, AppLanguage::ZhHans] {
                     l10n::set_language(language);
                     for section in [
-                        SidebarSection::Devices,
-                        SidebarSection::Toolchains,
-                        SidebarSection::Project(Uuid::nil()),
+                        Page::Devices,
+                        Page::Flash,
+                        Page::Toolchains,
+                        Page::Serial,
+                        Page::Settings,
                     ] {
-                        owner.update(cx, |w, cx| w.select_section(section, cx));
+                        owner.update(cx, |w, cx| w.navigate(section, cx));
                         window.render_frame(cx);
                         let name = window.find("detail-title").bounds();
-                        let title = window.find("tekmor-title-bar").bounds();
+                        let title = window.find("page-toolbar").bounds();
                         assert!(name.size.width > px(120.) && name.right() <= title.right());
                         assert_eq!(name.left(), title.left() + px(18.));
                     }
@@ -665,26 +681,27 @@ mod tests {
         }
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
-            let title = window.find("tekmor-title-bar").bounds();
+            let title = window.find("page-toolbar").bounds();
             let name = window.find("detail-title").bounds();
             let add = window.find("add-project-control").bounds();
             let detail = window.find("main-detail").bounds();
             assert_eq!(title.left(), detail.left());
-            assert_eq!(title.bottom(), detail.top());
+            assert_eq!(title.top(), detail.top());
             assert_eq!(title.right(), detail.right());
             assert!(
                 name.left() > detail.left() && name.right() <= detail.right(),
                 "{name:?} {detail:?}"
             );
             assert!(add.right() <= title.left());
-            if cfg!(target_os = "macos") && !window.is_fullscreen() {
-                assert!(add.top() >= title.bottom());
-            } else {
-                assert!(add.top() >= title.top() && add.bottom() <= title.bottom());
-            }
+            assert!(add.top() >= window.find("window-controls-bar").bounds().bottom());
             let p = owner.read(cx).visible_project().unwrap();
             assert_eq!(
-                p.prefs.configuration.cmake.configure_preset.as_deref(),
+                p.state
+                    .prefs
+                    .configuration
+                    .cmake
+                    .configure_preset
+                    .as_deref(),
                 Some("Release")
             );
             window.click("serial", cx);
@@ -696,14 +713,14 @@ mod tests {
         })
         .unwrap();
         cx.update_window(handle.into(), |_, window, cx| {
-            use crate::preferences::SidebarSection;
+            use crate::preferences::Page;
             use crate::workspace::output::ConsoleKind;
             let (project_id, layout) = owner.update(cx, |w, cx| {
                 let id = w.visible_project().unwrap().entry.id;
                 w.toggle_workbench_split(cx);
                 w.show_pane(ConsolePane::BuildLog, cx);
                 let layout = w.store.data().workbench_layout.clone();
-                w.select_section(SidebarSection::Project(Uuid::nil()), cx);
+                w.navigate(Page::Serial, cx);
                 (id, layout)
             });
             window.render_frame(cx);
@@ -712,27 +729,27 @@ mod tests {
                 w.toggle_workbench_split(cx);
                 w.active_tab_mut().unwrap().find_open = true;
                 assert!(
-                    w.console_tab(ConsoleKind::Serial, Some(Uuid::nil()))
+                    w.console_tab(ConsoleKind::Serial, Some(crate::workspace::Target::Serial))
                         .unwrap()
                         .find_open
                 );
                 assert!(
-                    !w.console_tab(ConsoleKind::Serial, Some(project_id))
+                    !w.console_tab(ConsoleKind::Serial, Some(project_id.into()))
                         .unwrap()
                         .find_open
                 );
-                w.select_section(SidebarSection::Devices, cx);
-                w.open_flash_target(Uuid::nil(), cx);
+                w.navigate(Page::Devices, cx);
+                w.navigate(Page::Flash, cx);
             });
             window.render_frame(cx);
             assert_eq!(owner.read(cx).active_pane(), ConsolePane::BuildLog);
             owner.update(cx, |w, cx| {
                 assert!(!w.active_tab_mut().unwrap().find_open);
-                w.select_section(SidebarSection::Toolchains, cx);
+                w.navigate(Page::Toolchains, cx);
             });
             window.render_frame(cx);
             owner.update(cx, |w, cx| {
-                w.select_section(SidebarSection::Project(project_id), cx);
+                w.navigate(Page::Project(project_id), cx);
             });
             window.render_frame(cx);
             assert_eq!(owner.read(cx).store.data().workbench_layout, layout);

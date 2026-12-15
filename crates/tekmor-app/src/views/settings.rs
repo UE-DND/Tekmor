@@ -322,7 +322,7 @@ impl Render for SettingsView {
             .label(l10n::tr("settings.updates.check"))
             .on_click(ui::ws_click(&ws_entity, Workspace::check_for_updates));
 
-        ui::page_scroll(
+        let body = ui::page_scroll(
             "settings-scroll",
             Some("settings-container"),
             SETTINGS_MAX_WIDTH,
@@ -417,7 +417,8 @@ impl Render for SettingsView {
                     ))
                     .child(render_update_status(ws, &ws_entity, cx))
             },
-        )
+        );
+        ui::page(l10n::tr("sidebar.settings"), div(), body, cx)
     }
 }
 

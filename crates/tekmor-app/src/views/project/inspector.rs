@@ -1,7 +1,7 @@
 use crate::theme::icon;
 use crate::theme::type_scale;
 use crate::ui;
-use crate::workspace::{PendingSafetyAction, Workspace};
+use crate::workspace::Workspace;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -9,9 +9,7 @@ use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::separator::Separator;
 use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::{
-    ActiveTheme, Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme, Disableable as _, Sizable as _, StyledExt as _, v_flex};
 use gpui_kit::{AnyElement, App, Div, ElementId, Entity, SharedString, div, prelude::*, px};
 use tekmor_core::hardware::ChipReadStatus;
 use tekmor_core::l10n;
@@ -25,20 +23,17 @@ pub fn render_project_inspector(
     ws_entity: Entity<Workspace>,
     cx: &App,
 ) -> AnyElement {
-    let Some(proj) = ws.project(project_id) else {
+    let Some(project) = ws.project(project_id) else {
         return div().into_any_element();
     };
+    let proj = &project.state;
     let busy = ws.busy();
-    let usage = proj.firmware_usage;
+    let usage = project.firmware_usage;
     let cmake = proj.prefs.configuration.cmake.clone();
     let flash_opts = proj.prefs.configuration.flash_options.clone();
     let flash_method = proj.prefs.configuration.flash;
 
-    let selected_conn = ws
-        .resolve_project_connection_for(project_id)
-        .ok()
-        .map(|(c, _)| c);
-    let chip_info = selected_conn.as_ref().and_then(|c| {
+    let chip_info = ws.resolve_connection(project_id).map_or(None, |(c, _)| {
         ws.chip_readings.get(c.id()).and_then(|s| match s {
             ChipReadStatus::Ready(chip) => Some(chip),
             _ => None,
@@ -58,87 +53,26 @@ pub fn render_project_inspector(
             d.child(Alert::warning("insp-corrupt-prefs", err).small())
         })
         .child(
-            inspector_section("inspector.targetHardware", 6., cx)
-                .child(chip_info.map_or_else(
-                    || ui::caption(l10n::tr("inspector.noTargetConnected"), cx).into_any_element(),
-                    |chip| {
-                        v_flex()
-                            .gap(px(2.))
-                            .text_size(type_scale::CAPTION)
-                            .child(div().font_semibold().child(chip.title().to_string()))
-                            .child(
-                                div()
-                                    .text_color(cx.theme().secondary_foreground)
-                                    .child(chip.details()),
-                            )
-                            .into_any_element()
-                    },
-                ))
-                .when_some(selected_conn, |d, conn| {
-                    let ws_dump = ws_entity.clone();
-                    let conn_ob = conn.clone();
-                    d.child(
-                        h_flex()
-                            .flex_wrap()
-                            .gap(px(4.))
-                            .child(
-                                Button::new("insp-erase-btn")
-                                    .danger()
-                                    .outline()
-                                    .small()
-                                    .disabled(busy)
-                                    .label(l10n::tr("action.eraseFlashEllipsis"))
-                                    .on_click(ui::ws_click(&ws_entity, move |w, cx| {
-                                        w.request_confirmed_safety_action(
-                                            project_id,
-                                            PendingSafetyAction::EraseFlash,
-                                            cx,
-                                        );
-                                    })),
-                            )
-                            .child(
-                                Button::new("insp-dump-btn")
-                                    .outline()
-                                    .small()
-                                    .disabled(busy)
-                                    .label(l10n::tr("action.backupFlashEllipsis"))
-                                    .on_click(move |_, _, cx| {
-                                        let connection = conn.clone();
-                                        Workspace::choose_destination(
-                                            &ws_dump,
-                                            "flash-backup.bin",
-                                            cx,
-                                            move |w, path, cx| {
-                                                w.run_project_workflow(
-                                                    project_id,
-                                                    WorkflowAction::DumpFlash(path),
-                                                    None,
-                                                    Some(&connection),
-                                                    cx,
-                                                );
-                                            },
-                                        );
-                                    }),
-                            )
-                            .when(flash_method == FlashMethod::Swd, |b| {
-                                b.child(
-                                    Button::new("insp-ob-btn")
-                                        .outline()
-                                        .small()
-                                        .disabled(busy)
-                                        .label(l10n::tr("action.optionBytesEllipsis"))
-                                        .on_click(ui::ws_click(&ws_entity, move |w, cx| {
-                                            w.read_option_bytes(conn_ob.clone(), cx);
-                                        })),
-                                )
-                            }),
-                    )
-                }),
+            inspector_section("inspector.targetHardware", 6., cx).child(chip_info.map_or_else(
+                || ui::caption(l10n::tr("inspector.noTargetConnected"), cx).into_any_element(),
+                |chip| {
+                    v_flex()
+                        .gap(px(2.))
+                        .text_size(type_scale::CAPTION)
+                        .child(div().font_semibold().child(chip.title().to_string()))
+                        .child(
+                            div()
+                                .text_color(cx.theme().secondary_foreground)
+                                .child(chip.details()),
+                        )
+                        .into_any_element()
+                },
+            )),
         )
         .child(Separator::horizontal())
         .child(
             inspector_section("inspector.firmwareData", 6., cx)
-                .when_some(proj.last_artifact.clone(), |d, path| {
+                .when_some(project.last_artifact.clone(), |d, path| {
                     let name = path
                         .file_name()
                         .unwrap_or(path.as_os_str())
@@ -164,7 +98,7 @@ pub fn render_project_inspector(
                 .child(usage.map_or_else(
                     || {
                         ui::caption(
-                            l10n::tr(if proj.last_artifact.is_some() {
+                            l10n::tr(if project.last_artifact.is_some() {
                                 "inspector.capacityUnknown"
                             } else {
                                 "inspector.firmwareEmpty"
@@ -198,60 +132,55 @@ pub fn render_project_inspector(
                         .small()
                         .icon(icon(IconName::Upload))
                         .label(l10n::tr("action.flashFirmwareEllipsis"))
-                        .disabled(busy)
+                        .disabled(busy || ws.flash_conflict(project_id).is_some())
                         .on_click(move |_, _, cx| {
                             Workspace::choose_and_flash_firmware(&ws_flash, project_id, cx);
                         })
                 }),
         )
-        .when(
-            !project_id.is_nil() && cmake.configure_preset.is_none(),
-            |d| {
-                let current_bt = cmake.build_type;
-                let ws_bt = ws_entity.clone();
-                d.child(Separator::horizontal()).child(
-                    inspector_section("inspector.buildType", 8., cx)
-                        .child(
-                            inspector_popup_button("insp-build-type", current_bt.as_str())
-                                .disabled(busy)
-                                .dropdown_menu(move |mut menu, _, _| {
-                                    for &bt in &CMakeBuildType::ALL {
-                                        menu = menu.item(ui::project_pref_item(
-                                            bt.as_str(),
-                                            current_bt == bt,
-                                            busy,
-                                            &ws_bt,
-                                            project_id,
-                                            move |p| {
-                                                p.prefs.configuration.cmake.build_type = bt;
-                                                p.last_artifact = None;
-                                                p.targets.clear();
-                                            },
-                                        ));
-                                    }
-                                    menu
-                                }),
-                        )
-                        .child(
-                            Button::new("insp-reconf-btn")
-                                .outline()
-                                .small()
-                                .w_full()
-                                .disabled(busy)
-                                .label(l10n::tr("action.reconfigureCMake"))
-                                .on_click(ui::ws_click(&ws_entity, move |w, cx| {
-                                    w.run_project_workflow(
+        .when(cmake.configure_preset.is_none(), |d| {
+            let current_bt = cmake.build_type;
+            let ws_bt = ws_entity.clone();
+            d.child(Separator::horizontal()).child(
+                inspector_section("inspector.buildType", 8., cx)
+                    .child(
+                        inspector_popup_button("insp-build-type", current_bt.as_str())
+                            .disabled(busy)
+                            .dropdown_menu(move |mut menu, _, _| {
+                                for &bt in &CMakeBuildType::ALL {
+                                    menu = menu.item(ui::target_pref_item(
+                                        bt.as_str(),
+                                        current_bt == bt,
+                                        busy,
+                                        &ws_bt,
                                         project_id,
-                                        WorkflowAction::Reconfigure,
-                                        None,
-                                        None,
-                                        cx,
-                                    );
-                                })),
-                        ),
-                )
-            },
-        )
+                                        move |p| {
+                                            p.prefs.configuration.cmake.build_type = bt;
+                                        },
+                                    ));
+                                }
+                                menu
+                            }),
+                    )
+                    .child(
+                        Button::new("insp-reconf-btn")
+                            .outline()
+                            .small()
+                            .w_full()
+                            .disabled(busy)
+                            .label(l10n::tr("action.reconfigureCMake"))
+                            .on_click(ui::ws_click(&ws_entity, move |w, cx| {
+                                w.run_workflow(
+                                    project_id,
+                                    WorkflowAction::Reconfigure,
+                                    None,
+                                    None,
+                                    cx,
+                                );
+                            })),
+                    ),
+            )
+        })
         .when(flash_method == FlashMethod::Swd, |d| {
             let modes = [SwdConnectMode::Normal, SwdConnectMode::UnderReset];
             let selected_mode = modes
@@ -281,7 +210,7 @@ pub fn render_project_inspector(
                         .on_click(move |&idx, _, cx| {
                             if !busy && let Some(&mode) = modes.get(idx) {
                                 ws_mode.update(cx, |w, cx| {
-                                    w.update_project_prefs(project_id, cx, |p| {
+                                    w.update_target_prefs(project_id, cx, |p| {
                                         p.prefs.configuration.flash_options.swd_mode = mode;
                                     });
                                 });

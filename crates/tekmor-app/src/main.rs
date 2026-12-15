@@ -15,8 +15,8 @@ use gpui_kit::{
 };
 use preferences::PreferencesStore;
 use tekmor_core::l10n;
-use views::main_split::MainSplitView;
 use views::title_bar::TITLE_BAR_HEIGHT;
+use views::workspace_view::WorkspaceView;
 
 struct StartupError(String);
 
@@ -95,7 +95,7 @@ fn main() {
                 tb.traffic_light_position = Some(point(px(inset.min(20.)), px(inset)));
             }
             gpui_kit::open_window(options, cx, |window, cx| {
-                cx.new(|cx| MainSplitView::new(store, window, cx))
+                cx.new(|cx| WorkspaceView::new(store, window, cx))
             })
             .detach_and_log_err(cx);
         });

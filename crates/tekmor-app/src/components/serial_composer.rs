@@ -1,6 +1,7 @@
 use crate::theme::icon;
 use crate::theme::type_scale;
 use crate::ui;
+use crate::workspace::Target;
 use crate::workspace::Workspace;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -18,7 +19,7 @@ use tekmor_core::serial_traffic::{SerialCommand, SerialFormat, SerialLineEnding,
 use uuid::Uuid;
 
 pub struct SerialComposer {
-    project_id: Uuid,
+    target: Target,
     ws: Entity<Workspace>,
     input: Entity<InputState>,
     snippet_name: Entity<InputState>,
@@ -28,7 +29,7 @@ pub struct SerialComposer {
 
 impl SerialComposer {
     pub fn new(
-        project_id: Uuid,
+        target: Target,
         ws: Entity<Workspace>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
@@ -45,13 +46,13 @@ impl SerialComposer {
             window,
             move |this, input_entity, event, window, cx| {
                 if let InputEvent::PressEnter { .. } = event {
-                    Self::submit_text(this.project_id, input_entity, &ws_sub, window, cx);
+                    Self::submit_text(this.target, input_entity, &ws_sub, window, cx);
                 }
             },
         );
 
         Self {
-            project_id,
+            target,
             ws,
             input,
             snippet_name,
@@ -61,7 +62,7 @@ impl SerialComposer {
     }
 
     fn submit_text(
-        project_id: Uuid,
+        target: Target,
         input: &Entity<InputState>,
         owner: &Entity<Workspace>,
         window: &Window,
@@ -69,13 +70,13 @@ impl SerialComposer {
     ) {
         let text = input.read(cx).value();
         let send = owner.update(cx, |w, cx| {
-            let p = w.project(project_id)?;
+            let p = w.target(target)?;
             let command = SerialCommand {
                 input: text.to_string(),
                 format: p.prefs.send_format,
                 line_ending: p.prefs.line_ending.unwrap_or(SerialLineEnding::None),
             };
-            w.send_serial_command(project_id, command, cx)
+            w.send_serial_command(target, command, cx)
         });
         if let Some(send) = send {
             let input = input.downgrade();
@@ -125,7 +126,7 @@ impl Render for SerialComposer {
         let hex = self
             .ws
             .read(cx)
-            .project(self.project_id)
+            .target(self.target)
             .is_some_and(|p| p.prefs.send_format == SerialFormat::Hex);
         for (field, key) in [
             (
@@ -146,13 +147,16 @@ impl Render for SerialComposer {
             }
         }
         let ws = self.ws.read(cx);
-        let pid = self.project_id;
-        let Some(proj) = ws.project(pid) else {
+        let pid = self.target;
+        let Some(proj) = ws.target(pid) else {
             return div().into_any_element();
         };
 
-        let connected = proj.serial.is_connected();
-        let can_send = connected && !proj.serial.sending;
+        let Some(monitor) = ws.monitor(pid) else {
+            return div().into_any_element();
+        };
+        let connected = monitor.session.is_connected();
+        let can_send = connected && !monitor.session.sending;
         let ending = proj.prefs.line_ending.unwrap_or(SerialLineEnding::None);
         let snippets = ws.store.data().serial_snippets.clone();
         let ws_ending = self.ws.clone();
@@ -260,7 +264,7 @@ impl Render for SerialComposer {
                                                 return;
                                             }
                                             ws_add_snip.update(cx, |w, cx| {
-                                                let Some(p) = w.project(pid) else { return };
+                                                let Some(p) = w.target(pid) else { return };
                                                 let command = SerialCommand {
                                                     input,
                                                     format: p.prefs.send_format,
@@ -318,7 +322,7 @@ impl Render for SerialComposer {
                             move |mut m, _, _| {
                                 m = m.label(l10n::tr("serial.lineEnding"));
                                 for e in SerialLineEnding::ALL {
-                                    m = m.item(ui::project_pref_item(
+                                    m = m.item(ui::target_pref_item(
                                         ending_label(e),
                                         ending == e,
                                         false,
@@ -372,11 +376,11 @@ impl Render for SerialComposer {
 pub(super) fn format_menu(
     mut m: PopupMenu,
     ws: &Entity<Workspace>,
-    pid: Uuid,
+    pid: Target,
     receive: bool,
     cx: &App,
 ) -> PopupMenu {
-    let Some(p) = ws.read(cx).project(pid) else {
+    let Some(p) = ws.read(cx).target(pid) else {
         return m;
     };
     let format = if receive {
@@ -390,7 +394,7 @@ pub(super) fn format_menu(
         "serial.sendFormat"
     }));
     for fmt in [SerialFormat::Text, SerialFormat::Hex] {
-        m = m.item(ui::project_pref_item(
+        m = m.item(ui::target_pref_item(
             format_label(fmt),
             format == fmt,
             false,
@@ -398,9 +402,6 @@ pub(super) fn format_menu(
             pid,
             move |p| {
                 if receive {
-                    if p.prefs.receive_format != fmt {
-                        p.serial.reset_decoder();
-                    }
                     p.prefs.receive_format = fmt;
                 } else {
                     p.prefs.send_format = fmt;
@@ -413,14 +414,23 @@ pub(super) fn format_menu(
 impl SerialComposer {
     pub fn controls(&self, cx: &App) -> gpui_kit::Div {
         let ws = self.ws.read(cx);
-        let pid = self.project_id;
-        let Some(proj) = ws.project(pid) else {
+        let pid = self.target;
+        let Some(proj) = ws.target(pid) else {
             return div();
         };
-        let connected = proj.serial.is_connected();
+        let Some(monitor) = ws.monitor(pid) else {
+            return div();
+        };
+        let connected = monitor.session.is_connected();
         let serial_cfg = proj.prefs.configuration.serial.clone();
-        let paused = proj.serial.paused_port_to_resume.is_some();
-        let locked = connected || paused;
+        let conflict = proj
+            .prefs
+            .selected_monitor_port
+            .as_deref()
+            .filter(|_| !connected)
+            .and_then(|port| ws.port_conflict(port));
+        let unavailable = conflict.is_some();
+        let locked = connected;
 
         let port_available = ws
             .serial_devices
@@ -454,11 +464,10 @@ impl SerialComposer {
                     .tooltip(l10n::tr("help.selectMonitorSerial"))
                     .dropdown_menu_with_anchor(Anchor::TopLeft, move |mut m, _, cx| {
                         let w = ws_port.read(cx);
-                        let Some(proj) = w.project(pid) else {
+                        let Some(proj) = w.target(pid) else {
                             return m;
                         };
-                        let locked = proj.serial.is_connected()
-                            || proj.serial.paused_port_to_resume.is_some();
+                        let locked = w.monitor(pid).is_some_and(|m| m.session.is_connected());
                         let selected = proj.prefs.selected_monitor_port.clone();
                         if w.serial_devices.is_empty() {
                             m = m.item(
@@ -468,7 +477,7 @@ impl SerialComposer {
                         }
                         for dev in &w.serial_devices {
                             let did = dev.id.clone();
-                            m = m.item(ui::project_pref_item(
+                            m = m.item(ui::target_pref_item(
                                 dev.label.clone(),
                                 selected.as_deref() == Some(did.as_str()),
                                 locked,
@@ -503,7 +512,7 @@ impl SerialComposer {
                         let owner = ws_cfg.clone();
                         move |mut menu, _, _| {
                             for value in SerialSettings::BAUD_RATES {
-                                menu = menu.item(ui::project_pref_item(
+                                menu = menu.item(ui::target_pref_item(
                                     value.to_string(),
                                     serial_cfg.baud == value,
                                     locked,
@@ -519,7 +528,7 @@ impl SerialComposer {
                         let owner = ws_cfg.clone();
                         move |mut menu, _, _| {
                             for value in Parity::ALL {
-                                menu = menu.item(ui::project_pref_item(
+                                menu = menu.item(ui::target_pref_item(
                                     l10n::tr(match value {
                                         Parity::None => "quickbar.framing.parityNone",
                                         Parity::Odd => "quickbar.framing.parityOdd",
@@ -543,7 +552,7 @@ impl SerialComposer {
                             let owner = ws_cfg.clone();
                             move |mut menu, _, _| {
                                 for value in [1_u8, 2] {
-                                    menu = menu.item(ui::project_pref_item(
+                                    menu = menu.item(ui::target_pref_item(
                                         value.to_string(),
                                         serial_cfg.stop_bits == value,
                                         locked,
@@ -560,19 +569,20 @@ impl SerialComposer {
             )
             .child(
                 Button::new("serial-connect-btn")
-                    .disabled(paused || (!connected && !port_available))
+                    .when_some(conflict, Button::tooltip)
+                    .disabled(unavailable || (!connected && !port_available))
                     .small()
                     .map(|btn| {
                         if connected {
                             btn.danger().outline()
                         } else {
-                            btn.ghost().text_color(
-                                cx.theme().primary.opacity(if paused || !port_available {
+                            btn.ghost().text_color(cx.theme().primary.opacity(
+                                if unavailable || !port_available {
                                     0.4
                                 } else {
                                     1.
-                                }),
-                            )
+                                },
+                            ))
                         }
                     })
                     .icon(icon(if connected {

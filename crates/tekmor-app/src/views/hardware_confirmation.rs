@@ -127,16 +127,14 @@ impl Render for HardwareConfirmationModal {
                         }
                         PendingSafetyAction::EraseFlash => WorkflowAction::EraseFlash,
                     };
-                    w.run_project_workflow(
-                        confirmed_state.project_id,
+                    w.run_workflow(
+                        confirmed_state.target,
                         action,
                         Some(confirmed),
                         Some(&confirmed_state.connection),
                         cx,
                     );
-                    if w.active_task.is_none() {
-                        w.resume_uart(cx);
-                    }
+
                     cx.notify();
                 });
                 if accepted {

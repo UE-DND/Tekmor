@@ -4,6 +4,7 @@ use crate::components::terminal::ProjectTerminalView;
 use crate::theme::icon;
 use crate::theme::type_scale;
 use crate::ui;
+use crate::workspace::Target;
 use crate::workspace::Workspace;
 use crate::workspace::output::ConsoleKind;
 use gpui_kit::assets::IconName;
@@ -124,12 +125,12 @@ fn collect_splits(node: &Node, out: &mut Vec<(Uuid, f32)>) {
 }
 
 pub struct WorkbenchView {
-    project_id: Uuid,
+    target: Target,
     ws: Entity<Workspace>,
-    build_console: Entity<ConsoleViewport>,
-    serial_console: Entity<ConsoleViewport>,
-    serial_composer: Entity<SerialComposer>,
-    terminal: Entity<ProjectTerminalView>,
+    build_console: Option<Entity<ConsoleViewport>>,
+    serial_console: Option<Entity<ConsoleViewport>>,
+    serial_composer: Option<Entity<SerialComposer>>,
+    terminal: Option<Entity<ProjectTerminalView>>,
     split_states: HashMap<Uuid, Entity<ResizableState>>,
     restored_splits: HashSet<Uuid>,
     drop_preview: Option<DropPreview>,
@@ -138,29 +139,34 @@ pub struct WorkbenchView {
 
 impl WorkbenchView {
     pub fn new(
-        project_id: Uuid,
+        target: Target,
         ws: Entity<Workspace>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
-        let build_console = cx.new(|cx| {
-            ConsoleViewport::new(ConsoleKind::Build, Some(project_id), ws.clone(), window, cx)
+        let build_console = (target != Target::Serial).then(|| {
+            cx.new(|cx| {
+                ConsoleViewport::new(ConsoleKind::Build, Some(target), ws.clone(), window, cx)
+            })
         });
-        let serial_console = cx.new(|cx| {
-            ConsoleViewport::new(
-                ConsoleKind::Serial,
-                Some(project_id),
-                ws.clone(),
-                window,
-                cx,
-            )
+        let serial_console = (target != Target::Flash).then(|| {
+            cx.new(|cx| {
+                ConsoleViewport::new(ConsoleKind::Serial, Some(target), ws.clone(), window, cx)
+            })
         });
-        let serial_composer = cx.new(|cx| SerialComposer::new(project_id, ws.clone(), window, cx));
-        let terminal = cx.new(|cx| ProjectTerminalView::new(project_id, ws.clone(), window, cx));
+        let serial_composer = serial_console
+            .as_ref()
+            .map(|_| cx.new(|cx| SerialComposer::new(target, ws.clone(), window, cx)));
+        let terminal = match target {
+            Target::Project(id) => {
+                Some(cx.new(|cx| ProjectTerminalView::new(id, ws.clone(), window, cx)))
+            }
+            _ => None,
+        };
         let sub = cx.observe(&ws, |_, _, cx| cx.notify());
 
         Self {
-            project_id,
+            target,
             ws,
             build_console,
             serial_console,
@@ -173,15 +179,28 @@ impl WorkbenchView {
         }
     }
 
-    pub fn search(&self, toggle: bool, window: &mut Window, cx: &mut App) {
-        let pane = self.ws.read(cx).active_pane();
-        self.search_pane(pane, toggle, window, cx);
+    /// Bind find and clear to the visible workbench only.
+    pub fn bind_actions(root: Div, view: &Entity<Self>) -> Div {
+        use crate::workspace::commands;
+        let find = view.clone();
+        let clear = view.clone();
+        root.on_action(move |_: &commands::FindInConsole, window, cx| {
+            find.update(cx, |wb, cx| {
+                wb.search_pane(wb.ws.read(cx).active_pane(), false, window, cx);
+            });
+        })
+        .on_action(move |_: &commands::ClearActiveConsole, _, cx| {
+            clear.update(cx, |wb, cx| {
+                wb.clear_pane(wb.ws.read(cx).active_pane(), cx);
+            });
+        })
     }
 
     fn search_pane(&self, pane: ConsolePane, toggle: bool, window: &mut Window, cx: &mut App) {
         if pane == ConsolePane::Terminal {
-            self.terminal
-                .update(cx, |term, cx| term.find(toggle, window, cx));
+            if let Some(term) = &self.terminal {
+                term.update(cx, |term, cx| term.find(toggle, window, cx));
+            }
             return;
         }
         let Some(kind) = ConsoleKind::from_pane(pane) else {
@@ -192,7 +211,7 @@ impl WorkbenchView {
         } else {
             &self.build_console
         };
-        let pid = self.project_id;
+        let pid = self.target;
         let open = self.ws.update(cx, |w, cx| {
             let tab = w.console_tab_mut(kind, Some(pid))?;
             tab.find_open = !toggle || !tab.find_open;
@@ -200,38 +219,26 @@ impl WorkbenchView {
             cx.notify();
             Some(open)
         });
-        if open == Some(true) {
+        if open == Some(true)
+            && let Some(console) = console
+        {
             console.read(cx).find_focus_handle(cx).focus(window, cx);
         }
-    }
-
-    pub fn change_match(&self, forward: bool, cx: &mut App) {
-        self.ws.update(cx, |w, cx| {
-            if let Some(tab) = w.active_tab_mut() {
-                tab.step_match(forward);
-                cx.notify();
-            }
-        });
-    }
-
-    pub fn clear(&self, cx: &mut App) {
-        let pane = self.ws.read(cx).active_pane();
-        self.clear_pane(pane, cx);
     }
 
     fn clear_pane(&self, pane: ConsolePane, cx: &mut App) {
         let Some(kind) = ConsoleKind::from_pane(pane) else {
             return;
         };
-        let pid = self.project_id;
+        let pid = self.target;
         self.ws.update(cx, |w, cx| {
             if let Some(tab) = w.console_tab_mut(kind, Some(pid)) {
                 tab.clear();
                 if kind == ConsoleKind::Serial
-                    && let Some(project) = w.project_mut(pid)
+                    && let Some(project) = w.monitor_mut(pid)
                 {
-                    project.serial.total_rx_bytes = 0;
-                    project.serial.total_tx_bytes = 0;
+                    project.session.total_rx_bytes = 0;
+                    project.session.total_tx_bytes = 0;
                 }
                 cx.notify();
             }
@@ -293,22 +300,39 @@ impl WorkbenchView {
 
     fn render_pane_body(&self, pane: ConsolePane) -> AnyElement {
         match pane {
-            ConsolePane::BuildLog => self.build_console.clone().into_any_element(),
+            ConsolePane::BuildLog => div()
+                .size_full()
+                .children(self.build_console.clone())
+                .into_any_element(),
             ConsolePane::Serial => v_flex()
                 .size_full()
                 .child(
                     div()
                         .flex_1()
                         .overflow_hidden()
-                        .child(self.serial_console.clone()),
+                        .children(self.serial_console.clone()),
                 )
-                .child(self.serial_composer.clone())
+                .children(self.serial_composer.clone())
                 .into_any_element(),
-            ConsolePane::Terminal => self.terminal.clone().into_any_element(),
+            ConsolePane::Terminal => div()
+                .size_full()
+                .children(self.terminal.clone())
+                .into_any_element(),
         }
     }
 
-    fn render_group_tools(&self, selected: ConsolePane, gid: u64, cx: &Context<'_, Self>) -> Div {
+    /// Compose console commands inside the owning page's toolbar.
+    pub fn console_tools(view: &Entity<Self>, pane: ConsolePane, cx: &App) -> Div {
+        view.read(cx).render_group_tools(pane, 0, view, cx)
+    }
+
+    fn render_group_tools(
+        &self,
+        selected: ConsolePane,
+        gid: u64,
+        entity: &Entity<Self>,
+        cx: &App,
+    ) -> Div {
         let ws = self.ws.read(cx);
 
         let mut tools = h_flex()
@@ -326,15 +350,17 @@ impl WorkbenchView {
                     ConsoleKind::Serial
                 };
                 let empty = ws
-                    .console_tab(kind, Some(self.project_id))
+                    .console_tab(kind, Some(self.target))
                     .is_none_or(|t| t.buffer.transcript().is_empty());
-                let pid = self.project_id;
-                let view = cx.entity();
-                let clear = cx.entity();
+                let pid = self.target;
+                let view = entity.clone();
+                let clear = entity.clone();
                 let owner = self.ws.clone();
-                if selected == ConsolePane::Serial {
+                if selected == ConsolePane::Serial
+                    && let Some(composer) = &self.serial_composer
+                {
                     tools = tools
-                        .child(self.serial_composer.read(cx).controls(cx))
+                        .child(composer.read(cx).controls(cx))
                         .child(div().h(px(12.)).child(Separator::vertical()));
                 }
                 tools = tools
@@ -411,12 +437,15 @@ impl WorkbenchView {
                     );
             }
             ConsolePane::Terminal => {
-                let term = self.terminal.read(cx);
+                let Some(terminal) = &self.terminal else {
+                    return tools;
+                };
+                let term = terminal.read(cx);
                 let search_open = term.is_search_open();
                 let search_input = term.search_input().clone();
-                let term_search = self.terminal.clone();
-                let term_output = self.terminal.clone();
-                let term_restart = self.terminal.clone();
+                let term_search = terminal.clone();
+                let term_output = terminal.clone();
+                let term_restart = terminal.clone();
 
                 if search_open {
                     tools =
@@ -468,7 +497,7 @@ impl WorkbenchView {
             }
         }
 
-        if self.project_id.is_nil() {
+        if !matches!(self.target, Target::Project(_)) {
             return tools;
         }
         let split = ws.store.data().workbench_layout.is_split();
@@ -541,7 +570,9 @@ impl WorkbenchView {
                 })
                 .on_click(move |_, window, cx| {
                     owner.update(cx, |w, cx| w.show_pane(pane, cx));
-                    if pane == ConsolePane::Terminal {
+                    if pane == ConsolePane::Terminal
+                        && let Some(terminal) = &terminal
+                    {
                         terminal.update(cx, |t, cx| t.focus_terminal(window, cx));
                     }
                 })
@@ -662,7 +693,7 @@ impl WorkbenchView {
                     })
                     .when(is_trailing_drop, |d| d.child(drop_bar(cx))),
             )
-            .child(self.render_group_tools(group.selected, gid_u64, cx));
+            .child(self.render_group_tools(group.selected, gid_u64, &cx.entity(), cx));
 
         let selected_pane = group.selected;
         let owner_focus = self.ws.clone();
@@ -798,27 +829,16 @@ impl Render for WorkbenchView {
             self.drop_preview = None;
         }
 
-        if self.project_id.is_nil() {
-            let pane = self.ws.read(cx).active_pane();
+        if !matches!(self.target, Target::Project(_)) {
+            let pane = if self.target == Target::Serial {
+                ConsolePane::Serial
+            } else {
+                ConsolePane::BuildLog
+            };
             return v_flex()
                 .size_full()
                 .bg(cx.theme().background)
-                .child(
-                    h_flex()
-                        .id("standalone-controls")
-                        .overflow_x_scroll()
-                        .h(px(TAB_BAR_HEIGHT))
-                        .flex_shrink_0()
-                        .border_b_1()
-                        .border_color(cx.theme().border)
-                        .child(self.render_group_tools(pane, 0, cx)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .overflow_hidden()
-                        .child(self.render_pane_body(pane)),
-                );
+                .child(self.render_pane_body(pane));
         }
         let root_node = self.ws.read(cx).store.data().workbench_layout.root.clone();
         let mut live_splits = Vec::new();
