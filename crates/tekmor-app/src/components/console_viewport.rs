@@ -195,7 +195,7 @@ impl ConsoleViewport {
 
     fn is_visible(&self, ws: &Workspace) -> bool {
         match self.kind {
-            ConsoleKind::ToolLog => ws.active_page == crate::preferences::Page::ToolLog,
+            ConsoleKind::ToolLog => ws.active_page == crate::preferences::Page::Toolchains,
             ConsoleKind::Build | ConsoleKind::Serial => ws.active_target() == self.target,
         }
     }

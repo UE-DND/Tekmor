@@ -1,7 +1,7 @@
 use super::{
     CancelToken, Context, CubeBundle, CubeCLI, CubeInstallation, PendingToolchainModal,
-    ReleaseArtifact, Result, ToolLog, UpdateAvailability, UpdateStatus, Workspace, l10n, theme,
-    updater,
+    ReleaseArtifact, Result, TekmorError, ToolLog, UpdateAvailability, UpdateStatus, Workspace,
+    l10n, theme, updater,
 };
 
 impl Workspace {
@@ -35,7 +35,7 @@ impl Workspace {
         let Some(cli) = self.cube_cli.clone() else {
             return;
         };
-        let log = self.tool_log_sink();
+        let log = tekmor_core::command_runner::noop_log();
         self.spawn_thread(
             move || cli.latest_online_bundles(&CancelToken::new(), &log),
             |w, res, _| match res {
@@ -55,6 +55,8 @@ impl Workspace {
         if self.busy() {
             return;
         }
+        self.tool_log.auto_follow = true;
+        self.tool_op_seq = self.tool_op_seq.wrapping_add(1);
         let (task_id, cancel) = self.start_task(label, None, true);
         let log = self.tool_log_sink();
         self.spawn_thread(
@@ -63,36 +65,39 @@ impl Workspace {
                 if w.active_task.as_ref().is_some_and(|t| t.id == task_id) {
                     w.active_task = None;
                 }
-                if let Err(err) = result {
-                    w.set_banner(theme::CalloutKind::Danger, err.to_string());
-                } else {
-                    w.set_banner(
-                        theme::CalloutKind::Success,
-                        l10n::tr("tools.status.installed"),
-                    );
-                    w.refresh_tool_status(cx);
+                match result {
+                    Ok(()) => {
+                        w.set_banner(
+                            theme::CalloutKind::Success,
+                            l10n::tr("tools.status.installed"),
+                        );
+                        w.refresh_tool_status(cx);
+                        w.refresh_online_bundles(cx);
+                    }
+                    Err(TekmorError::Cancelled) => {
+                        w.set_banner(theme::CalloutKind::Neutral, l10n::tr("status.cancelled"));
+                        w.refresh_tool_status(cx);
+                    }
+                    Err(err) => {
+                        w.set_banner(theme::CalloutKind::Danger, err.to_string());
+                        w.refresh_tool_status(cx);
+                    }
                 }
             },
         );
         cx.notify();
     }
 
-    pub fn bootstrap_cube_cli(&mut self, cx: &mut Context<'_, Self>) {
-        let install_dir = self.cube_install.directory.clone();
-        self.spawn_toolchain_op(l10n::tr("cube.installInTools"), cx, move |cancel, log| {
-            CubeInstallation::new(install_dir).install(cancel, log)
-        });
-    }
-
     pub fn prepare_all_tools(&mut self, cx: &mut Context<'_, Self>) {
-        let Some(cli) = self.cube_cli.clone() else {
-            return self.bootstrap_cube_cli(cx);
+        let install_dir = self.cube_install.directory.clone();
+        let label = if self.cube_cli.is_none() {
+            l10n::tr("tools.action.installAll")
+        } else {
+            l10n::tr("tools.action.installMissing")
         };
-        self.spawn_toolchain_op(
-            l10n::tr("tools.action.installMissing"),
-            cx,
-            move |cancel, log| cli.prepare_all_tools(cancel, log),
-        );
+        self.spawn_toolchain_op(label, cx, move |cancel, log| {
+            CubeInstallation::new(install_dir).prepare_all_tools(cancel, log)
+        });
     }
 
     pub fn request_bundle_update(

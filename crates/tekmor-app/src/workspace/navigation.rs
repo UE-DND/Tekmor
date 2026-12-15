@@ -52,7 +52,7 @@ impl Workspace {
     }
 
     pub fn active_tab_mut(&mut self) -> Option<&mut output::ConsoleTabState> {
-        if self.active_page == Page::ToolLog {
+        if self.active_page == Page::Toolchains {
             return Some(&mut self.tool_log);
         }
         let id = self.active_target()?;

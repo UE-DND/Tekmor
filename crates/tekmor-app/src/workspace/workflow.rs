@@ -177,7 +177,6 @@ impl Workspace {
                     {
                         output.append_stream(&line);
                     }
-                    w.tool_log.append_stream(&line);
                 });
             });
 
@@ -260,7 +259,7 @@ impl Workspace {
             task.owner = Some(target);
             task.uart_port = uart_port(&conn).map(str::to_owned);
         }
-        let log = self.tool_log_sink();
+        let log = tekmor_core::command_runner::noop_log();
         self.spawn_thread(
             move || {
                 CubeProgrammer::new(cli)

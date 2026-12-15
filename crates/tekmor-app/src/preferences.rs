@@ -22,7 +22,6 @@ pub enum Page {
     Flash,
     Serial,
     Toolchains,
-    ToolLog,
     Settings,
 }
 

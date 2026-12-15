@@ -10,26 +10,25 @@ pub mod settings;
 pub mod sidebar;
 pub mod status_bar;
 pub mod title_bar;
-pub mod tool_log;
 pub mod toolchains;
 
 use gpui_kit::{Context, Window};
 use std::time::Instant;
 
-struct PanelAnimation {
+pub struct PanelAnimation {
     visible: bool,
-    transition: Option<(Instant, f32)>,
+    pub transition: Option<(Instant, f32)>,
 }
 
 impl PanelAnimation {
-    const fn new(visible: bool) -> Self {
+    pub const fn new(visible: bool) -> Self {
         Self {
             visible,
             transition: None,
         }
     }
 
-    fn fraction<T: 'static>(
+    pub fn fraction<T: 'static>(
         &mut self,
         visible: bool,
         window: &mut Window,

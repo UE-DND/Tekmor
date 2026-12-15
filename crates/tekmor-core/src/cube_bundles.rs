@@ -273,6 +273,11 @@ impl CubeCLI {
         } else {
             missing.as_slice()
         };
+        let joined = targets.join(", ");
+        log(&format!(
+            "{}\n",
+            l10n::tr_args("core.cube.installingBundlesLog", &[&joined])
+        ));
         let mut args = vec!["bundle", "install", "--yes"];
         args.extend_from_slice(targets);
         let result = self.run(&args, None, None, cancel, log)?;

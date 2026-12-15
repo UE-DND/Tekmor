@@ -145,7 +145,7 @@ impl Workspace {
             .active_target()
             .and_then(|id| self.target(id))
             .map_or_default(|p| p.prefs.configuration.flash_options.clone());
-        let log = self.tool_log_sink();
+        let log = tekmor_core::command_runner::noop_log();
         self.spawn_thread(
             move || {
                 work(

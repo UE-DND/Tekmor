@@ -97,6 +97,21 @@ impl CubeInstallation {
         Ok(Some(CubeCLI::new(exe, Some(self.directory.clone()))))
     }
 
+    /// Returns the verified `CubeCLI`, installing it first if missing.
+    pub fn ensure_cli(&self, cancel: &CancelToken, log: &ToolLog) -> Result<CubeCLI> {
+        if let Some(cli) = self.cli()? {
+            return Ok(cli);
+        }
+        self.install(cancel, log)?;
+        self.cli()?.ok_or_else(invalid_install)
+    }
+
+    /// Bootstraps `CubeCLI` if needed and installs all missing managed toolchain components.
+    pub fn prepare_all_tools(&self, cancel: &CancelToken, log: &ToolLog) -> Result<()> {
+        let cli = self.ensure_cli(cancel, log)?;
+        cli.prepare_all_tools(cancel, log)
+    }
+
     /// Downloads (if remote), SHA-256 verifies, unpacks, probes `--version`, and swaps atomically.
     pub fn install(&self, cancel: &CancelToken, log: &ToolLog) -> Result<()> {
         {
@@ -144,6 +159,10 @@ impl CubeInstallation {
         };
 
         cancel.check()?;
+        log(&format!(
+            "{}\n",
+            l10n::tr_args("core.cube.verifyingBootstrapLog", &[Self::VERSION])
+        ));
         let actual_digest = sha256_file(&archive_path, cancel)?;
         if actual_digest != self.expected_digest {
             return Err(TekmorError::tr("core.cube.sha256Mismatch"));
@@ -151,6 +170,10 @@ impl CubeInstallation {
 
         let payload = staging.join("payload");
         std::fs::create_dir(&payload)?;
+        log(&format!(
+            "{}\n",
+            l10n::tr_args("core.cube.unpackingBootstrapLog", &[Self::VERSION])
+        ));
         unpack_bundle(&archive_path, &payload, cancel)?;
 
         let binary = payload.join("bin").join(exe_name("cube"));
@@ -510,8 +533,22 @@ mod tests {
                 digest,
                 CommandRunner::new(),
             );
-            good.install(&cancel, &log).unwrap();
-            assert!(good.cli().unwrap().is_some());
+            let lines = std::sync::Arc::new(Mutex::new(String::new()));
+            let lines_sink = lines.clone();
+            let capture: ToolLog = std::sync::Arc::new(move |chunk| {
+                lines_sink.lock().unwrap().push_str(chunk);
+            });
+
+            let cli = good.ensure_cli(&cancel, &capture).unwrap();
+            assert_eq!(cli.executable, good.executable());
+            let first_log = lines.lock().unwrap().clone();
+            assert!(first_log.contains(CubeInstallation::VERSION));
+
+            // Subsequent ensure_cli reuses the installed CLI without re-running installation.
+            lines.lock().unwrap().clear();
+            let reused = good.ensure_cli(&cancel, &capture).unwrap();
+            assert_eq!(reused.executable, good.executable());
+            assert!(lines.lock().unwrap().is_empty());
         }
 
         let _ = std::fs::remove_dir_all(&dir);

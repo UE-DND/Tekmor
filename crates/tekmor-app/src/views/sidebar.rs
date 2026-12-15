@@ -207,16 +207,6 @@ pub fn render_sidebar(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App) -
                     false,
                     ws_entity,
                     cx,
-                ))
-                .child(section_nav_row(
-                    "nav-toolchains",
-                    IconName::Package,
-                    l10n::tr("sidebar.tools"),
-                    Page::Toolchains,
-                    &active,
-                    false,
-                    ws_entity,
-                    cx,
                 )),
         )
         .child(div().flex_1())
@@ -226,10 +216,10 @@ pub fn render_sidebar(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App) -
                 .gap(px(2.))
                 .p(px(6.))
                 .child(section_nav_row(
-                    "nav-tool-log",
-                    IconName::FileText,
-                    l10n::tr("toolLog.title"),
-                    Page::ToolLog,
+                    "nav-toolchains",
+                    IconName::Package,
+                    l10n::tr("sidebar.tools"),
+                    Page::Toolchains,
                     &active,
                     false,
                     ws_entity,
@@ -258,7 +248,7 @@ fn section_nav_row(
     show_dot: bool,
     ws: &Entity<Workspace>,
     cx: &App,
-) -> Stateful<Div> {
+) -> impl IntoElement + use<> {
     let selected = *active == section;
     let trailing = show_dot.then(|| inline_status_dot(cx.theme().primary).into_any_element());
     sidebar_row(
@@ -270,6 +260,7 @@ fn section_nav_row(
         cx,
         ui::ws_click(ws, move |w, cx| w.navigate(section.clone(), cx)),
     )
+    .test_support()
 }
 
 fn sidebar_row(

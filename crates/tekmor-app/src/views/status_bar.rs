@@ -24,7 +24,7 @@ pub fn render_status_bar(ws: &Workspace, owner: &Entity<Workspace>, cx: &App) ->
     let target = ws.active_target();
     let selected = target.and_then(|id| ws.target(id));
     let monitor = target.and_then(|id| ws.monitor(id));
-    let tab = if ws.active_page == Page::ToolLog {
+    let tab = if ws.active_page == Page::Toolchains {
         Some(&ws.tool_log)
     } else {
         ConsoleKind::from_pane(ws.active_pane()).and_then(|kind| ws.console_tab(kind, target))

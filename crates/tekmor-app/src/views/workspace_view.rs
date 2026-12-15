@@ -4,7 +4,7 @@ use crate::theme::type_scale;
 use crate::theme::{self, CalloutKind, ui_font_family};
 use crate::views::{
     devices, hardware_confirmation::HardwareConfirmationModal, option_bytes, project::ProjectPage,
-    settings::SettingsView, sidebar, status_bar, title_bar, tool_log::ToolLogView, toolchains,
+    settings::SettingsView, sidebar, status_bar, title_bar, toolchains::ToolchainsView,
 };
 use crate::workspace::{PendingToolchainModal, Workspace, commands};
 use crate::{components::workbench::WorkbenchView, workspace::Target};
@@ -31,7 +31,7 @@ pub struct WorkspaceView {
     flash: Entity<WorkbenchView>,
     serial: Entity<WorkbenchView>,
     detail_views: Vec<(Uuid, Entity<ProjectPage>)>,
-    tool_log_view: Entity<ToolLogView>,
+    toolchains_view: Entity<ToolchainsView>,
     settings_view: Entity<SettingsView>,
     hw_dialog_id: Option<DialogId>,
     ob_dialog_id: Option<DialogId>,
@@ -63,7 +63,7 @@ fn sync_dialog<T>(
 impl WorkspaceView {
     pub fn new(store: PreferencesStore, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let workspace = cx.new(|cx| Workspace::initialize(store, cx));
-        let tool_log_view = cx.new(|cx| ToolLogView::new(workspace.clone(), window, cx));
+        let toolchains_view = cx.new(|cx| ToolchainsView::new(workspace.clone(), window, cx));
         let settings_view = cx.new(|cx| SettingsView::new(workspace.clone(), window, cx));
         let focus_handle = cx.focus_handle();
         let sub_ws = cx.observe_in(&workspace, window, |this, _, window, cx| {
@@ -93,7 +93,7 @@ impl WorkspaceView {
             serial: cx.new(|cx| WorkbenchView::new(Target::Serial, workspace.clone(), window, cx)),
             workspace,
             detail_views: Vec::new(),
-            tool_log_view,
+            toolchains_view,
             settings_view,
             hw_dialog_id: None,
             ob_dialog_id: None,
@@ -413,11 +413,8 @@ impl Render for WorkspaceView {
             }
             Page::Devices => devices::render_devices(ws_entity.read(cx), &ws_entity, cx),
             Page::Toolchains => {
-                toolchains::render_toolchains(self.workspace.read(cx), &ws_entity, cx)
-            }
-            Page::ToolLog => {
-                root = ToolLogView::bind_actions(root, &self.tool_log_view, &ws_entity);
-                self.tool_log_view.clone().into_any_element()
+                root = ToolchainsView::bind_actions(root, &self.toolchains_view, &ws_entity);
+                self.toolchains_view.clone().into_any_element()
             }
         };
 
@@ -953,7 +950,7 @@ mod tests {
         let clear = "ctrl-k";
         #[cfg(target_os = "macos")]
         let clear = "cmd-k";
-        for page in [Page::Settings, Page::Flash, Page::Serial, Page::ToolLog] {
+        for page in [Page::Settings, Page::Flash, Page::Serial, Page::Toolchains] {
             cx.update_window(handle.into(), |_, window, cx| {
                 owner.update(cx, |w, cx| {
                     w.flash.output.append_direct("flash marker", LineKind::Info);
@@ -986,7 +983,7 @@ mod tests {
                 );
                 assert_eq!(
                     w.tool_log.buffer.transcript().contains("tools marker"),
-                    page != Page::ToolLog
+                    page != Page::Toolchains
                 );
             });
         }
@@ -1009,7 +1006,6 @@ mod tests {
                 Page::Serial,
                 Page::Devices,
                 Page::Toolchains,
-                Page::ToolLog,
             ] {
                 owner.update(cx, |w, cx| w.navigate(page, cx));
                 window.render_frame(cx);
