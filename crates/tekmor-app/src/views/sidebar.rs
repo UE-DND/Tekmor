@@ -5,6 +5,7 @@ use crate::ui;
 use crate::workspace::Workspace;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::separator::Separator;
 use gpui_kit::component::{ActiveTheme, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::{
@@ -101,10 +102,10 @@ pub fn render_sidebar(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App) -
             v_flex()
                 .id("sidebar-project-list")
                 .max_h(relative(0.58))
-                .overflow_y_scroll()
                 .px(px(9.))
                 .py(px(2.))
                 .gap(px(2.))
+                .overflow_y_scrollbar()
                 .when(projects.is_empty(), |d| {
                     d.child(
                         ui::caption(l10n::tr("project.empty.add"), cx)

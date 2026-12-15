@@ -7,6 +7,7 @@ use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::progress::Progress;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::separator::Separator;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{ActiveTheme, Disableable as _, Sizable as _, StyledExt as _, v_flex};
@@ -43,12 +44,12 @@ pub fn render_project_inspector(
     v_flex()
         .id("project_inspector-scroll")
         .size_full()
-        .overflow_y_scroll()
         .bg(cx.theme().sidebar)
         .border_l_1()
         .border_color(cx.theme().border)
         .p(px(12.))
         .gap(px(12.))
+        .overflow_y_scrollbar()
         .when_some(proj.corrupt_prefs_error.clone(), |d, err| {
             d.child(Alert::warning("insp-corrupt-prefs", err).small())
         })

@@ -5,6 +5,7 @@ use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::description_list::DescriptionList;
 use gpui_kit::component::dialog::{DialogFooter, DialogId};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::separator::Separator;
 use gpui_kit::component::{ActiveTheme, Sizable as _, WindowExt as _, v_flex};
 use gpui_kit::{App, ClipboardItem, Entity, Window, div, prelude::*, px};
@@ -66,8 +67,8 @@ pub fn open_option_bytes_dialog(
             div()
                 .id("ob-entries-scroll")
                 .max_h(px(300.))
-                .overflow_y_scroll()
                 .child(list)
+                .overflow_y_scrollbar()
                 .into_any_element()
         };
 

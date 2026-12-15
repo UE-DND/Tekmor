@@ -5,6 +5,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::group_box::{GroupBox, GroupBoxVariants as _};
 use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::scroll::{Scrollable, ScrollableElement as _};
 use gpui_kit::component::separator::Separator;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{ActiveTheme, Sizable as _, StyledExt as _, h_flex, v_flex};
@@ -160,7 +161,7 @@ pub fn page_scroll(
     gap: f32,
     cx: &App,
     build: impl FnOnce(Div) -> Div,
-) -> Stateful<Div> {
+) -> Scrollable<Stateful<Div>> {
     let inner = build(v_flex().w_full().gap(px(gap)));
     let centered = match container_id {
         Some(cid) => div()
@@ -176,15 +177,19 @@ pub fn page_scroll(
     div()
         .id(scroll_id)
         .size_full()
-        .overflow_y_scroll()
         .bg(cx.theme().background)
         .px(px(28.))
         .py(px(24.))
         .child(centered)
+        .overflow_y_scrollbar()
 }
 
 /// Shared spacing for the device and toolchain lists.
-pub fn list_page(id: &'static str, cx: &App, build: impl FnOnce(Div) -> Div) -> Stateful<Div> {
+pub fn list_page(
+    id: &'static str,
+    cx: &App,
+    build: impl FnOnce(Div) -> Div,
+) -> Scrollable<Stateful<Div>> {
     page_scroll(id, None, 780., 20., cx, build)
         .px(px(24.))
         .py(px(18.))

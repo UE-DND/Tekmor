@@ -7,14 +7,15 @@ use crate::workspace::Workspace;
 use crate::workspace::output::ConsoleKind;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui_kit::component::scroll::{ScrollableElement as _, ScrollbarAxis};
 use gpui_kit::component::{
     ActiveTheme, Disableable as _, Sizable as _, VirtualListScrollHandle, h_flex, v_flex,
     v_virtual_list,
 };
 use gpui_kit::{
-    App, Context, Entity, FocusHandle, FontWeight, HighlightStyle, Hsla, IntoElement, Render,
-    ScrollStrategy, Size, StyledText, Subscription, Window, combine_highlights, div, prelude::*,
-    px,
+    App, Context, Entity, FocusHandle, FontWeight, HighlightStyle, Hsla, IntoElement, Pixels,
+    Render, ScrollStrategy, Size, StyledText, Subscription, Window, combine_highlights, div,
+    prelude::*, px,
 };
 use std::ops::Range;
 use std::rc::Rc;
@@ -35,6 +36,8 @@ pub struct ConsoleViewport {
     last_nav_seq: u64,
     following: bool,
     prev_metrics: Option<ScrollMetrics>,
+    cached_sizes: Rc<Vec<Size<Pixels>>>,
+    cached_sizes_key: (usize, u32),
     _sub: Subscription,
 }
 
@@ -101,8 +104,25 @@ impl ConsoleViewport {
             last_nav_seq: 0,
             following: false,
             prev_metrics: None,
+            cached_sizes: Rc::new(Vec::new()),
+            cached_sizes_key: (0, 0),
             _sub: sub,
         }
+    }
+
+    fn row_sizes(&mut self, row_count: usize, row_height: f32) -> Rc<Vec<Size<Pixels>>> {
+        let key = (row_count, row_height.to_bits());
+        if self.cached_sizes_key != key {
+            self.cached_sizes = Rc::new(vec![
+                Size {
+                    width: px(1.),
+                    height: px(row_height),
+                };
+                row_count
+            ]);
+            self.cached_sizes_key = key;
+        }
+        self.cached_sizes.clone()
     }
 
     pub fn focus_find(&self, window: &mut Window, cx: &mut Context<'_, Self>) {
@@ -325,13 +345,7 @@ impl Render for ConsoleViewport {
             None => (false, 0, String::new()),
         };
 
-        let sizes = Rc::new(vec![
-            Size {
-                width: px(1.),
-                height: px(row_height),
-            };
-            row_count
-        ]);
+        let sizes = self.row_sizes(row_count, row_height);
 
         // The virtual list measures just one row for its horizontal scroll range.
         let widest = self
@@ -534,6 +548,7 @@ impl Render for ConsoleViewport {
                             .with_item_to_measure_index(widest)
                             .track_scroll(&self.scroll_handle),
                         )
+                        .scrollbar(&self.scroll_handle, ScrollbarAxis::Both)
                     }),
             )
     }
