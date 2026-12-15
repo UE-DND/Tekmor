@@ -283,7 +283,7 @@ impl Render for SettingsView {
         let terminal_contrast_control = NumberInput::new(&self.terminal_contrast_input)
             .small()
             .w(px(108.))
-            .suffix("Lc")
+            .suffix(ui::caption("Lc", cx))
             .accessibility_label(l10n::tr("settings.terminalMinimumContrast"));
 
         let terminal_path_control = Switch::new("terminal-managed-path")
