@@ -56,37 +56,41 @@ pub fn target_picker(
             ),
     };
     h_flex()
+        .min_w(px(0.))
+        .flex_shrink(1.)
         .items_center()
         .gap(px(3.))
         .child(
-            ui::config_menu_button(
-                "qb-method-btn",
-                l10n::tr("quickbar.flash.label"),
-                flash_method_label(flash_method),
-                false,
-                cx,
-            )
-            .dropdown_menu(move |mut menu, _, _| {
-                menu = menu
-                    .accessibility_label(l10n::tr("quickbar.flash.label"))
-                    .item(PopupMenuItem::label(l10n::tr("quickbar.flash.picker")));
-                for method in [FlashMethod::Swd, FlashMethod::Dfu, FlashMethod::Uart] {
-                    menu = menu.item(ui::target_pref_item(
-                        flash_method_label(method),
-                        flash_method == method,
-                        busy,
-                        &ws_method,
-                        target,
-                        move |p| {
-                            p.auto_selection.record_manual_flash_method(method);
-                            p.prefs.configuration.flash = method;
-                        },
-                    ));
-                }
-                menu
-            }),
+            div().min_w(px(0.)).flex_shrink(1.).child(
+                ui::config_menu_button(
+                    "qb-method-btn",
+                    l10n::tr("quickbar.flash.label"),
+                    flash_method_label(flash_method),
+                    false,
+                    cx,
+                )
+                .dropdown_menu(move |mut menu, _, _| {
+                    menu = menu
+                        .accessibility_label(l10n::tr("quickbar.flash.label"))
+                        .item(PopupMenuItem::label(l10n::tr("quickbar.flash.picker")));
+                    for method in [FlashMethod::Swd, FlashMethod::Dfu, FlashMethod::Uart] {
+                        menu = menu.item(ui::target_pref_item(
+                            flash_method_label(method),
+                            flash_method == method,
+                            busy,
+                            &ws_method,
+                            target,
+                            move |p| {
+                                p.auto_selection.record_manual_flash_method(method);
+                                p.prefs.configuration.flash = method;
+                            },
+                        ));
+                    }
+                    menu
+                }),
+            ),
         )
-        .child(
+        .child(div().min_w(px(0.)).flex_shrink(1.).child(
             ui::compact_dropdown_button("qb-hw-btn", hw_label).dropdown_menu(
                 move |mut menu, window, cx| {
                     let w = ws_hw.read(cx);
@@ -220,6 +224,6 @@ pub fn target_picker(
                         ))
                 },
             ),
-        )
+        ))
         .into_any_element()
 }

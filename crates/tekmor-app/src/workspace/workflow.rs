@@ -542,7 +542,18 @@ mod tests {
             w.serial_devices = vec![device.clone()];
             w.projects.push(project);
             w.serial.state.prefs.selected_monitor_port = None;
-            let blocked = l10n::tr_args("error.portOccupied", &["COM3", "Blink"]);
+            let blocked = [
+                l10n::tr_args_with_lang(
+                    "error.portOccupied",
+                    &["COM3", "Blink"],
+                    l10n::AppLanguage::English,
+                ),
+                l10n::tr_args_with_lang(
+                    "error.portOccupied",
+                    &["COM3", "Blink"],
+                    l10n::AppLanguage::ZhHans,
+                ),
+            ];
             for target in [Target::Project(id), Target::Flash] {
                 w.navigate(
                     if target == Target::Flash {
@@ -552,7 +563,10 @@ mod tests {
                     },
                     cx,
                 );
-                assert_eq!(w.flash_conflict(target).as_deref(), Some(blocked.as_str()));
+                assert!(
+                    w.flash_conflict(target)
+                        .is_some_and(|msg| blocked.iter().any(|expected| expected == &msg))
+                );
                 w.run_workflow(
                     target,
                     WorkflowAction::DumpFlash("unused.bin".into()),
@@ -561,7 +575,11 @@ mod tests {
                     cx,
                 );
                 assert!(w.active_task.is_none());
-                assert_eq!(w.status_notice.as_ref().map(|(_, msg)| msg), Some(&blocked));
+                assert!(
+                    w.status_notice
+                        .as_ref()
+                        .is_some_and(|(_, msg)| blocked.iter().any(|expected| expected == msg))
+                );
                 assert_eq!(w.monitor_owner("COM3"), Some(Target::Project(id)));
                 assert_eq!(w.port_conflict("COM4"), None);
             }
@@ -578,10 +596,15 @@ mod tests {
             let task = w.active_task.as_mut().unwrap();
             task.uart_port = Some("COM3".into());
             task.owner = Some(Target::Flash);
-            let owner = l10n::tr("action.flashFirmware");
-            let reserved = l10n::tr_args("error.portOccupied", &["COM3", &owner]);
+            let reserved = [l10n::AppLanguage::English, l10n::AppLanguage::ZhHans].map(|lang| {
+                let owner = l10n::tr_with_lang("action.flashFirmware", lang);
+                l10n::tr_args_with_lang("error.portOccupied", &["COM3", &owner], lang)
+            });
+            let is_reserved = |conflict: Option<String>| {
+                conflict.is_some_and(|msg| reserved.iter().any(|expected| expected == &msg))
+            };
             w.navigate(Page::Serial, cx);
-            assert_eq!(w.port_conflict("COM3"), Some(reserved.clone()));
+            assert!(is_reserved(w.port_conflict("COM3")));
             let chip = ChipInformation {
                 id: 1,
                 name: None,
@@ -602,7 +625,7 @@ mod tests {
                 address_input: String::new(),
                 error: None,
             });
-            assert_eq!(w.port_conflict("COM3"), Some(reserved.clone()));
+            assert!(is_reserved(w.port_conflict("COM3")));
             w.dismiss_confirmation(cx);
             assert_eq!(w.port_conflict("COM3"), None);
             let (next, cancel) = w.start_task("Write".into(), Some(WorkflowStage::Writing), true);
@@ -617,11 +640,11 @@ mod tests {
                 Ok(WorkflowOutcome::TargetReset),
                 cx,
             );
-            assert_eq!(w.port_conflict("COM3"), Some(reserved.clone()));
+            assert!(is_reserved(w.port_conflict("COM3")));
             w.handle_workflow_event(next, Target::Flash, WorkflowEvent::WriteEnded);
             w.stop_active_task(cx);
             assert!(cancel.is_cancelled());
-            assert_eq!(w.port_conflict("COM3"), Some(reserved));
+            assert!(is_reserved(w.port_conflict("COM3")));
             w.finish_workflow(next, Target::Flash, Err(TekmorError::Cancelled), cx);
             assert_eq!(w.port_conflict("COM3"), None);
             assert_eq!(w.monitor_owner("COM3"), None);

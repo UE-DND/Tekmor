@@ -192,159 +192,181 @@ pub fn render_toolbar(
                 .gap(px(3.))
                 .flex_1()
                 .min_w(px(0.))
-                .overflow_x_scroll()
+                .overflow_hidden()
                 .child(
-                    ui::config_menu_button(
-                        "qb-preset-btn",
-                        l10n::tr("quickbar.preset.label"),
-                        preset_label,
-                        false,
-                        cx,
-                    )
-                    .dropdown_menu(move |mut menu, window, cx| {
-                        menu = menu
-                            .accessibility_label(l10n::tr("quickbar.preset.label"))
-                            .item(PopupMenuItem::label(l10n::tr("quickbar.preset.picker")));
-                        let owner = ws_preset.clone();
-                        menu = menu.item(
-                            PopupMenuItem::new(l10n::tr("quickbar.preset.useToolchain"))
-                                .disabled(busy)
-                                .checked(current_preset.is_none())
-                                .on_click(move |_, _, cx| {
-                                    owner.update(cx, |w, cx| {
-                                        w.update_target_prefs(project_id, cx, |p| {
-                                            p.prefs.configuration.cmake.configure_preset = None;
-                                        });
-                                    });
-                                }),
-                        );
-                        for preset in &presets {
-                            let p_name = preset.clone();
-                            let is_sel = current_preset.as_deref() == Some(p_name.as_str());
+                    div().min_w(px(0.)).flex_shrink(1.).child(
+                        ui::config_menu_button(
+                            "qb-preset-btn",
+                            l10n::tr("quickbar.preset.label"),
+                            preset_label,
+                            false,
+                            cx,
+                        )
+                        .dropdown_menu(move |mut menu, window, cx| {
+                            menu = menu
+                                .accessibility_label(l10n::tr("quickbar.preset.label"))
+                                .item(PopupMenuItem::label(l10n::tr("quickbar.preset.picker")));
+                            let owner = ws_preset.clone();
                             menu = menu.item(
-                                ui::menu_item(p_name.clone(), busy, &ws_preset, move |w, cx| {
-                                    w.update_target_prefs(project_id, cx, |p| {
-                                        p.prefs.configuration.cmake.configure_preset =
-                                            Some(p_name.clone());
-                                        p.prefs.configuration.cmake.toolchain_file = None;
-                                    });
+                                PopupMenuItem::new(l10n::tr("quickbar.preset.useToolchain"))
+                                    .disabled(busy)
+                                    .checked(current_preset.is_none())
+                                    .on_click(move |_, _, cx| {
+                                        owner.update(cx, |w, cx| {
+                                            w.update_target_prefs(project_id, cx, |p| {
+                                                p.prefs.configuration.cmake.configure_preset = None;
+                                            });
+                                        });
+                                    }),
+                            );
+                            for preset in &presets {
+                                let p_name = preset.clone();
+                                let is_sel = current_preset.as_deref() == Some(p_name.as_str());
+                                menu = menu.item(
+                                    ui::menu_item(
+                                        p_name.clone(),
+                                        busy,
+                                        &ws_preset,
+                                        move |w, cx| {
+                                            w.update_target_prefs(project_id, cx, |p| {
+                                                p.prefs.configuration.cmake.configure_preset =
+                                                    Some(p_name.clone());
+                                                p.prefs.configuration.cmake.toolchain_file = None;
+                                            });
+                                            w.run_workflow(
+                                                project_id,
+                                                WorkflowAction::Reconfigure,
+                                                None,
+                                                None,
+                                                cx,
+                                            );
+                                        },
+                                    )
+                                    .checked(is_sel),
+                                );
+                            }
+                            if current_preset.is_none() {
+                                let ws_build_type = ws_preset.clone();
+                                menu = menu.separator().submenu(
+                                    l10n::tr("inspector.buildType"),
+                                    window,
+                                    cx,
+                                    move |mut build_menu, _, _| {
+                                        for &build_type in &CMakeBuildType::ALL {
+                                            build_menu = build_menu.item(ui::target_pref_item(
+                                                build_type.as_str(),
+                                                current_build_type == build_type,
+                                                busy,
+                                                &ws_build_type,
+                                                project_id,
+                                                move |p| {
+                                                    p.prefs.configuration.cmake.build_type =
+                                                        build_type;
+                                                },
+                                            ));
+                                        }
+                                        build_menu
+                                    },
+                                );
+                                let owner = ws_preset.clone();
+                                menu = menu.item(
+                                    PopupMenuItem::new(l10n::tr(
+                                        "quickbar.preset.toolchainSettings",
+                                    ))
+                                    .disabled(busy)
+                                    .on_click(
+                                        move |_, _, cx| {
+                                            Workspace::choose_path(
+                                                &owner,
+                                                false,
+                                                cx,
+                                                move |w, path, cx| {
+                                                    w.choose_toolchain(project_id, path, cx);
+                                                },
+                                            );
+                                        },
+                                    ),
+                                );
+                            }
+                            menu
+                        }),
+                    ),
+                )
+                .child(
+                    div().min_w(px(0.)).flex_shrink(1.).child(
+                        ui::config_menu_button(
+                            "qb-target-btn",
+                            l10n::tr("quickbar.target.label"),
+                            target_label,
+                            target_missing,
+                            cx,
+                        )
+                        .dropdown_menu(move |mut menu, _, _| {
+                            menu = menu.accessibility_label(l10n::tr("quickbar.target.label"));
+                            if targets.is_empty() {
+                                menu = menu.item(PopupMenuItem::label(l10n::tr(
+                                    "quickbar.target.notLoaded",
+                                )));
+                            } else {
+                                menu = menu
+                                    .item(PopupMenuItem::label(l10n::tr("quickbar.target.picker")));
+                                if current_target.is_none() {
+                                    menu = menu.item(ui::target_pref_item(
+                                        l10n::tr("quickbar.target.unselected"),
+                                        true,
+                                        busy,
+                                        &ws_target,
+                                        project_id,
+                                        |p| {
+                                            p.prefs.configuration.cmake.target = None;
+                                        },
+                                    ));
+                                }
+                                for target in &targets {
+                                    let t_name = target.clone();
+                                    let is_sel = current_target.as_deref() == Some(t_name.as_str());
+                                    menu = menu.item(ui::target_pref_item(
+                                        t_name.clone(),
+                                        is_sel,
+                                        busy,
+                                        &ws_target,
+                                        project_id,
+                                        move |p| {
+                                            p.prefs.configuration.cmake.target =
+                                                Some(t_name.clone());
+                                        },
+                                    ));
+                                }
+                            }
+                            let owner = ws_target.clone();
+                            menu = menu.separator().item(ui::menu_item(
+                                l10n::tr("quickbar.target.reload"),
+                                busy,
+                                &ws_target,
+                                move |w, cx| {
                                     w.run_workflow(
                                         project_id,
-                                        WorkflowAction::Reconfigure,
+                                        WorkflowAction::Inspect,
                                         None,
                                         None,
                                         cx,
                                     );
-                                })
-                                .checked(is_sel),
-                            );
-                        }
-                        if current_preset.is_none() {
-                            let ws_build_type = ws_preset.clone();
-                            menu = menu.separator().submenu(
-                                l10n::tr("inspector.buildType"),
-                                window,
-                                cx,
-                                move |mut build_menu, _, _| {
-                                    for &build_type in &CMakeBuildType::ALL {
-                                        build_menu = build_menu.item(ui::target_pref_item(
-                                            build_type.as_str(),
-                                            current_build_type == build_type,
-                                            busy,
-                                            &ws_build_type,
-                                            project_id,
-                                            move |p| {
-                                                p.prefs.configuration.cmake.build_type = build_type;
-                                            },
-                                        ));
-                                    }
-                                    build_menu
                                 },
-                            );
-                            let owner = ws_preset.clone();
-                            menu = menu.item(
-                                PopupMenuItem::new(l10n::tr("quickbar.preset.toolchainSettings"))
-                                    .disabled(busy)
-                                    .on_click(move |_, _, cx| {
-                                        Workspace::choose_path(
-                                            &owner,
-                                            false,
-                                            cx,
-                                            move |w, path, cx| {
-                                                w.choose_toolchain(project_id, path, cx);
-                                            },
-                                        );
-                                    }),
-                            );
-                        }
-                        menu
-                    }),
-                )
-                .child(
-                    ui::config_menu_button(
-                        "qb-target-btn",
-                        l10n::tr("quickbar.target.label"),
-                        target_label,
-                        target_missing,
-                        cx,
-                    )
-                    .dropdown_menu(move |mut menu, _, _| {
-                        menu = menu.accessibility_label(l10n::tr("quickbar.target.label"));
-                        if targets.is_empty() {
-                            menu = menu
-                                .item(PopupMenuItem::label(l10n::tr("quickbar.target.notLoaded")));
-                        } else {
-                            menu =
-                                menu.item(PopupMenuItem::label(l10n::tr("quickbar.target.picker")));
-                            if current_target.is_none() {
-                                menu = menu.item(ui::target_pref_item(
-                                    l10n::tr("quickbar.target.unselected"),
-                                    true,
-                                    busy,
-                                    &ws_target,
-                                    project_id,
-                                    |p| {
-                                        p.prefs.configuration.cmake.target = None;
-                                    },
-                                ));
+                            ));
+                            if build_tools_issue {
+                                menu = menu.item(
+                                    PopupMenuItem::new(l10n::tr("action.openTools")).on_click(
+                                        move |_, _, cx| {
+                                            owner.update(cx, |w, cx| {
+                                                w.navigate(Page::Toolchains, cx);
+                                            });
+                                        },
+                                    ),
+                                );
                             }
-                            for target in &targets {
-                                let t_name = target.clone();
-                                let is_sel = current_target.as_deref() == Some(t_name.as_str());
-                                menu = menu.item(ui::target_pref_item(
-                                    t_name.clone(),
-                                    is_sel,
-                                    busy,
-                                    &ws_target,
-                                    project_id,
-                                    move |p| {
-                                        p.prefs.configuration.cmake.target = Some(t_name.clone());
-                                    },
-                                ));
-                            }
-                        }
-                        let owner = ws_target.clone();
-                        menu = menu.separator().item(ui::menu_item(
-                            l10n::tr("quickbar.target.reload"),
-                            busy,
-                            &ws_target,
-                            move |w, cx| {
-                                w.run_workflow(project_id, WorkflowAction::Inspect, None, None, cx);
-                            },
-                        ));
-                        if build_tools_issue {
-                            menu = menu.item(
-                                PopupMenuItem::new(l10n::tr("action.openTools")).on_click(
-                                    move |_, _, cx| {
-                                        owner.update(cx, |w, cx| {
-                                            w.navigate(Page::Toolchains, cx);
-                                        });
-                                    },
-                                ),
-                            );
-                        }
-                        menu
-                    }),
+                            menu
+                        }),
+                    ),
                 ),
         )
         .child(crate::components::target_picker::target_picker(

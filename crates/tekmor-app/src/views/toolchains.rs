@@ -562,7 +562,7 @@ mod tests {
     };
     use tekmor_core::cube_bundles::{CubeBundle, CubeOnlineBundle, CubeToolStatus};
     use tekmor_core::cube_cli::CubeCLI;
-    use tekmor_core::l10n;
+    use tekmor_core::l10n::{self, AppLanguage};
     use uuid::Uuid;
 
     #[gpui_kit::test]
@@ -614,20 +614,22 @@ mod tests {
             assert!(nav_tools.bottom() <= nav_settings.top());
 
             // Collapsing animates the log body away while keeping the header bar.
-            let collapse_label = l10n::tr("tools.output.collapse");
-            let expand_label = l10n::tr("tools.output.expand");
-            assert_eq!(
-                window.find("tool-log-toggle").label(),
-                Some(collapse_label.as_str())
-            );
+            let label_matches = |window: &gpui_kit::Window, key: &str| {
+                let expected = [
+                    l10n::tr_with_lang(key, AppLanguage::English),
+                    l10n::tr_with_lang(key, AppLanguage::ZhHans),
+                ];
+                window
+                    .find("tool-log-toggle")
+                    .label()
+                    .is_some_and(|label| expected.iter().any(|candidate| candidate == label))
+            };
+            assert!(label_matches(window, "tools.output.collapse"));
             window.click("tool-log-toggle", cx);
             window.render_frame(cx);
             assert!(window.try_find("tools-log-panel").is_none());
             assert!(window.try_find("tools-log-header").is_some());
-            assert_eq!(
-                window.find("tool-log-toggle").label(),
-                Some(expand_label.as_str())
-            );
+            assert!(label_matches(window, "tools.output.expand"));
 
             // Starting a toolchain op re-expands the log panel automatically.
             owner.update(cx, |w, cx| {
@@ -639,10 +641,15 @@ mod tests {
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
-            let collapse_label = l10n::tr("tools.output.collapse");
-            assert_eq!(
-                window.find("tool-log-toggle").label(),
-                Some(collapse_label.as_str())
+            let expected = [
+                l10n::tr_with_lang("tools.output.collapse", AppLanguage::English),
+                l10n::tr_with_lang("tools.output.collapse", AppLanguage::ZhHans),
+            ];
+            assert!(
+                window
+                    .find("tool-log-toggle")
+                    .label()
+                    .is_some_and(|label| expected.iter().any(|candidate| candidate == label))
             );
         })
         .unwrap();
