@@ -170,9 +170,11 @@ impl SettingsView {
                 }
             },
         );
-        let sub_ws = cx.observe_in(&ws, window, |this, _, window, cx| {
-            this.sync_from_workspace(window, cx);
-            cx.notify();
+        let sub_ws = cx.observe_in(&ws, window, |this, ws, window, cx| {
+            if ws.read(cx).active_page == crate::preferences::Page::Settings {
+                this.sync_from_workspace(window, cx);
+                cx.notify();
+            }
         });
 
         Self {

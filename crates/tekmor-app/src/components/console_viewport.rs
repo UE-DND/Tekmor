@@ -89,9 +89,11 @@ impl ConsoleViewport {
                 cx,
             )
         });
-        let sub = cx.observe(&ws, |this, _, cx| {
-            this.sync_scroll_on_update(cx);
-            cx.notify();
+        let sub = cx.observe(&ws, |this, ws, cx| {
+            if this.is_visible(ws.read(cx)) {
+                this.sync_scroll_on_update(cx);
+                cx.notify();
+            }
         });
         Self {
             kind,
@@ -189,6 +191,13 @@ impl ConsoleViewport {
         self.last_nav_seq = match_nav_seq;
         self.following = auto_follow;
         self.last_line_count = count;
+    }
+
+    fn is_visible(&self, ws: &Workspace) -> bool {
+        match self.kind {
+            ConsoleKind::ToolLog => ws.active_page == crate::preferences::Page::ToolLog,
+            ConsoleKind::Build | ConsoleKind::Serial => ws.active_target() == self.target,
+        }
     }
 
     fn get_tab<'a>(

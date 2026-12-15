@@ -162,7 +162,11 @@ impl WorkbenchView {
             }
             _ => None,
         };
-        let sub = cx.observe(&ws, |_, _, cx| cx.notify());
+        let sub = cx.observe(&ws, |this, ws, cx| {
+            if ws.read(cx).active_target() == Some(this.target) {
+                cx.notify();
+            }
+        });
 
         Self {
             target,
