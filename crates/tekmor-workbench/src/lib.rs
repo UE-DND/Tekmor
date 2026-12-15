@@ -16,4 +16,7 @@ pub use console_buffer::{
 };
 pub use diagnostic::BuildDiagnosticLocation;
 pub use layout::{Axis, ConsolePane, Destination, Edge, Group, Node, Split, WorkbenchLayout};
-pub use search::{ConsoleSearchMatch, ConsoleSearchResults, MatchField};
+pub use search::{
+    CompiledSearchQuery, ConsoleSearchMatch, ConsoleSearchResults, MatchField, SearchHistory,
+    SearchHistoryCursor, SearchOptions, TextSearchMatch, TextSearchResults,
+};
