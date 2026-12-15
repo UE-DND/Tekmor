@@ -1,5 +1,5 @@
 use crate::theme::type_scale;
-use crate::theme::{icon, mono_font_family};
+use crate::theme::{icon, inline_status_dot, mono_font_family};
 use crate::workspace::{Target, TargetState, Workspace};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -90,6 +90,56 @@ pub fn compact_dropdown_button(id: impl Into<ElementId>, label: impl Into<Shared
         .label(label)
         .dropdown_caret(true)
         .max_w(px(194.))
+}
+
+/// Build a compact dropdown trigger that keeps a muted role label and its value together.
+pub fn config_menu_button(
+    id: impl Into<ElementId>,
+    role: impl Into<SharedString>,
+    value: impl Into<SharedString>,
+    warning: bool,
+    cx: &App,
+) -> Button {
+    let role = role.into();
+    let value = value.into();
+    let accessible = format!("{role}: {value}");
+    Button::new(id)
+        .ghost()
+        .small()
+        .compact()
+        .max_w(px(220.))
+        .flex_shrink(1.)
+        .accessibility_label(accessible)
+        .dropdown_caret(true)
+        .child(
+            h_flex()
+                .min_w(px(0.))
+                .flex_shrink(1.)
+                .items_center()
+                .gap(px(5.))
+                .when(warning, |button| {
+                    button.child(inline_status_dot(cx.theme().warning))
+                })
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(type_scale::CAPTION)
+                        .text_color(cx.theme().muted_foreground)
+                        .child(role),
+                )
+                .child(
+                    div()
+                        .min_w(px(0.))
+                        .flex_shrink(1.)
+                        .truncate()
+                        .text_color(if warning {
+                            cx.theme().warning
+                        } else {
+                            cx.theme().foreground
+                        })
+                        .child(value),
+                ),
+        )
 }
 
 pub fn outline_tag(tag: Tag, label: impl Into<SharedString>) -> Tag {

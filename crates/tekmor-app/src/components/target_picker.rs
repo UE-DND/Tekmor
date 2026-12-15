@@ -1,9 +1,8 @@
-use crate::theme::type_scale;
 use crate::ui;
 use crate::workspace::Workspace;
-use gpui_kit::component::menu::DropdownMenu as _;
-use gpui_kit::component::{ActiveTheme, h_flex};
-use gpui_kit::{AnyElement, App, Div, Entity, div, prelude::*, px};
+use gpui_kit::component::h_flex;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::{AnyElement, App, Entity, div, prelude::*, px};
 use tekmor_core::l10n;
 use tekmor_core::project::{FlashMethod, SwdConnectMode};
 
@@ -59,25 +58,33 @@ pub fn target_picker(
     h_flex()
         .items_center()
         .gap(px(3.))
-        .child(config_label("quickbar.flash.label", cx))
         .child(
-            ui::compact_dropdown_button("qb-method-btn", flash_method_label(flash_method))
-                .dropdown_menu(move |mut menu, _, _| {
-                    for method in [FlashMethod::Swd, FlashMethod::Dfu, FlashMethod::Uart] {
-                        menu = menu.item(ui::target_pref_item(
-                            flash_method_label(method),
-                            flash_method == method,
-                            busy,
-                            &ws_method,
-                            target,
-                            move |p| {
-                                p.auto_selection.record_manual_flash_method(method);
-                                p.prefs.configuration.flash = method;
-                            },
-                        ));
-                    }
-                    menu
-                }),
+            ui::config_menu_button(
+                "qb-method-btn",
+                l10n::tr("quickbar.flash.label"),
+                flash_method_label(flash_method),
+                false,
+                cx,
+            )
+            .dropdown_menu(move |mut menu, _, _| {
+                menu = menu
+                    .accessibility_label(l10n::tr("quickbar.flash.label"))
+                    .item(PopupMenuItem::label(l10n::tr("quickbar.flash.picker")));
+                for method in [FlashMethod::Swd, FlashMethod::Dfu, FlashMethod::Uart] {
+                    menu = menu.item(ui::target_pref_item(
+                        flash_method_label(method),
+                        flash_method == method,
+                        busy,
+                        &ws_method,
+                        target,
+                        move |p| {
+                            p.auto_selection.record_manual_flash_method(method);
+                            p.prefs.configuration.flash = method;
+                        },
+                    ));
+                }
+                menu
+            }),
         )
         .child(
             ui::compact_dropdown_button("qb-hw-btn", hw_label).dropdown_menu(
@@ -215,12 +222,4 @@ pub fn target_picker(
             ),
         )
         .into_any_element()
-}
-fn config_label(label: &str, cx: &App) -> Div {
-    div()
-        .flex_shrink_0()
-        .pl(px(5.))
-        .text_size(type_scale::CONTROL)
-        .text_color(cx.theme().secondary_foreground)
-        .child(l10n::tr(label))
 }

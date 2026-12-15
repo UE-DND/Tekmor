@@ -444,9 +444,11 @@ impl Render for WorkspaceView {
 #[cfg(test)]
 mod tests {
     use super::{PreferencesStore, Uuid, WorkspaceView, commands, theme};
+    use crate::preferences::{Page, ProjectPreferences, StoredProjectEntry};
     use gpui_kit::{
         AppContext, Context, TestAppContext, base::Root, px, size, test::TestWindowExt,
     };
+    use tekmor_core::l10n::{self, AppLanguage};
     use tekmor_workbench::layout::ConsolePane;
 
     fn open_workspace(
@@ -458,6 +460,18 @@ mod tests {
     ) {
         let mut store = PreferencesStore::load_or_default(settings).unwrap();
         store.data_mut().auto_check_updates = false;
+        open_workspace_store(cx, store, 880., 560.)
+    }
+
+    fn open_workspace_store(
+        cx: &mut TestAppContext,
+        store: PreferencesStore,
+        width: f32,
+        height: f32,
+    ) -> (
+        gpui_kit::WindowHandle<Root>,
+        gpui_kit::Entity<super::Workspace>,
+    ) {
         cx.update(|cx| {
             gpui_kit::init(cx);
             commands::register_keybindings(cx);
@@ -465,7 +479,7 @@ mod tests {
         });
         let mut owner = None;
         let handle = cx.open_window(
-            size(px(880.), px(560.)),
+            size(px(width), px(height)),
             |window, cx: &mut Context<'_, Root>| {
                 let view = cx.new(|cx| WorkspaceView::new(store, window, cx));
                 owner = Some(view.read(cx).workspace.clone());
@@ -473,6 +487,339 @@ mod tests {
             },
         );
         (handle, owner.unwrap())
+    }
+
+    fn open_project_workspace(
+        cx: &mut TestAppContext,
+        root: &std::path::Path,
+        mut prefs: ProjectPreferences,
+        width: f32,
+        height: f32,
+    ) -> (
+        Uuid,
+        gpui_kit::WindowHandle<Root>,
+        gpui_kit::Entity<super::Workspace>,
+    ) {
+        let project_id = Uuid::new_v4();
+        let project_dir = root.join("example");
+        std::fs::create_dir_all(&project_dir).unwrap();
+        std::fs::write(project_dir.join("CMakeLists.txt"), "project(example NONE)").unwrap();
+        std::fs::write(
+            project_dir.join("CMakePresets.json"),
+            r#"{"version":3,"configurePresets":[{"name":"Release"}]}"#,
+        )
+        .unwrap();
+
+        let mut store = PreferencesStore::load_or_default(root.join("settings.json")).unwrap();
+        store.data_mut().auto_check_updates = false;
+        store.data_mut().language = AppLanguage::English;
+        store.data_mut().projects.push(StoredProjectEntry {
+            id: project_id,
+            name: "example".into(),
+            path: project_dir,
+        });
+        if prefs.configuration.cmake.configure_preset.is_none()
+            && prefs.configuration.cmake.toolchain_file.is_none()
+        {
+            prefs.configuration.cmake.configure_preset = Some("Release".into());
+        }
+        store.set_project_prefs(project_id, &prefs).unwrap();
+        store.data_mut().last_page = Some(Page::Project(project_id));
+        store.data_mut().recent_projects.push(project_id);
+
+        let (handle, owner) = open_workspace_store(cx, store, width, height);
+        (project_id, handle, owner)
+    }
+
+    fn click_test_label(window: &mut gpui_kit::Window, label: &str, cx: &mut gpui_kit::App) {
+        use gpui_kit::test::{TestEventExt, TestQueryExt};
+
+        let at = window.find_by_label(label).bounds().center();
+        window.pointer_down(at, gpui_kit::MouseButton::Left, cx);
+        window.pointer_up(at, gpui_kit::MouseButton::Left, cx);
+    }
+
+    fn l10n_variants(key: &str) -> [String; 2] {
+        [
+            l10n::tr_with_lang(key, AppLanguage::English),
+            l10n::tr_with_lang(key, AppLanguage::ZhHans),
+        ]
+    }
+
+    fn has_l10n_label(window: &gpui_kit::Window, key: &str) -> bool {
+        use gpui_kit::test::TestQueryExt;
+
+        let labels = l10n_variants(key);
+        window.elements().into_iter().any(|element| {
+            element
+                .label()
+                .is_some_and(|label| labels.iter().any(|expected| label == expected))
+        })
+    }
+
+    fn find_l10n_menu_item(
+        window: &gpui_kit::Window,
+        key: &str,
+    ) -> Option<gpui_kit::test::ElementSnapshot> {
+        use gpui_kit::test::TestQueryExt;
+
+        let labels = l10n_variants(key);
+        window.elements().into_iter().find(|element| {
+            element.role() == Some(gpui_kit::Role::MenuItem)
+                && element
+                    .label()
+                    .is_some_and(|label| labels.iter().any(|expected| label == expected))
+        })
+    }
+
+    fn click_l10n_menu_item(window: &mut gpui_kit::Window, key: &str, cx: &mut gpui_kit::App) {
+        use gpui_kit::test::TestEventExt;
+
+        let item = find_l10n_menu_item(window, key)
+            .unwrap_or_else(|| panic!("missing menu item for {key}"));
+        let at = item.bounds().center();
+        window.pointer_down(at, gpui_kit::MouseButton::Left, cx);
+        window.pointer_up(at, gpui_kit::MouseButton::Left, cx);
+    }
+
+    fn config_button_label_matches(
+        window: &gpui_kit::Window,
+        id: &'static str,
+        role_key: &str,
+        value: &str,
+    ) -> bool {
+        let button = window.find(id);
+        l10n_variants(role_key).iter().any(|role| {
+            let expected = format!("{role}: {value}");
+            button.label() == Some(expected.as_str())
+        })
+    }
+
+    fn config_button_label_matches_l10n(
+        window: &gpui_kit::Window,
+        id: &'static str,
+        role_key: &str,
+        value_key: &str,
+    ) -> bool {
+        let button = window.find(id);
+        l10n_variants(role_key).iter().any(|role| {
+            l10n_variants(value_key).iter().any(|value| {
+                let expected = format!("{role}: {value}");
+                button.label() == Some(expected.as_str())
+            })
+        })
+    }
+
+    #[gpui_kit::test]
+    fn project_preset_and_target_roles_remain_visible(cx: &mut TestAppContext) {
+        let root = std::env::temp_dir().join(format!("tekmor-role-labels-{}", Uuid::new_v4()));
+        let _cleanup =
+            std::mem::DropGuard::new(root.clone(), |dir| std::fs::remove_dir_all(dir).unwrap());
+
+        let _restore = std::mem::DropGuard::new(l10n::language(), l10n::set_language);
+        let (_, handle, owner) =
+            open_project_workspace(cx, &root, ProjectPreferences::default(), 1120., 720.);
+
+        for (width, height) in [(1120., 720.), (880., 560.)] {
+            cx.simulate_window_resize(handle.into(), size(px(width), px(height)));
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let toolbar = window.find("page-toolbar").bounds();
+                let preset = window.find("qb-preset-btn");
+                assert!(config_button_label_matches(
+                    window,
+                    "qb-preset-btn",
+                    "quickbar.preset.label",
+                    "Release"
+                ));
+                assert!(preset.visible());
+                assert!(preset.bounds().left() >= toolbar.left());
+                assert!(preset.bounds().right() <= toolbar.right());
+
+                let target = window.find("qb-target-btn");
+                assert!(config_button_label_matches_l10n(
+                    window,
+                    "qb-target-btn",
+                    "quickbar.target.label",
+                    "quickbar.target.select"
+                ));
+                assert!(target.visible());
+                assert!(target.bounds().left() >= toolbar.left());
+                assert!(target.bounds().right() <= toolbar.right());
+
+                let method = match owner.read(cx).projects[0].state.prefs.configuration.flash {
+                    tekmor_core::project::FlashMethod::Swd => "SWD",
+                    tekmor_core::project::FlashMethod::Dfu => "DFU",
+                    tekmor_core::project::FlashMethod::Uart => "UART",
+                };
+                assert!(config_button_label_matches(
+                    window,
+                    "qb-method-btn",
+                    "quickbar.flash.label",
+                    method
+                ));
+                let method = window.find("qb-method-btn");
+                assert!(method.visible());
+                assert!(method.bounds().left() >= toolbar.left());
+                assert!(method.bounds().right() <= toolbar.right());
+
+                let build_and_flash = window.find("project-build-flash");
+                assert!(build_and_flash.visible());
+                assert!(
+                    l10n_variants("action.buildAndFlash")
+                        .iter()
+                        .any(|label| build_and_flash.label() == Some(label.as_str()))
+                );
+                assert!(build_and_flash.bounds().right() <= toolbar.right());
+            })
+            .unwrap();
+        }
+    }
+
+    #[gpui_kit::test]
+    fn preset_and_target_menus_follow_configuration_modes(cx: &mut TestAppContext) {
+        use gpui_kit::test::TestQueryExt;
+
+        let root = std::env::temp_dir().join(format!("tekmor-config-menus-{}", Uuid::new_v4()));
+        let _cleanup =
+            std::mem::DropGuard::new(root.clone(), |dir| std::fs::remove_dir_all(dir).unwrap());
+        let _restore = std::mem::DropGuard::new(l10n::language(), l10n::set_language);
+        let (project_id, handle, owner) =
+            open_project_workspace(cx, &root, ProjectPreferences::default(), 1120., 720.);
+
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("qb-preset-btn", cx);
+            window.render_frame(cx);
+            assert!(has_l10n_label(window, "quickbar.preset.picker"));
+            assert!(find_l10n_menu_item(window, "quickbar.preset.useToolchain").is_some());
+            assert!(window.try_find_by_label("Release").is_some());
+            click_l10n_menu_item(window, "quickbar.preset.useToolchain", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let ws = owner.read(cx);
+            let cmake = &ws.projects[0].state.prefs.configuration.cmake;
+            assert_eq!(cmake.configure_preset, None);
+            assert_eq!(cmake.toolchain_file, None);
+        });
+        cx.update(|cx| {
+            owner.update(cx, |w, cx| {
+                let cmake = &mut w.projects[0].state.prefs.configuration.cmake;
+                cmake.toolchain_file = Some("cmake/arm-none-eabi.cmake".into());
+                cmake.build_type = tekmor_core::project::CMakeBuildType::Release;
+                cx.notify();
+            });
+        });
+
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(config_button_label_matches(
+                window,
+                "qb-preset-btn",
+                "quickbar.preset.label",
+                "arm-none-eabi.cmake · Release"
+            ));
+            owner.update(cx, |w, cx| {
+                w.projects[0].state.prefs.configuration.cmake.build_type =
+                    tekmor_core::project::CMakeBuildType::Debug;
+                cx.notify();
+            });
+            window.render_frame(cx);
+            assert!(config_button_label_matches(
+                window,
+                "qb-preset-btn",
+                "quickbar.preset.label",
+                "arm-none-eabi.cmake"
+            ));
+            window.click("qb-preset-btn", cx);
+            window.render_frame(cx);
+            assert!(find_l10n_menu_item(window, "inspector.buildType").is_some());
+            assert!(find_l10n_menu_item(window, "quickbar.preset.toolchainSettings").is_some());
+        })
+        .unwrap();
+        cx.simulate_keystrokes(handle.into(), "escape");
+        cx.run_until_parked();
+
+        cx.update(|cx| {
+            owner.update(cx, |w, cx| {
+                let project = w
+                    .projects
+                    .iter_mut()
+                    .find(|project| project.entry.id == project_id)
+                    .unwrap();
+                project.targets = vec!["app".into(), "bootloader".into()];
+                cx.notify();
+            });
+        });
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("qb-target-btn", cx);
+            window.render_frame(cx);
+            assert!(has_l10n_label(window, "quickbar.target.picker"));
+            assert!(has_l10n_label(window, "quickbar.target.unselected"));
+            assert!(find_l10n_menu_item(window, "quickbar.target.reload").is_some());
+            click_test_label(window, "app", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let ws = owner.read(cx);
+            assert_eq!(
+                ws.projects[0]
+                    .state
+                    .prefs
+                    .configuration
+                    .cmake
+                    .target
+                    .as_deref(),
+                Some("app")
+            );
+            owner.update(cx, |w, cx| {
+                let project = w
+                    .projects
+                    .iter_mut()
+                    .find(|project| project.entry.id == project_id)
+                    .unwrap();
+                project.targets.clear();
+                project.state.prefs.configuration.cmake.target = None;
+                cx.notify();
+            });
+        });
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("qb-target-btn", cx);
+            window.render_frame(cx);
+            assert!(has_l10n_label(window, "quickbar.target.notLoaded"));
+            assert!(find_l10n_menu_item(window, "quickbar.target.reload").is_some());
+        })
+        .unwrap();
+        cx.simulate_keystrokes(handle.into(), "escape");
+        cx.run_until_parked();
+
+        cx.update(|cx| {
+            owner.update(cx, |w, cx| {
+                w.tool_status = Some(tekmor_core::cube_bundles::CubeToolStatus {
+                    build_bundles: Vec::new(),
+                    programmer_bundles: Vec::new(),
+                    previous_bundles: Vec::new(),
+                    obsolete_bundles: Vec::new(),
+                    build_issue: Some("missing gnu-tools-for-stm32".into()),
+                    programmer_issue: None,
+                });
+                cx.notify();
+            });
+        });
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("qb-target-btn", cx);
+            window.render_frame(cx);
+            click_l10n_menu_item(window, "action.openTools", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| assert_eq!(owner.read(cx).active_page, Page::Toolchains));
     }
 
     #[gpui_kit::test]
@@ -667,16 +1014,14 @@ mod tests {
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
             let title = window.find("page-toolbar").bounds();
-            let name = window.find("detail-title").bounds();
             let add = window.find("add-project-control").bounds();
             let detail = window.find("main-detail").bounds();
             assert_eq!(title.left(), detail.left());
             assert_eq!(title.top(), detail.top());
             assert_eq!(title.right(), detail.right());
-            assert!(
-                name.left() > detail.left() && name.right() <= detail.right(),
-                "{name:?} {detail:?}"
-            );
+            assert!(window.try_find("detail-title").is_none());
+            let preset = window.find("qb-preset-btn").bounds();
+            assert!(preset.left() >= detail.left() && preset.right() <= detail.right());
             assert!(add.right() <= title.left());
             assert!(add.top() >= window.find("window-controls-bar").bounds().bottom());
             let p = owner.read(cx).visible_project().unwrap();
