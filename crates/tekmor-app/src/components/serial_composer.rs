@@ -588,7 +588,7 @@ impl SerialComposer {
                     .icon(icon(if connected {
                         IconName::Square
                     } else {
-                        IconName::Play
+                        IconName::AudioLines
                     }))
                     .label(l10n::tr(if connected {
                         "action.disconnectSerial"

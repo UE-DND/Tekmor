@@ -28,6 +28,7 @@ icon_assets!(
     [
         ArrowDownToLine,
         ArrowUpDown,
+        AudioLines,
         Cpu,
         ZapOff,
         Bookmark,
@@ -450,6 +451,7 @@ mod tests {
             IconName::Columns2,
             IconName::Square,
             IconName::Play,
+            IconName::AudioLines,
             IconName::Hammer,
             IconName::Ellipsis,
             IconName::PanelLeft,
