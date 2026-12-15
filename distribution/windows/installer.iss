@@ -8,6 +8,14 @@
   #error AppExe must be defined
 #endif
 
+#if AppArch == "arm64"
+  #define ArchId "arm64"
+#elif AppArch == "x64"
+  #define ArchId "x64compatible"
+#else
+  #error AppArch must be x64 or arm64
+#endif
+
 [Setup]
 AppId={{E652E25E-A004-4995-BD83-0CB75643124B}
 AppName=Tekmor
@@ -16,8 +24,8 @@ AppPublisher=Tekmor
 DefaultDirName={autopf}\Tekmor
 DefaultGroupName=Tekmor
 UninstallDisplayIcon={app}\tekmor-app.exe
-ArchitecturesAllowed=x64compatible
-ArchitecturesInstallIn64BitMode=x64compatible
+ArchitecturesAllowed={#ArchId}
+ArchitecturesInstallIn64BitMode={#ArchId}
 PrivilegesRequired=admin
 CloseApplications=yes
 RestartApplications=yes
