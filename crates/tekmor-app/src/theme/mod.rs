@@ -29,7 +29,6 @@ icon_assets!(
         ArrowDownToLine,
         ArrowUpDown,
         AudioLines,
-        Cpu,
         ZapOff,
         Bookmark,
         Cable,
@@ -47,7 +46,6 @@ icon_assets!(
         Unlink,
         Upload,
         Usb,
-        WholeWord,
         Wrench,
     ]
 );
