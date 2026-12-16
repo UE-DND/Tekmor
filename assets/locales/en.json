@@ -348,6 +348,7 @@
   "settings.updates.opened": "Update installer started.",
   "settings.updates.readyToRestart": "The update is ready. Restart Tekmor to install it.",
   "settings.updates.restart": "Restart and Install",
+  "settings.updates.skip": "Skip This Version",
   "settings.updates.title": "Software Update",
   "settings.updates.unavailable": "Updates are only available in release builds.",
   "settings.updates.verifying": "Verifying and preparing update…",

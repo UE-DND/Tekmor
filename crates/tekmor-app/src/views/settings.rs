@@ -505,11 +505,28 @@ fn render_update_status(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App)
             return v_flex()
                 .gap(px(8.))
                 .child(
-                    Alert::info(
-                        "update-status-downloading",
-                        l10n::tr("settings.updates.downloading"),
-                    )
-                    .small(),
+                    h_flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            div().flex_1().child(
+                                Alert::info(
+                                    "update-status-downloading",
+                                    l10n::tr("settings.updates.downloading"),
+                                )
+                                .small(),
+                            ),
+                        )
+                        .child(
+                            Button::new("cancel-download-btn")
+                                .outline()
+                                .small()
+                                .label(l10n::tr("settings.updates.cancel"))
+                                .on_click(ui::ws_click(
+                                    ws_entity,
+                                    Workspace::cancel_update_download,
+                                )),
+                        ),
                 )
                 .child(
                     Progress::new("update-dl-progress")
@@ -561,7 +578,7 @@ fn render_update_status(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App)
                     Button::new("skip-update-btn")
                         .outline()
                         .small()
-                        .label(l10n::tr("settings.updates.cancel"))
+                        .label(l10n::tr("settings.updates.skip"))
                         .on_click(ui::ws_click(ws_entity, move |w, cx| {
                             w.store.data_mut().skipped_update_version = Some(ver_skip.clone());
                             w.updater.availability = None;
@@ -628,5 +645,89 @@ mod tests {
             assert!((f32::from(bounds.origin.x) - expected_left).abs() < 2.0);
         })
         .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn update_controls_support_cancel_and_skip(cx: &mut TestAppContext) {
+        use tekmor_core::command_runner::CancelToken;
+        use tekmor_core::updater::{ReleaseArtifact, UpdateAvailability, UpdateStatus};
+
+        let root = std::env::temp_dir().join(format!("tekmor-settings-upd-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let _cleanup =
+            std::mem::DropGuard::new(root.clone(), |dir| std::fs::remove_dir_all(dir).unwrap());
+        let mut store = PreferencesStore::load_or_default(root.join("settings.json")).unwrap();
+        store.data_mut().auto_check_updates = false;
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            theme::apply_theme(AppearanceMode::Light, 1.0, None, cx);
+        });
+
+        let mut ws_entity = None;
+        let handle = cx.open_window(
+            size(px(1000.), px(1200.)),
+            |window, cx: &mut Context<'_, Root>| {
+                let ws = cx.new(|cx| Workspace::initialize(store, cx));
+                ws_entity = Some(ws.clone());
+                let view = cx.new(|cx| SettingsView::new(ws, window, cx));
+                Root::new(view, window, cx)
+            },
+        );
+        let ws = ws_entity.unwrap();
+
+        let cancel = CancelToken::new();
+        cx.update(|cx| {
+            ws.update(cx, |w, cx| {
+                w.active_page = crate::preferences::Page::Settings;
+                w.updater.download_cancel = Some(cancel.clone());
+                w.updater.status = UpdateStatus::Downloading {
+                    received: 50,
+                    expected: Some(100),
+                };
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("cancel-download-btn", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(cancel.is_cancelled());
+
+        cx.update(|cx| {
+            ws.update(cx, |w, cx| {
+                w.updater.download_cancel = None;
+                w.updater.status = UpdateStatus::Idle;
+                w.updater.availability = Some(UpdateAvailability::Downloadable {
+                    version: "0.9.0".into(),
+                    artifact: ReleaseArtifact {
+                        url: "https://example.com/Tekmor.dmg".into(),
+                        sha256: "abc".into(),
+                        size: 100,
+                        format: "dmg".into(),
+                        min_os: None,
+                    },
+                });
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("skip-update-btn", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let w = ws.read(cx);
+            assert_eq!(
+                w.store.data().skipped_update_version.as_deref(),
+                Some("0.9.0")
+            );
+            assert!(w.updater.availability.is_none());
+        });
     }
 }

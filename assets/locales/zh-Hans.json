@@ -348,6 +348,7 @@
   "settings.updates.opened": "已启动更新安装程序。",
   "settings.updates.readyToRestart": "更新已就绪。重新启动 Tekmor 即可安装。",
   "settings.updates.restart": "重启并安装",
+  "settings.updates.skip": "跳过此版本",
   "settings.updates.title": "软件更新",
   "settings.updates.unavailable": "仅正式发布版支持应用内更新。",
   "settings.updates.verifying": "正在验证并准备更新…",
