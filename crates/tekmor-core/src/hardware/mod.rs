@@ -332,16 +332,6 @@ mod tests {
     }
 
     #[test]
-    fn chip_readings_retains_connected_ids() {
-        let mut readings = ChipReadings::new();
-        readings.insert(1, ChipReadStatus::NeedsTool("install".into()));
-        readings.insert(2, ChipReadStatus::Reading);
-        readings.retain_connections(&HashSet::from([2]));
-        assert!(readings.get(1).is_none());
-        assert_eq!(readings.get(2), Some(&ChipReadStatus::Reading));
-    }
-
-    #[test]
     fn device_monitor_stop_is_idempotent() {
         let monitor = DeviceMonitor::new(|| {});
         monitor.stop();

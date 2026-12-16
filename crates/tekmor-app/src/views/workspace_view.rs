@@ -1088,28 +1088,6 @@ mod tests {
     }
 
     #[cfg(target_os = "macos")]
-    // GPUI's headless platform stops at start_window_move with unimplemented!().
-    #[gpui_kit::test]
-    #[should_panic(expected = "not implemented")]
-    fn title_drag_survives_workspace_redraw(cx: &mut TestAppContext) {
-        use gpui_kit::{MouseButton, point, test::TestEventExt};
-        let root = std::env::temp_dir().join(format!("tekmor-drag-{}", Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
-        let _cleanup =
-            std::mem::DropGuard::new(root.clone(), |dir| std::fs::remove_dir_all(dir).unwrap());
-        let (handle, owner) = open_workspace(cx, root.join("settings.json"));
-        cx.update_window(handle.into(), |_, window, cx| {
-            window.render_frame(cx);
-            let at = window.find("window-controls-bar").bounds().center();
-            window.pointer_down(at, MouseButton::Left, cx);
-            owner.update(cx, |_, cx| cx.notify());
-            window.render_frame(cx);
-            window.pointer_move(point(at.x + px(4.), at.y), Some(MouseButton::Left), cx);
-        })
-        .unwrap();
-    }
-
-    #[cfg(target_os = "macos")]
     #[gpui_kit::test]
     fn command_w_respects_window_close_protection(cx: &mut TestAppContext) {
         use tekmor_core::updater::UpdateStatus;

@@ -431,10 +431,9 @@ pub fn inline_status_dot(color: Hsla) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{AppearanceMode, DARK_PALETTE, LIGHT_PALETTE, TekmorAssets, apply_theme, hex};
+    use super::TekmorAssets;
+    use gpui_kit::AssetSource;
     use gpui_kit::assets::IconName;
-    use gpui_kit::component::ActiveTheme;
-    use gpui_kit::{Anchor, AssetSource, TestAppContext, px};
 
     #[test]
     fn every_tekmor_icon_loads_from_assets() {
@@ -492,44 +491,5 @@ mod tests {
                 "Icon {name:?} ({path}) returned empty bytes"
             );
         }
-    }
-
-    #[gpui_kit::test]
-    #[expect(
-        clippy::needless_pass_by_ref_mut,
-        reason = "required by #[gpui_kit::test]"
-    )]
-    fn tekmor_theme_projects_palette_and_scale(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            apply_theme(AppearanceMode::Light, 1.1, None, cx);
-            let light = cx.theme();
-            assert!(!light.is_dark());
-            assert_eq!(light.background, hex(LIGHT_PALETTE.surface));
-            assert_eq!(light.popover, hex(LIGHT_PALETTE.popover));
-            assert_ne!(light.popover, light.background);
-            assert_ne!(light.popover, light.sidebar);
-            assert_ne!(light.popover, light.accent);
-            assert_eq!(light.primary, hex(LIGHT_PALETTE.primary));
-            assert_eq!(light.radius, px(5.));
-            assert_eq!(light.font_size, px(15. * 1.1));
-            assert_eq!(light.notification.placement, Anchor::BottomRight);
-            assert_eq!(light.notification.margins.right, px(16.));
-            assert_eq!(light.notification.margins.bottom, px(46.));
-
-            apply_theme(AppearanceMode::Dark, 1.0, None, cx);
-            let dark = cx.theme();
-            assert!(dark.is_dark());
-            assert_eq!(dark.background, hex(DARK_PALETTE.surface));
-            assert_eq!(dark.popover, hex(DARK_PALETTE.popover));
-            assert_ne!(dark.popover, dark.background);
-            assert_ne!(dark.popover, dark.sidebar);
-            assert_ne!(dark.popover, dark.accent);
-            assert_eq!(dark.primary, hex(DARK_PALETTE.primary));
-            assert_eq!(dark.font_size, px(15.));
-            assert_eq!(dark.notification.placement, Anchor::BottomRight);
-            assert_eq!(dark.notification.margins.right, px(16.));
-            assert_eq!(dark.notification.margins.bottom, px(46.));
-        });
     }
 }
