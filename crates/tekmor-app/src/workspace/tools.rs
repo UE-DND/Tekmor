@@ -58,7 +58,9 @@ impl Workspace {
         self.tool_log.auto_follow = true;
         self.tool_op_seq = self.tool_op_seq.wrapping_add(1);
         let (task_id, cancel) = self.start_task(label, None, true);
-        let log = self.tool_log_sink();
+        let log = self
+            .event_tx
+            .log_sink(|w, batch| w.tool_log.append_batch(&batch));
         self.spawn_thread(
             move || op(&cancel, &log),
             move |w, result, cx| {
@@ -222,7 +224,17 @@ impl Workspace {
         let tx_prog = self.event_tx.clone();
         self.spawn_thread(
             move || {
+                let mut last_progress = None;
                 updater::download_and_verify_artifact(&artifact, &version, &cancel, |progress| {
+                    if matches!(progress, DownloadProgress::Downloading { .. }) {
+                        let now = std::time::Instant::now();
+                        if last_progress.is_some_and(|last| {
+                            now.duration_since(last) < std::time::Duration::from_millis(50)
+                        }) {
+                            return;
+                        }
+                        last_progress = Some(now);
+                    }
                     tx_prog.post(move |w, _| {
                         w.updater.status = match progress {
                             DownloadProgress::Downloading { received, expected } => {

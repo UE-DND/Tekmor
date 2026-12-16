@@ -15,10 +15,9 @@ use crate::theme::{self, AppearanceMode};
 use gpui_kit::{Context, Window};
 use output::{ConsoleKind, ConsoleTabState};
 use serial_session::SerialMonitorSession;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::task::{Poll, Waker};
+use std::sync::Arc;
 use tekmor_core::cmake_build::CMakeBuild;
 use tekmor_core::command_runner::{CancelToken, ToolLog};
 use tekmor_core::cube_bundles::{CubeBundle, CubeOnlineBundle, CubeToolStatus};
@@ -46,82 +45,39 @@ use tekmor_core::updater::{
     self, AppUpdaterState, DownloadProgress, InstallOutcome, ReleaseArtifact, UpdateAvailability,
     UpdateStatus,
 };
-use tekmor_workbench::console_buffer::ConsoleMode;
 use tekmor_workbench::console_buffer::LineKind;
+use tekmor_workbench::console_buffer::{ConsoleBatch, ConsoleInbox, ConsoleMode};
 use tekmor_workbench::layout::ConsolePane;
 use terminal_sessions::ProjectTerminalSessions;
+use tokio::sync::mpsc;
 use uuid::Uuid;
-
-// Async std-only single-consumer queue so background threads wake GPUI with zero polling.
-struct AsyncQueueInner<T> {
-    items: VecDeque<T>,
-    waker: Option<Waker>,
-    closed: bool,
-}
-
-pub struct WorkspaceEventTx<T>(Arc<Mutex<AsyncQueueInner<T>>>);
-
-impl<T> Clone for WorkspaceEventTx<T> {
-    fn clone(&self) -> Self {
-        Self(self.0.clone())
-    }
-}
-
-pub struct WorkspaceEventRx<T>(Arc<Mutex<AsyncQueueInner<T>>>);
-
-pub fn workspace_channel<T>() -> (WorkspaceEventTx<T>, WorkspaceEventRx<T>) {
-    let inner = Arc::new(Mutex::new(AsyncQueueInner {
-        items: VecDeque::new(),
-        waker: None,
-        closed: false,
-    }));
-    (WorkspaceEventTx(inner.clone()), WorkspaceEventRx(inner))
-}
-
-impl<T> WorkspaceEventTx<T> {
-    pub fn send(&self, item: T) {
-        let mut guard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if guard.closed {
-            return;
-        }
-        guard.items.push_back(item);
-        if let Some(waker) = guard.waker.take() {
-            waker.wake();
-        }
-    }
-}
-
-impl<T> Drop for WorkspaceEventRx<T> {
-    fn drop(&mut self) {
-        let mut guard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        guard.closed = true;
-        guard.waker = None;
-        guard.items.clear();
-    }
-}
-
-impl<T> WorkspaceEventRx<T> {
-    pub async fn recv_batch(&self) -> Option<Vec<T>> {
-        std::future::poll_fn(|cx| {
-            let mut guard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-            if !guard.items.is_empty() {
-                Poll::Ready(Some(guard.items.drain(..).collect()))
-            } else if guard.closed {
-                Poll::Ready(None)
-            } else {
-                guard.waker = Some(cx.waker().clone());
-                Poll::Pending
-            }
-        })
-        .await
-    }
-}
 
 type BgCallback = Box<dyn FnOnce(&mut Workspace, &mut Context<'_, Workspace>) + Send>;
 
-impl WorkspaceEventTx<BgCallback> {
+#[derive(Clone)]
+struct WorkspaceEventTx(mpsc::UnboundedSender<BgCallback>);
+
+impl WorkspaceEventTx {
     fn post(&self, f: impl FnOnce(&mut Workspace, &mut Context<'_, Workspace>) + Send + 'static) {
-        self.send(Box::new(f));
+        // Device callbacks can run under driver locks. Never wait for the UI here.
+        // The receiver closes when its owning workspace goes away.
+        let _ = self.0.send(Box::new(f));
+    }
+
+    fn log_sink(
+        &self,
+        append: impl Fn(&mut Workspace, ConsoleBatch) + Send + Sync + 'static,
+    ) -> ToolLog {
+        let inbox = Arc::new(ConsoleInbox::new());
+        let append = Arc::new(append);
+        let tx = self.clone();
+        Arc::new(move |chunk| {
+            if inbox.append(chunk) {
+                let inbox = inbox.clone();
+                let append = append.clone();
+                tx.post(move |ws, _| append(ws, inbox.drain(true)));
+            }
+        })
     }
 }
 
@@ -343,9 +299,9 @@ pub struct Workspace {
     pub notice_seq: u64,
     pub tool_op_seq: u64,
     pub search_history: tekmor_workbench::SearchHistory,
-    event_tx: WorkspaceEventTx<BgCallback>,
+    event_tx: WorkspaceEventTx,
     _device_monitor: Option<DeviceMonitor>,
-    event_task: Option<gpui_kit::Task<()>>,
+    _event_task: gpui_kit::Task<()>,
 }
 
 impl Workspace {
@@ -380,7 +336,32 @@ impl Workspace {
             .or_else(|| store.data().projects.first().map(|p| Page::Project(p.id)))
             .unwrap_or(Page::Devices);
 
-        let (event_tx, event_rx) = workspace_channel();
+        let (tx, mut rx) = mpsc::unbounded_channel::<BgCallback>();
+        let event_tx = WorkspaceEventTx(tx);
+        let event_task = cx.spawn(async move |this, cx| {
+            const LIMIT: usize = 64;
+            let mut batch = Vec::with_capacity(LIMIT);
+            while rx.recv_many(&mut batch, LIMIT).await != 0 {
+                if this
+                    .update(cx, |ws, cx| {
+                        #[expect(
+                            clippy::iter_with_drain,
+                            reason = "reuse the receive buffer across batches"
+                        )]
+                        batch.drain(..).for_each(|ev| ev(ws, cx));
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+                if !rx.is_empty() {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(1))
+                        .await;
+                }
+            }
+        });
         let hw_tx = event_tx.clone();
         let monitor = DeviceMonitor::new(move || hw_tx.post(|w, _| w.refresh_hardware()));
 
@@ -426,7 +407,7 @@ impl Workspace {
             search_history: tekmor_workbench::SearchHistory::default(),
             event_tx,
             _device_monitor: Some(monitor),
-            event_task: None,
+            _event_task: event_task,
         };
 
         if let Page::Project(id) = ws.active_page {
@@ -441,20 +422,6 @@ impl Workspace {
             ws.check_for_updates(cx);
         }
 
-        ws.event_task = Some(cx.spawn(async move |this, cx| {
-            while let Some(batch) = event_rx.recv_batch().await {
-                let ok = this.update(cx, |ws, cx| {
-                    for ev in batch {
-                        ev(ws, cx);
-                    }
-                    cx.notify();
-                });
-                if ok.is_err() {
-                    break;
-                }
-            }
-        }));
-
         ws
     }
 
@@ -468,14 +435,6 @@ impl Workspace {
             let res = work();
             tx.post(move |w, cx| finish(w, res, cx));
         });
-    }
-
-    fn tool_log_sink(&self) -> ToolLog {
-        let tx = self.event_tx.clone();
-        Arc::new(move |chunk| {
-            let line = chunk.to_string();
-            tx.post(move |w, _| w.tool_log.append_stream(&line));
-        })
     }
 
     fn start_task(

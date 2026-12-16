@@ -7306,6 +7306,7 @@ dependencies = [
  "serde_json",
  "tekmor-core",
  "tekmor-workbench",
+ "tokio",
  "uuid",
  "winresource",
 ]

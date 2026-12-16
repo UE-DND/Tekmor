@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use tekmor_workbench::ansi::AnsiStreamParser;
 use tekmor_workbench::auto_follow::ScrollMetrics;
-use tekmor_workbench::console_buffer::{ConsoleBuffer, ConsoleInbox, ConsoleMode, LineKind};
+use tekmor_workbench::console_buffer::{ConsoleBatch, ConsoleBuffer, ConsoleMode, LineKind};
 use tekmor_workbench::diagnostic::BuildDiagnosticLocation;
 use tekmor_workbench::layout::ConsolePane;
 use tekmor_workbench::search::{ConsoleSearchMatch, ConsoleSearchResults, SearchOptions};
@@ -25,7 +25,6 @@ impl ConsoleKind {
 
 pub struct ConsoleTabState {
     pub buffer: ConsoleBuffer,
-    inbox: ConsoleInbox,
     ansi: AnsiStreamParser,
     pub auto_follow: bool,
     pub find_open: bool,
@@ -42,7 +41,6 @@ impl ConsoleTabState {
     pub fn new(mode: ConsoleMode) -> Self {
         Self {
             buffer: ConsoleBuffer::new(mode),
-            inbox: ConsoleInbox::new(),
             ansi: AnsiStreamParser::new(),
             auto_follow: true,
             find_open: false,
@@ -63,18 +61,28 @@ impl ConsoleTabState {
     }
 
     pub fn append_stream(&mut self, text: &str) {
-        self.inbox.append(text);
-        let batch = self.inbox.drain(true);
-        if batch.text.is_empty() && !batch.has_gap {
+        self.append_text(text, false);
+    }
+
+    /// Resume parsing after a bounded producer batch, discarding incomplete escapes across gaps.
+    pub(super) fn append_batch(&mut self, batch: &ConsoleBatch) {
+        if batch.has_gap {
+            self.ansi.reset();
+        }
+        self.append_text(&batch.text, batch.has_gap);
+    }
+
+    fn append_text(&mut self, text: &str, gap: bool) {
+        if text.is_empty() && !gap {
             return;
         }
-        let segments = self.ansi.parse(&batch.text);
+        let segments = self.ansi.parse(text);
         if segments.is_empty() {
             self.buffer.append(
                 "",
                 None,
                 self.show_timestamps,
-                batch.has_gap,
+                gap,
                 tekmor_workbench::AnsiStyle::default(),
             );
         } else {
@@ -83,7 +91,7 @@ impl ConsoleTabState {
                     &seg.text,
                     None,
                     self.show_timestamps,
-                    idx == 0 && batch.has_gap,
+                    idx == 0 && gap,
                     seg.style,
                 );
             }

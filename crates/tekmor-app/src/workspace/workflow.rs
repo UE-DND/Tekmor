@@ -1,11 +1,10 @@
 use super::{
-    Arc, BgCallback, CancelToken, ChipConnection, ChipInformation, ChipReadStatus, ConfirmedTarget,
-    Context, CubeCLI, CubeProgrammer, DFUDevice, DeviceDiscovery, FlashMethod,
-    HardwareSelectionState, LineKind, Page, PathBuf, PendingHardwareConfirmation,
-    PendingSafetyAction, Result, STLinkProbe, STM32Workflow, SerialDevice, Target, TekmorError,
-    ToolLog, Uuid, WorkflowAction, WorkflowContext, WorkflowEvent, WorkflowInteraction,
-    WorkflowOutcome, WorkflowStage, Workspace, WorkspaceEventTx, l10n,
-    select_connection_from_inventory, theme, uart_port,
+    CancelToken, ChipConnection, ChipInformation, ChipReadStatus, ConfirmedTarget, Context,
+    CubeCLI, CubeProgrammer, DFUDevice, DeviceDiscovery, FlashMethod, HardwareSelectionState,
+    LineKind, Page, PathBuf, PendingHardwareConfirmation, PendingSafetyAction, Result, STLinkProbe,
+    STM32Workflow, SerialDevice, Target, TekmorError, Uuid, WorkflowAction, WorkflowContext,
+    WorkflowEvent, WorkflowInteraction, WorkflowOutcome, WorkflowStage, Workspace,
+    WorkspaceEventTx, l10n, select_connection_from_inventory, theme, uart_port,
 };
 
 impl Workspace {
@@ -165,20 +164,18 @@ impl Workspace {
         let tx = self.event_tx.clone();
 
         std::thread::spawn(move || {
-            let inspecting = matches!(action, WorkflowAction::Inspect);
-            let tx_log = tx.clone();
-            let log: ToolLog = Arc::new(move |chunk| {
-                let line = chunk.to_string();
-                tx_log.post(move |w, _| {
-                    if !inspecting
-                        && w.active_task.as_ref().is_some_and(|t| t.id == task_id)
+            let log = if matches!(action, WorkflowAction::Inspect) {
+                tekmor_core::command_runner::noop_log()
+            } else {
+                tx.log_sink(move |w, batch| {
+                    if w.active_task.as_ref().is_some_and(|t| t.id == task_id)
                         && let Some(output) =
                             w.console_tab_mut(super::ConsoleKind::Build, Some(target))
                     {
-                        output.append_stream(&line);
+                        output.append_batch(&batch);
                     }
-                });
-            });
+                })
+            };
 
             let interaction = HostInteraction {
                 task_id,
@@ -452,7 +449,7 @@ struct HostInteraction {
     dfu: Vec<DFUDevice>,
     sel: HardwareSelectionState,
     cli: Option<CubeCLI>,
-    tx: WorkspaceEventTx<BgCallback>,
+    tx: WorkspaceEventTx,
 }
 
 impl WorkflowInteraction for HostInteraction {
