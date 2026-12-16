@@ -317,13 +317,12 @@ impl Render for SerialComposer {
                     .items_center()
                     .gap(px(4.))
                     .child(
-                        ui::compact_dropdown_button(
+                        ui::config_menu_button(
                             "serial-tx-btn",
-                            format!(
-                                "{} {}",
-                                l10n::tr("serial.sendFormatLabel"),
-                                format_label(proj.prefs.send_format)
-                            ),
+                            l10n::tr("serial.sendFormatLabel"),
+                            format_label(proj.prefs.send_format),
+                            false,
+                            cx,
                         )
                         .tooltip(l10n::tr("serial.sendFormat"))
                         .accessibility_label(format!(
@@ -337,14 +336,40 @@ impl Render for SerialComposer {
                         }),
                     )
                     .child(
-                        ui::compact_dropdown_button("serial-ending-btn", ending_label(ending))
-                            .icon(icon(IconName::CornerDownLeft))
+                        Button::new("serial-ending-btn")
+                            .ghost()
+                            .small()
+                            .compact()
+                            .min_w(px(0.))
+                            .flex_shrink(1.)
+                            .max_w(px(194.))
+                            .dropdown_caret(true)
                             .tooltip(l10n::tr("serial.lineEnding"))
                             .accessibility_label(format!(
                                 "{}: {}",
                                 l10n::tr("serial.lineEnding"),
                                 ending_label(ending)
                             ))
+                            .child(
+                                h_flex()
+                                    .min_w(px(0.))
+                                    .flex_shrink(1.)
+                                    .items_center()
+                                    .gap(px(5.))
+                                    .child(
+                                        icon(IconName::CornerDownLeft)
+                                            .size(px(14.))
+                                            .text_color(cx.theme().muted_foreground),
+                                    )
+                                    .child(
+                                        div()
+                                            .min_w(px(0.))
+                                            .flex_shrink(1.)
+                                            .truncate()
+                                            .text_color(cx.theme().foreground)
+                                            .child(ending_label(ending)),
+                                    ),
+                            )
                             .dropdown_menu_with_anchor(Anchor::BottomLeft, move |mut m, _, _| {
                                 m = m.label(l10n::tr("serial.lineEnding"));
                                 for e in SerialLineEnding::ALL {
