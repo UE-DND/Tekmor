@@ -27,7 +27,7 @@ pub struct SerialComposer {
     snippet_name: Entity<InputState>,
     snippets_open: bool,
     snippets_animation: PanelAnimation,
-    _sub: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl SerialComposer {
@@ -37,23 +37,49 @@ impl SerialComposer {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
-        let input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(l10n::tr("serial.command.text")));
+        let command_key = move |ws: &Workspace| {
+            if ws
+                .target(target)
+                .is_some_and(|state| state.prefs.send_format == SerialFormat::Hex)
+            {
+                "serial.command.hex"
+            } else {
+                "serial.command.text"
+            }
+        };
+        let mut key = command_key(ws.read(cx));
+        let mut language = l10n::language();
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(l10n::tr(key)));
         let snippet_name = cx.new(|cx| {
             InputState::new(window, cx).placeholder(l10n::tr("serial.snippets.namePlaceholder"))
         });
 
-        let ws_sub = ws.clone();
         let sub = cx.subscribe_in(
             &input,
             window,
             move |this, input_entity, event, window, cx| {
                 if let InputEvent::PressEnter { .. } = event {
-                    Self::submit_text(this.target, input_entity, &ws_sub, window, cx);
+                    Self::submit_text(this.target, input_entity, &this.ws, window, cx);
                 }
             },
         );
 
+        let observe = cx.observe_in(&ws, window, move |this, ws, window, cx| {
+            let next_key = command_key(ws.read(cx));
+            let next_language = l10n::language();
+            if next_key != key || next_language != language {
+                key = next_key;
+                this.input.update(cx, |input, cx| {
+                    input.set_placeholder(l10n::tr(key), window, cx);
+                });
+            }
+            if next_language != language {
+                language = next_language;
+                this.snippet_name.update(cx, |field, cx| {
+                    field.set_placeholder(l10n::tr("serial.snippets.namePlaceholder"), window, cx);
+                });
+            }
+        });
         Self {
             target,
             ws,
@@ -61,7 +87,7 @@ impl SerialComposer {
             snippet_name,
             snippets_open: false,
             snippets_animation: PanelAnimation::new(false),
-            _sub: sub,
+            _subscriptions: [sub, observe],
         }
     }
 
@@ -127,29 +153,6 @@ fn format_label(format: SerialFormat) -> String {
 
 impl Render for SerialComposer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let hex = self
-            .ws
-            .read(cx)
-            .target(self.target)
-            .is_some_and(|p| p.prefs.send_format == SerialFormat::Hex);
-        for (field, key) in [
-            (
-                &self.input,
-                if hex {
-                    "serial.command.hex"
-                } else {
-                    "serial.command.text"
-                },
-            ),
-            (&self.snippet_name, "serial.snippets.namePlaceholder"),
-        ] {
-            let placeholder = l10n::tr(key);
-            if field.read(cx).presentation().placeholder() != &*placeholder {
-                field.update(cx, |state, cx| {
-                    state.set_placeholder(placeholder, window, cx);
-                });
-            }
-        }
         let snippets_fraction = self
             .snippets_animation
             .fraction(self.snippets_open, window, cx);
@@ -256,9 +259,11 @@ impl Render for SerialComposer {
                         h_flex()
                             .gap(px(6.))
                             .child(
-                                div()
-                                    .flex_1()
-                                    .child(Input::new(&self.snippet_name).xsmall()),
+                                div().flex_1().child(
+                                    Input::new(&self.snippet_name)
+                                        .aria_label(l10n::tr("serial.snippets.nameLabel"))
+                                        .xsmall(),
+                                ),
                             )
                             .child(
                                 Button::new("snip-save-btn")
@@ -402,10 +407,11 @@ impl Render for SerialComposer {
                         }),
                     )
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(80.))
-                            .child(Input::new(&self.input).small()),
+                        div().flex_1().min_w(px(80.)).child(
+                            Input::new(&self.input)
+                                .aria_label(l10n::tr("serial.command.label"))
+                                .small(),
+                        ),
                     )
                     .child(
                         Button::new("serial-send-btn")

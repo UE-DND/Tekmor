@@ -15,6 +15,24 @@ use gpui_kit::{
 };
 use tekmor_core::l10n;
 
+/// Dispatch from the footer so a focused input cannot consume a button's dialog action.
+pub fn dialog_button(
+    id: &'static str,
+    action: impl gpui_kit::Action,
+    window: &mut Window,
+    cx: &mut App,
+) -> Button {
+    let anchor = window
+        .use_keyed_state((ElementId::from(id), "dialog-action"), cx, |_, cx| {
+            cx.focus_handle()
+        })
+        .read(cx)
+        .clone();
+    Button::new(id)
+        .child(div().absolute().size_0().track_focus(&anchor))
+        .on_click(move |_, window, cx| anchor.dispatch_action(&action, window, cx))
+}
+
 pub fn ws_click(
     ws: &Entity<Workspace>,
     f: impl Fn(&mut Workspace, &mut Context<'_, Workspace>) + 'static,
@@ -242,52 +260,38 @@ pub fn page_header(title: impl Into<SharedString>, trailing: Option<AnyElement>,
         .when_some(trailing, ParentElement::child)
 }
 
-pub fn group_title(title: impl Into<SharedString>, count: Option<String>, cx: &App) -> Div {
-    h_flex()
-        .items_center()
-        .gap(px(8.))
-        .child(
-            div()
-                .text_size(type_scale::HEADING)
-                .font_weight(gpui_kit::FontWeight::NORMAL)
-                .text_color(cx.theme().foreground)
-                .child(title.into()),
-        )
-        .when_some(count, |d, label| {
-            d.child(Tag::secondary().xsmall().child(label))
-        })
-}
-
 pub fn section_group(
     id: &'static str,
-    title: Option<AnyElement>,
+    title: impl Into<SharedString>,
     rows: Vec<AnyElement>,
-    empty: Option<String>,
     cx: &App,
 ) -> GroupBox {
+    let inset = px(10.);
     let mut group = GroupBox::new()
         .id(id)
-        .outline()
-        .when_some(title, GroupBox::title)
+        .fill()
+        .gap(px(8.))
+        .title(title.into())
+        .title_style(
+            StyleRefinement::default()
+                .px(inset)
+                .text_size(type_scale::BODY)
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .text_color(cx.theme().foreground),
+        )
         .content_style(
             StyleRefinement::default()
-                .p(px(0.))
+                .px(inset)
+                .py(px(0.))
                 .gap(px(0.))
-                .rounded(cx.theme().radius_lg)
-                .bg(cx.theme().sidebar),
+                .rounded(cx.theme().radius_lg),
         );
 
-    if rows.is_empty() {
-        if let Some(empty_text) = empty {
-            group = group.child(caption(empty_text, cx).px(px(16.)).py(px(14.)));
+    for (idx, row) in rows.into_iter().enumerate() {
+        if idx > 0 {
+            group = group.child(Separator::horizontal().color(cx.theme().border.opacity(0.6)));
         }
-    } else {
-        for (idx, row) in rows.into_iter().enumerate() {
-            if idx > 0 {
-                group = group.child(Separator::horizontal());
-            }
-            group = group.child(row);
-        }
+        group = group.child(row);
     }
     group
 }

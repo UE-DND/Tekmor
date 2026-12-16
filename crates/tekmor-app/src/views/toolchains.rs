@@ -1,7 +1,7 @@
 use super::PanelAnimation;
 use crate::components::console_viewport::ConsoleViewport;
+use crate::theme::icon;
 use crate::theme::type_scale;
-use crate::theme::{hex, icon, palette};
 use crate::ui;
 use crate::workspace::output::ConsoleKind;
 use crate::workspace::{PendingToolchainModal, Workspace};
@@ -352,7 +352,7 @@ fn render_sections(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App) -> A
         if ws.cube_cli.is_none() {
             c = c.child(ui::action_banner(
                 cx.theme().warning,
-                hex(palette(cx).warning_bg),
+                cx.theme().yellow_light,
                 h_flex()
                     .items_center()
                     .gap(px(8.))

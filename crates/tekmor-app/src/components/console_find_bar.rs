@@ -329,6 +329,7 @@ impl Render for ConsoleFindBar {
                     .child(
                         Input::new(&self.input)
                             .id("find-input")
+                            .aria_label(l10n::tr("action.searchActiveConsole"))
                             .small()
                             .cleanable(true)
                             .bordered(!has_error)

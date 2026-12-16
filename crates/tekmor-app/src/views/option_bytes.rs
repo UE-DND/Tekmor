@@ -4,7 +4,7 @@ use crate::workspace::{PendingOptionBytes, Workspace};
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::description_list::DescriptionList;
-use gpui_kit::component::dialog::{DialogFooter, DialogId};
+use gpui_kit::component::dialog::{Confirm, DialogFooter, DialogId};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::separator::Separator;
 use gpui_kit::component::{ActiveTheme, Sizable as _, WindowExt as _, v_flex};
@@ -31,9 +31,8 @@ pub fn open_option_bytes_dialog(
     let subtitle = format!("{} ({})", ob.chip.title(), ob.chip.id_label());
     let on_closed = Rc::new(on_closed);
 
-    window.open_dialog(cx, move |dialog, _, cx| {
+    window.open_dialog(cx, move |dialog, window, cx| {
         let ws_close = ws_entity.clone();
-        let ws_done = ws_entity.clone();
         let on_closed = on_closed.clone();
         let raw = ob.info.raw_output.clone();
 
@@ -72,17 +71,9 @@ pub fn open_option_bytes_dialog(
                 .into_any_element()
         };
 
-        let ws_ok = ws_done.clone();
         dialog
             .title(l10n::tr("optionBytes.title"))
             .width(px(520.))
-            .on_ok(move |_, _, cx| {
-                ws_ok.update(cx, |w, cx| {
-                    w.pending_option_bytes = None;
-                    cx.notify();
-                });
-                true
-            })
             .on_close(move |_, _, cx| {
                 on_closed(cx);
                 ws_close.update(cx, |w, cx| {
@@ -111,17 +102,10 @@ pub fn open_option_bytes_dialog(
                             }),
                     )
                     .child(
-                        Button::new("ob-done")
+                        ui::dialog_button("ob-done", Confirm { secondary: false }, window, cx)
                             .primary()
                             .small()
-                            .label(l10n::tr("action.done"))
-                            .on_click(move |_, window, cx| {
-                                ws_done.update(cx, |w, cx| {
-                                    w.pending_option_bytes = None;
-                                    cx.notify();
-                                });
-                                window.close_dialog(cx);
-                            }),
+                            .label(l10n::tr("action.done")),
                     ),
             )
     })

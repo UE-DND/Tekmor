@@ -1,5 +1,5 @@
+use crate::theme::AppearanceMode;
 use crate::theme::type_scale;
-use crate::theme::{AppearanceMode, hex, palette};
 use crate::ui;
 use crate::workspace::Workspace;
 use gpui_kit::component::alert::Alert;
@@ -334,14 +334,7 @@ impl Render for SettingsView {
                 d.child(ui::page_header(l10n::tr("settings.tab.general"), None, cx))
                     .child(ui::section_group(
                         "settings-group-appearance",
-                        Some(
-                            ui::group_title(
-                                l10n::tr("settings.section.appearanceAndLanguage"),
-                                None,
-                                cx,
-                            )
-                            .into_any_element(),
-                        ),
+                        l10n::tr("settings.section.appearanceAndLanguage"),
                         vec![
                             setting_row(
                                 l10n::tr("settings.appearance"),
@@ -362,15 +355,11 @@ impl Render for SettingsView {
                                 cx,
                             ),
                         ],
-                        None,
                         cx,
                     ))
                     .child(ui::section_group(
                         "settings-group-console",
-                        Some(
-                            ui::group_title(l10n::tr("settings.section.console"), None, cx)
-                                .into_any_element(),
-                        ),
+                        l10n::tr("settings.section.console"),
                         vec![
                             setting_row(
                                 l10n::tr("settings.consoleFontSize"),
@@ -391,15 +380,11 @@ impl Render for SettingsView {
                                 cx,
                             ),
                         ],
-                        None,
                         cx,
                     ))
                     .child(ui::section_group(
                         "settings-group-updates",
-                        Some(
-                            ui::group_title(l10n::tr("settings.updates.title"), None, cx)
-                                .into_any_element(),
-                        ),
+                        l10n::tr("settings.updates.title"),
                         vec![
                             setting_row(
                                 l10n::tr("settings.updates.automatic"),
@@ -414,7 +399,6 @@ impl Render for SettingsView {
                                 cx,
                             ),
                         ],
-                        None,
                         cx,
                     ))
                     .child(render_update_status(ws, &ws_entity, cx))
@@ -434,8 +418,8 @@ fn setting_row(
         .items_center()
         .justify_between()
         .gap(px(20.))
-        .px(px(16.))
-        .py(px(12.))
+        .min_h(px(37.))
+        .py(px(7.))
         .child(
             v_flex()
                 .flex_1()
@@ -551,7 +535,7 @@ fn render_update_status(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App)
             });
             return ui::action_banner(
                 cx.theme().success,
-                hex(palette(cx).success_bg),
+                cx.theme().green_light,
                 div()
                     .text_size(type_scale::BODY)
                     .child(l10n::tr("settings.updates.readyToRestart")),

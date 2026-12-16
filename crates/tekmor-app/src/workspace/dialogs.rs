@@ -1,31 +1,40 @@
 use super::{PendingSafetyAction, Workspace};
 use crate::theme::CalloutKind;
-use gpui_kit::{App, Context, Entity, PathPromptOptions};
+use gpui_kit::{App, AppContext as _, Context, Entity, PathPromptOptions};
 use std::future::Future;
 use std::path::PathBuf;
 
 impl Workspace {
-    fn finish_export(
-        &mut self,
-        res: tekmor_core::error::Result<PathBuf>,
-        cx: &mut Context<'_, Self>,
+    fn export_file(
+        cx: &Context<'_, Self>,
+        write: impl FnOnce() -> tekmor_core::error::Result<PathBuf> + Send + 'static,
     ) {
-        match res {
-            Ok(path) => self.set_banner(
-                CalloutKind::Success,
-                tekmor_core::l10n::tr_args("notice.exportedFile", &[&path.display().to_string()]),
-            ),
-            Err(e) => self.report_error(e, cx),
-        }
-        cx.notify();
+        let task = cx.background_spawn(async move { write() });
+        cx.spawn(async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update(cx, |this, cx| {
+                match res {
+                    Ok(path) => this.set_banner(
+                        CalloutKind::Success,
+                        tekmor_core::l10n::tr_args(
+                            "notice.exportedFile",
+                            &[&path.display().to_string()],
+                        ),
+                    ),
+                    Err(e) => this.report_error(e, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub fn export_log(owner: &Entity<Self>, text: String, cx: &mut App) {
-        Self::choose_destination(owner, "Tekmor.log", cx, move |ws, path, cx| {
-            let res = std::fs::write(&path, text)
-                .map(|()| path)
-                .map_err(Into::into);
-            ws.finish_export(res, cx);
+        Self::choose_destination(owner, "Tekmor.log", cx, move |_, path, cx| {
+            Self::export_file(cx, move || {
+                std::fs::write(&path, text)?;
+                Ok(path)
+            });
         });
     }
 
@@ -35,21 +44,17 @@ impl Workspace {
             .file_name()
             .unwrap_or(destination.as_os_str())
             .to_string_lossy();
-        Self::choose_destination(owner, &name, cx, move |ws, path, _| {
-            ws.spawn_thread(
-                move || {
-                    let image =
-                        tekmor_core::firmware_image::FirmwareImage::from_file(&source, None)?;
-                    let bytes = if binary {
-                        image.flat_binary(0xff)?.1
-                    } else {
-                        image.intel_hex()
-                    };
-                    std::fs::write(&path, bytes)?;
-                    Ok(path)
-                },
-                Self::finish_export,
-            );
+        Self::choose_destination(owner, &name, cx, move |_, path, cx| {
+            Self::export_file(cx, move || {
+                let image = tekmor_core::firmware_image::FirmwareImage::from_file(&source, None)?;
+                let bytes = if binary {
+                    image.flat_binary(0xff)?.1
+                } else {
+                    image.intel_hex()
+                };
+                std::fs::write(&path, bytes)?;
+                Ok(path)
+            });
         });
     }
 

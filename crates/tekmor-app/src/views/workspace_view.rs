@@ -14,7 +14,7 @@ use crate::views::{
 use crate::workspace::{PendingToolchainModal, Workspace, commands};
 use crate::{components::workbench::WorkbenchView, workspace::Target};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::dialog::{DialogFooter, DialogId};
+use gpui_kit::component::dialog::{Cancel, Confirm, DialogFooter, DialogId};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::separator::Separator;
 use gpui_kit::component::{
@@ -45,9 +45,7 @@ pub struct WorkspaceView {
     sidebar_animation: PanelAnimation,
     sidebar_split: Entity<ResizableState>,
     focus_handle: FocusHandle,
-    sidebar_focus: FocusHandle,
-    sidebar_scroll: gpui_kit::ScrollHandle,
-    sidebar_recent: Option<Vec<Uuid>>,
+    pub(super) sidebar: sidebar::SidebarState,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -78,6 +76,16 @@ impl WorkspaceView {
             this.sync_overlays(window, cx);
             cx.notify();
         });
+        let focus_lost = cx.on_focus_lost(window, |this, window, cx| {
+            if window.has_active_dialog(cx) || window.has_active_sheet(cx) {
+                return;
+            }
+            let target = window
+                .focus_lost_restore_target(cx)
+                .unwrap_or_else(|| this.focus_handle.clone());
+            target.focus(window, cx);
+            window.defer(cx, |window, _| window.refresh());
+        });
         focus_handle.focus(window, cx);
         let owner = workspace.downgrade();
         window.on_window_should_close(cx, move |_, cx| {
@@ -95,7 +103,7 @@ impl WorkspaceView {
 
         let sidebar_visible = workspace.read(cx).store.data().sidebar_visible;
         let sidebar_split = cx.new(|_| ResizableState::default());
-        let sidebar_focus = cx.focus_handle().tab_stop(true);
+        let sidebar = sidebar::SidebarState::new(cx);
 
         Self {
             flash: cx.new(|cx| WorkbenchView::new(Target::Flash, workspace.clone(), window, cx)),
@@ -111,10 +119,8 @@ impl WorkspaceView {
             sidebar_animation: PanelAnimation::new(sidebar_visible),
             sidebar_split,
             focus_handle,
-            sidebar_focus,
-            sidebar_scroll: gpui_kit::ScrollHandle::new(),
-            sidebar_recent: None,
-            _subscriptions: vec![sub_ws, sub_app],
+            sidebar,
+            _subscriptions: vec![sub_ws, sub_app, focus_lost],
         }
     }
 
@@ -157,26 +163,13 @@ impl WorkspaceView {
                     let ws_close = ws_hw.clone();
                     let ws_ok = ws_hw.clone();
                     let weak = weak_hw.clone();
-                    let is_erase = matches!(
-                        ws_hw
-                            .read(cx)
-                            .pending_confirmation
-                            .as_ref()
-                            .map(|p| &p.action),
-                        Some(crate::workspace::PendingSafetyAction::EraseFlash)
-                    );
                     dialog
                         .title(headline.clone())
                         .width(px(460.))
-                        .when(!is_erase, |d| {
-                            d.on_ok(move |_, _, cx| confirm_pending_hardware(&ws_ok, cx))
-                        })
+                        .on_ok(move |_, _, cx| confirm_pending_hardware(&ws_ok, false, cx))
                         .on_close(move |_, _, cx| {
                             let _ = weak.update(cx, |v, _| v.hw_dialog_id = None);
-                            ws_close.update(cx, |w, cx| {
-                                w.dismiss_confirmation(cx);
-                                cx.notify();
-                            });
+                            ws_close.update(cx, Workspace::dismiss_confirmation);
                         })
                         .child(modal.clone())
                 })
@@ -287,11 +280,14 @@ impl WorkspaceView {
     }
 }
 
-fn confirm_toolchain_modal(ws: &Entity<Workspace>, cx: &mut App) {
+fn confirm_toolchain_modal(ws: &Entity<Workspace>, remove: bool, cx: &mut App) -> bool {
     ws.update(cx, |w, cx| {
-        let Some(m) = w.pending_toolchain_modal.take() else {
-            return;
+        let Some(m) = w.pending_toolchain_modal.take_if(|modal| {
+            matches!(modal, PendingToolchainModal::RemoveObsolete { .. }) == remove
+        }) else {
+            return false;
         };
+        cx.notify();
         match m {
             PendingToolchainModal::GccMajorUpgrade {
                 name,
@@ -305,7 +301,8 @@ fn confirm_toolchain_modal(ws: &Entity<Workspace>, cx: &mut App) {
                 w.execute_remove_obsolete(bundles, cx);
             }
         }
-    });
+        true
+    })
 }
 
 fn open_toolchain_modal(
@@ -360,31 +357,29 @@ fn open_toolchain_modal(
 
     let on_closed = std::rc::Rc::new(on_closed);
     let ws_entity = ws_entity.clone();
-    window.open_dialog(cx, move |dialog, _, cx| {
+    window.open_dialog(cx, move |dialog, window, cx| {
         let ws_close = ws_entity.clone();
-        let ws_cancel = ws_entity.clone();
         let ws_ok = ws_entity.clone();
         let ws_ok_action = ws_entity.clone();
         let on_closed = on_closed.clone();
 
-        let confirm_btn = Button::new("tc-modal-confirm")
-            .small()
-            .label(confirm_label.clone())
-            .map(|btn| if danger { btn.danger() } else { btn.primary() })
-            .on_click(move |_, window, cx| {
-                confirm_toolchain_modal(&ws_ok, cx);
-                window.close_dialog(cx);
-            });
+        let confirm_btn = if danger {
+            Button::new("tc-modal-confirm")
+                .danger()
+                .on_click(move |_, _, cx| {
+                    confirm_toolchain_modal(&ws_ok, true, cx);
+                })
+        } else {
+            crate::ui::dialog_button("tc-modal-confirm", Confirm { secondary: false }, window, cx)
+                .primary()
+        }
+        .small()
+        .label(confirm_label.clone());
 
         dialog
             .title(title.clone())
             .width(px(440.))
-            .when(!danger, |d| {
-                d.on_ok(move |_, _, cx| {
-                    confirm_toolchain_modal(&ws_ok_action, cx);
-                    true
-                })
-            })
+            .on_ok(move |_, _, cx| !danger && confirm_toolchain_modal(&ws_ok_action, false, cx))
             .on_close(move |_, _, cx| {
                 on_closed(cx);
                 ws_close.update(cx, |w, cx| {
@@ -407,17 +402,10 @@ fn open_toolchain_modal(
             .footer(
                 DialogFooter::new()
                     .child(
-                        Button::new("tc-modal-cancel")
+                        crate::ui::dialog_button("tc-modal-cancel", Cancel, window, cx)
                             .outline()
                             .small()
-                            .label(l10n::tr("action.cancel"))
-                            .on_click(move |_, window, cx| {
-                                ws_cancel.update(cx, |w, cx| {
-                                    w.pending_toolchain_modal = None;
-                                    cx.notify();
-                                });
-                                window.close_dialog(cx);
-                            }),
+                            .label(l10n::tr("action.cancel")),
                     )
                     .child(confirm_btn),
             )
@@ -474,27 +462,7 @@ impl Render for WorkspaceView {
             .overflow_hidden()
             .child(content);
         let body: AnyElement = if sidebar_visible || self.sidebar_animation.transition.is_some() {
-            // Navigation updates recency immediately. Keep the displayed order until focus leaves.
-            let prefs = ws.store.data();
-            let recent = if sidebar_visible
-                && self.sidebar_focus.is_focused(window)
-                && prefs.project_sort == crate::preferences::ProjectSort::Recent
-            {
-                self.sidebar_recent
-                    .get_or_insert_with(|| prefs.recent_projects.clone())
-                    .as_slice()
-            } else {
-                self.sidebar_recent = None;
-                &prefs.recent_projects
-            };
-            let side_el = sidebar::render_sidebar(
-                ws,
-                &ws_entity,
-                &self.sidebar_focus,
-                &self.sidebar_scroll,
-                recent,
-                cx,
-            );
+            let side_el = self.sidebar.render(ws, &ws_entity, window, cx);
             if self.sidebar_animation.transition.is_some() {
                 h_flex()
                     .size_full()

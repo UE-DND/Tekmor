@@ -4,12 +4,10 @@ use crate::ui;
 use crate::workspace::{PendingHardwareConfirmation, PendingSafetyAction, Workspace};
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::dialog::DialogFooter;
+use gpui_kit::component::dialog::{Cancel, Confirm, DialogFooter};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::separator::Separator;
-use gpui_kit::component::{
-    ActiveTheme, Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme, Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
     App, Context, Entity, IntoElement, Render, Subscription, Window, div, prelude::*, px,
 };
@@ -74,17 +72,21 @@ impl HardwareConfirmationModal {
     }
 }
 
-pub fn confirm_pending_hardware(ws: &Entity<Workspace>, cx: &mut App) -> bool {
-    let mut accepted = false;
+/// Accept only the operation for which the user activated the control.
+pub(super) fn confirm_pending_hardware(ws: &Entity<Workspace>, erase: bool, cx: &mut App) -> bool {
     ws.update(cx, |w, cx| {
+        let Some(pending) = w.pending_confirmation.as_ref() else {
+            return false;
+        };
+        if matches!(pending.action, PendingSafetyAction::EraseFlash) != erase {
+            return false;
+        }
+        let Ok(addr) = pending.resolved_address() else {
+            return false;
+        };
         let Some(confirmed_state) = w.pending_confirmation.take() else {
-            return;
+            return false;
         };
-        let Ok(addr) = confirmed_state.resolved_address() else {
-            w.pending_confirmation = Some(confirmed_state);
-            return;
-        };
-        accepted = true;
         let confirmed = ConfirmedTarget {
             connection: confirmed_state.connection.clone(),
             chip: confirmed_state.chip.clone(),
@@ -105,12 +107,12 @@ pub fn confirm_pending_hardware(ws: &Entity<Workspace>, cx: &mut App) -> bool {
             cx,
         );
         cx.notify();
-    });
-    accepted
+        true
+    })
 }
 
 impl Render for HardwareConfirmationModal {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let Some(pending) = self.ws.read(cx).pending_confirmation.clone() else {
             return div().into_any_element();
         };
@@ -119,7 +121,6 @@ impl Render for HardwareConfirmationModal {
         let valid_addr = pending.resolved_address().is_ok();
         let addr_input = self.addr_input.clone();
         let ws_fill = self.ws.clone();
-        let ws_cancel = self.ws.clone();
         let ws_confirm = self.ws.clone();
 
         let target_label = format!(
@@ -139,26 +140,21 @@ impl Render for HardwareConfirmationModal {
             PendingSafetyAction::EraseFlash => None,
         };
 
-        let confirm_btn = Button::new("hw-confirm-ok")
-            .small()
-            .disabled(!valid_addr)
-            .map(|btn| {
-                if is_erase {
-                    btn.danger()
-                } else {
-                    btn.primary()
-                }
-            })
-            .label(l10n::tr(if is_erase {
-                "action.eraseFlash"
-            } else {
-                "action.flashFirmware"
-            }))
-            .on_click(move |_, window, cx| {
-                if confirm_pending_hardware(&ws_confirm, cx) {
-                    window.close_dialog(cx);
-                }
-            });
+        // Erasing requires activation of this button, never the dialog's default action.
+        let confirm_btn = if is_erase {
+            Button::new("hw-confirm-ok")
+                .danger()
+                .label(l10n::tr("action.eraseFlash"))
+                .on_click(move |_, _, cx| {
+                    confirm_pending_hardware(&ws_confirm, true, cx);
+                })
+        } else {
+            ui::dialog_button("hw-confirm-ok", Confirm { secondary: false }, window, cx)
+                .primary()
+                .label(l10n::tr("action.flashFirmware"))
+        }
+        .small()
+        .disabled(!valid_addr);
 
         v_flex()
             .gap(px(12.))
@@ -209,6 +205,7 @@ impl Render for HardwareConfirmationModal {
                         )
                         .child(
                             Input::new(&self.addr_input)
+                                .aria_label(l10n::tr("sheet.binary.addressLabel"))
                                 .small()
                                 .font_family(mono_font_family())
                                 .when(!valid_addr, |i| i.border_color(cx.theme().danger)),
@@ -222,17 +219,10 @@ impl Render for HardwareConfirmationModal {
             .child(
                 DialogFooter::new()
                     .child(
-                        Button::new("hw-confirm-cancel")
+                        ui::dialog_button("hw-confirm-cancel", Cancel, window, cx)
                             .outline()
                             .small()
-                            .label(l10n::tr("action.cancel"))
-                            .on_click(move |_, window, cx| {
-                                ws_cancel.update(cx, |w, cx| {
-                                    w.dismiss_confirmation(cx);
-                                    cx.notify();
-                                });
-                                window.close_dialog(cx);
-                            }),
+                            .label(l10n::tr("action.cancel")),
                     )
                     .child(confirm_btn),
             )
