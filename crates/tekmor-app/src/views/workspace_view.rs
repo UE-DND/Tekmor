@@ -239,6 +239,12 @@ impl WorkspaceView {
                 w.navigate(Page::Settings, cx);
             });
         }))
+        .on_action(cx.listener(|_, _: &commands::MinimizeWindow, window, _| {
+            window.minimize_window();
+        }))
+        .on_action(cx.listener(|_, _: &commands::ZoomWindow, window, _| {
+            window.zoom_window();
+        }))
         .on_action(cx.listener(|v, _: &commands::CloseWindow, window, cx| {
             if v.workspace.update(cx, Workspace::prepare_for_quit) {
                 window.remove_window();
