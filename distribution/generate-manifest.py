@@ -72,7 +72,7 @@ def main() -> None:
 
     artifacts = {}
     entries = [
-        ("darwin-arm64", args.macos_dmg, "dmg", "15.0"),
+        ("macos-arm64", args.macos_dmg, "dmg", "15.0"),
         ("windows-x64", args.windows_x64_exe, "exe", "10.0.18362.0"),
         ("windows-arm64", args.windows_arm64_exe, "exe", "10.0.18362.0"),
     ]
