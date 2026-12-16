@@ -1399,4 +1399,63 @@ mod tests {
         })
         .unwrap();
     }
+
+    #[gpui_kit::test]
+    fn flash_page_shows_drop_overlay_on_file_drag(cx: &mut TestAppContext) {
+        use gpui_kit::InputEvent as _;
+
+        let root = std::env::temp_dir().join(format!("tekmor-flash-drop-{}", Uuid::new_v4()));
+        let _cleanup =
+            std::mem::DropGuard::new(root.clone(), |dir| std::fs::remove_dir_all(dir).unwrap());
+        let _restore = std::mem::DropGuard::new(l10n::language(), l10n::set_language);
+
+        let (handle, owner) = open_workspace(cx, root.join("settings.json"));
+        let firmware = root.join("firmware.bin");
+        let paths = gpui_kit::ExternalPaths(std::iter::once(firmware.clone()).collect());
+
+        cx.update(|cx| {
+            owner.update(cx, |w, cx| w.navigate(Page::Flash, cx));
+        });
+
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(!window.find("flash-drop-overlay").visible());
+
+            let center = window.find("flash-page").bounds().center();
+            window.dispatch_event(
+                gpui_kit::FileDropEvent::Entered {
+                    position: center,
+                    paths: paths.clone(),
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.render_frame(cx);
+            assert!(window.find("flash-drop-overlay").visible());
+
+            window.dispatch_event(gpui_kit::FileDropEvent::Exited.to_platform_input(), cx);
+            window.render_frame(cx);
+            assert!(!window.find("flash-drop-overlay").visible());
+
+            window.dispatch_event(
+                gpui_kit::FileDropEvent::Entered {
+                    position: center,
+                    paths,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.render_frame(cx);
+            assert!(window.find("flash-drop-overlay").visible());
+
+            window.dispatch_event(
+                gpui_kit::FileDropEvent::Submit { position: center }.to_platform_input(),
+                cx,
+            );
+            window.render_frame(cx);
+            assert!(!window.find("flash-drop-overlay").visible());
+            assert_eq!(owner.read(cx).flash.file.as_ref(), Some(&firmware));
+        })
+        .unwrap();
+    }
 }

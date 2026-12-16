@@ -5,7 +5,7 @@ use crate::{
     workspace::{PendingSafetyAction, Target, Workspace},
 };
 use gpui_kit::{
-    AnyElement, App, Entity, ExternalPaths,
+    AnyElement, App, Entity, ExternalPaths, TestSupportExt as _,
     assets::IconName,
     component::{
         ActiveTheme, Disableable as _, Sizable as _,
@@ -231,50 +231,57 @@ pub fn render(
         );
 
     let drop_overlay = div()
-        .invisible()
-        .group_drag_over::<ExternalPaths>("flash-drop", gpui_kit::Styled::visible)
+        .id("flash-drop-overlay")
+        .test_support()
         .absolute()
-        .inset(px(10.))
-        .rounded(px(8.))
-        .border_2()
-        .border_dashed()
-        .border_color(cx.theme().primary)
-        .bg(cx.theme().background.opacity(0.92))
-        .flex()
-        .items_center()
-        .justify_center()
+        .inset_0()
+        .p(px(10.))
+        .invisible()
+        .drag_over::<ExternalPaths>(|style, _, _, _| style.visible())
+        .on_drop::<ExternalPaths>(move |paths, _, cx| {
+            drop_firmware(&drop_owner, Target::Flash, paths, cx);
+        })
         .child(
-            v_flex()
+            div()
+                .size_full()
+                .rounded(px(8.))
+                .border_2()
+                .border_dashed()
+                .border_color(cx.theme().primary)
+                .bg(cx.theme().background.opacity(0.92))
+                .flex()
                 .items_center()
-                .gap(px(8.))
+                .justify_center()
                 .child(
-                    icon(IconName::Upload)
-                        .size(px(28.))
-                        .text_color(cx.theme().primary),
-                )
-                .child(
-                    div()
-                        .text_size(type_scale::HEADING)
-                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .text_color(cx.theme().foreground)
-                        .child(l10n::tr("flash.dropOverlayTitle")),
-                )
-                .child(
-                    div()
-                        .text_size(type_scale::BODY)
-                        .text_color(cx.theme().muted_foreground)
-                        .child(l10n::tr("flash.dropOverlaySubtitle")),
+                    v_flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            icon(IconName::Upload)
+                                .size(px(28.))
+                                .text_color(cx.theme().primary),
+                        )
+                        .child(
+                            div()
+                                .text_size(type_scale::HEADING)
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .text_color(cx.theme().foreground)
+                                .child(l10n::tr("flash.dropOverlayTitle")),
+                        )
+                        .child(
+                            div()
+                                .text_size(type_scale::BODY)
+                                .text_color(cx.theme().muted_foreground)
+                                .child(l10n::tr("flash.dropOverlaySubtitle")),
+                        ),
                 ),
         );
 
     div()
         .id("flash-page")
+        .test_support()
         .size_full()
         .relative()
-        .group("flash-drop")
-        .on_drop::<ExternalPaths>(move |paths, _, cx| {
-            drop_firmware(&drop_owner, Target::Flash, paths, cx);
-        })
         .child(ui::page(
             l10n::tr("action.flashFirmware"),
             actions,
