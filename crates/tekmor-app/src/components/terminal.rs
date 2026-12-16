@@ -1,6 +1,7 @@
 use crate::components::console_find_bar::{ConsoleFindBar, FindSnapshot, FindTarget};
 use crate::theme::type_scale;
 use crate::theme::{FIND_CURRENT, FIND_HIGHLIGHT, hex, hexa, mono_font_family, palette};
+use crate::ui;
 use crate::workspace::Workspace;
 use crate::workspace::terminal_sessions::TerminalSessionHandle;
 use alacritty_terminal::Term;
@@ -316,18 +317,10 @@ impl ProjectTerminalView {
                 .width(px(640.))
                 .child(
                     v_flex().gap(px(8.)).child(Separator::horizontal()).child(
-                        div()
+                        ui::mono_box(display_text, cx)
                             .id("term-snap-scroll")
                             .max_h(px(340.))
-                            .overflow_y_scrollbar()
-                            .p(px(8.))
-                            .rounded(px(5.))
-                            .border_1()
-                            .border_color(cx.theme().border)
-                            .bg(cx.theme().sidebar)
-                            .font_family(mono_font_family())
-                            .text_size(type_scale::CAPTION)
-                            .child(display_text),
+                            .overflow_y_scrollbar(),
                     ),
                 )
                 .footer(

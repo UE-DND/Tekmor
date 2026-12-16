@@ -157,6 +157,19 @@ pub fn caption(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(text.into())
 }
 
+/// Render a bordered monospace inset box for paths, snippets, or raw output.
+pub fn mono_box(text: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .p(px(8.))
+        .rounded(px(5.))
+        .border_1()
+        .border_color(cx.theme().border)
+        .bg(cx.theme().sidebar)
+        .font_family(mono_font_family())
+        .text_size(type_scale::CAPTION)
+        .child(text.into())
+}
+
 pub fn page_scroll(
     scroll_id: &'static str,
     container_id: Option<&'static str>,

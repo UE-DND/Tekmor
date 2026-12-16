@@ -1,5 +1,6 @@
 use crate::theme::mono_font_family;
 use crate::theme::type_scale;
+use crate::ui;
 use crate::workspace::{PendingHardwareConfirmation, PendingSafetyAction, Workspace};
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -169,19 +170,7 @@ impl Render for HardwareConfirmationModal {
             .when(is_erase, |d| {
                 d.child(Alert::error("hw-erase-warn", l10n::tr("sheet.erase.description")).small())
             })
-            .when_some(file_label, |d, f| {
-                d.child(
-                    div()
-                        .p(px(8.))
-                        .rounded(px(5.))
-                        .border_1()
-                        .border_color(cx.theme().border)
-                        .bg(cx.theme().sidebar)
-                        .font_family(mono_font_family())
-                        .text_size(type_scale::CAPTION)
-                        .child(f),
-                )
-            })
+            .when_some(file_label, |d, f| d.child(ui::mono_box(f, cx)))
             .when(pending.require_bin_address, |d| {
                 d.child(
                     v_flex()
