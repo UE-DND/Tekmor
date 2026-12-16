@@ -325,19 +325,27 @@ impl Render for SerialComposer {
                                 format_label(proj.prefs.send_format)
                             ),
                         )
+                        .tooltip(l10n::tr("serial.sendFormat"))
+                        .accessibility_label(format!(
+                            "{}: {}",
+                            l10n::tr("serial.sendFormat"),
+                            format_label(proj.prefs.send_format)
+                        ))
                         .dropdown_menu_with_anchor(Anchor::BottomLeft, {
                             let ws = self.ws.clone();
                             move |m, _, cx| format_menu(m, &ws, pid, false, cx)
                         }),
                     )
                     .child(
-                        ui::compact_dropdown_button(
-                            "serial-ending-btn",
-                            format!("↵  {}", ending_label(ending)),
-                        )
-                        .dropdown_menu_with_anchor(
-                            Anchor::BottomLeft,
-                            move |mut m, _, _| {
+                        ui::compact_dropdown_button("serial-ending-btn", ending_label(ending))
+                            .icon(icon(IconName::CornerDownLeft))
+                            .tooltip(l10n::tr("serial.lineEnding"))
+                            .accessibility_label(format!(
+                                "{}: {}",
+                                l10n::tr("serial.lineEnding"),
+                                ending_label(ending)
+                            ))
+                            .dropdown_menu_with_anchor(Anchor::BottomLeft, move |mut m, _, _| {
                                 m = m.label(l10n::tr("serial.lineEnding"));
                                 for e in SerialLineEnding::ALL {
                                     m = m.item(ui::target_pref_item(
@@ -350,8 +358,7 @@ impl Render for SerialComposer {
                                     ));
                                 }
                                 m
-                            },
-                        ),
+                            }),
                     )
                     .child(
                         ui::icon_button(
