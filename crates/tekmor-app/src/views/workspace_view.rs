@@ -3,8 +3,13 @@ use crate::preferences::{Page, PreferencesStore};
 use crate::theme::type_scale;
 use crate::theme::{self, CalloutKind, ui_font_family};
 use crate::views::{
-    devices, hardware_confirmation::HardwareConfirmationModal, option_bytes, project::ProjectPage,
-    settings::SettingsView, sidebar, status_bar, title_bar, toolchains::ToolchainsView,
+    devices,
+    hardware_confirmation::{HardwareConfirmationModal, confirm_pending_hardware},
+    option_bytes,
+    project::ProjectPage,
+    settings::SettingsView,
+    sidebar, status_bar, title_bar,
+    toolchains::ToolchainsView,
 };
 use crate::workspace::{PendingToolchainModal, Workspace, commands};
 use crate::{components::workbench::WorkbenchView, workspace::Target};
@@ -40,6 +45,7 @@ pub struct WorkspaceView {
     sidebar_animation: PanelAnimation,
     sidebar_split: Entity<ResizableState>,
     focus_handle: FocusHandle,
+    sidebar_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -87,6 +93,7 @@ impl WorkspaceView {
 
         let sidebar_visible = workspace.read(cx).store.data().sidebar_visible;
         let sidebar_split = cx.new(|_| ResizableState::default());
+        let sidebar_focus = cx.focus_handle();
 
         Self {
             flash: cx.new(|cx| WorkbenchView::new(Target::Flash, workspace.clone(), window, cx)),
@@ -102,6 +109,7 @@ impl WorkspaceView {
             sidebar_animation: PanelAnimation::new(sidebar_visible),
             sidebar_split,
             focus_handle,
+            sidebar_focus,
             _subscriptions: vec![sub_ws, sub_app],
         }
     }
@@ -137,12 +145,24 @@ impl WorkspaceView {
             cx,
             move |headline, window, cx| {
                 let modal = cx.new(|cx| HardwareConfirmationModal::new(ws_hw.clone(), window, cx));
-                window.open_dialog(cx, move |dialog, _, _| {
+                window.open_dialog(cx, move |dialog, _, cx| {
                     let ws_close = ws_hw.clone();
+                    let ws_ok = ws_hw.clone();
                     let weak = weak_hw.clone();
+                    let is_erase = matches!(
+                        ws_hw
+                            .read(cx)
+                            .pending_confirmation
+                            .as_ref()
+                            .map(|p| &p.action),
+                        Some(crate::workspace::PendingSafetyAction::EraseFlash)
+                    );
                     dialog
                         .title(headline.clone())
                         .width(px(460.))
+                        .when(!is_erase, |d| {
+                            d.on_ok(move |_, _, cx| confirm_pending_hardware(&ws_ok, cx))
+                        })
                         .on_close(move |_, _, cx| {
                             let _ = weak.update(cx, |v, _| v.hw_dialog_id = None);
                             ws_close.update(cx, |w, cx| {
@@ -259,6 +279,27 @@ impl WorkspaceView {
     }
 }
 
+fn confirm_toolchain_modal(ws: &Entity<Workspace>, cx: &mut App) {
+    ws.update(cx, |w, cx| {
+        let Some(m) = w.pending_toolchain_modal.take() else {
+            return;
+        };
+        match m {
+            PendingToolchainModal::GccMajorUpgrade {
+                name,
+                target_version,
+                ..
+            } => w.execute_bundle_update(name, target_version, cx),
+            PendingToolchainModal::RestoreBundle { previous, current } => {
+                w.execute_restore_bundle(previous, current, cx);
+            }
+            PendingToolchainModal::RemoveObsolete { bundles } => {
+                w.execute_remove_obsolete(bundles, cx);
+            }
+        }
+    });
+}
+
 fn open_toolchain_modal(
     modal: &PendingToolchainModal,
     ws_entity: &Entity<Workspace>,
@@ -315,6 +356,7 @@ fn open_toolchain_modal(
         let ws_close = ws_entity.clone();
         let ws_cancel = ws_entity.clone();
         let ws_ok = ws_entity.clone();
+        let ws_ok_action = ws_entity.clone();
         let on_closed = on_closed.clone();
 
         let confirm_btn = Button::new("tc-modal-confirm")
@@ -322,30 +364,19 @@ fn open_toolchain_modal(
             .label(confirm_label.clone())
             .map(|btn| if danger { btn.danger() } else { btn.primary() })
             .on_click(move |_, window, cx| {
-                ws_ok.update(cx, |w, cx| {
-                    let Some(m) = w.pending_toolchain_modal.take() else {
-                        return;
-                    };
-                    match m {
-                        PendingToolchainModal::GccMajorUpgrade {
-                            name,
-                            target_version,
-                            ..
-                        } => w.execute_bundle_update(name, target_version, cx),
-                        PendingToolchainModal::RestoreBundle { previous, current } => {
-                            w.execute_restore_bundle(previous, current, cx);
-                        }
-                        PendingToolchainModal::RemoveObsolete { bundles } => {
-                            w.execute_remove_obsolete(bundles, cx);
-                        }
-                    }
-                });
+                confirm_toolchain_modal(&ws_ok, cx);
                 window.close_dialog(cx);
             });
 
         dialog
             .title(title.clone())
             .width(px(440.))
+            .when(!danger, |d| {
+                d.on_ok(move |_, _, cx| {
+                    confirm_toolchain_modal(&ws_ok_action, cx);
+                    true
+                })
+            })
             .on_close(move |_, _, cx| {
                 on_closed(cx);
                 ws_close.update(cx, |w, cx| {
@@ -435,7 +466,7 @@ impl Render for WorkspaceView {
             .overflow_hidden()
             .child(content);
         let body: AnyElement = if sidebar_visible || self.sidebar_animation.transition.is_some() {
-            let side_el = sidebar::render_sidebar(ws, &ws_entity, cx);
+            let side_el = sidebar::render_sidebar(ws, &ws_entity, &self.sidebar_focus, cx);
             if self.sidebar_animation.transition.is_some() {
                 h_flex()
                     .size_full()

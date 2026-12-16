@@ -64,10 +64,12 @@ pub fn icon_button(
     icon_name: IconName,
     tooltip: impl Into<SharedString>,
 ) -> Button {
+    let tip: SharedString = tooltip.into();
     Button::new(id)
         .ghost()
         .icon(icon(icon_name))
-        .tooltip(tooltip)
+        .accessibility_label(tip.clone())
+        .tooltip(tip)
 }
 
 pub fn choice_button(

@@ -72,9 +72,17 @@ pub fn open_option_bytes_dialog(
                 .into_any_element()
         };
 
+        let ws_ok = ws_done.clone();
         dialog
             .title(l10n::tr("optionBytes.title"))
             .width(px(520.))
+            .on_ok(move |_, _, cx| {
+                ws_ok.update(cx, |w, cx| {
+                    w.pending_option_bytes = None;
+                    cx.notify();
+                });
+                true
+            })
             .on_close(move |_, _, cx| {
                 on_closed(cx);
                 ws_close.update(cx, |w, cx| {

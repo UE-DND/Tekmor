@@ -9,7 +9,9 @@ use gpui_kit::component::separator::Separator;
 use gpui_kit::component::{
     ActiveTheme, Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
 };
-use gpui_kit::{Context, Entity, IntoElement, Render, Subscription, Window, div, prelude::*, px};
+use gpui_kit::{
+    App, Context, Entity, IntoElement, Render, Subscription, Window, div, prelude::*, px,
+};
 use tekmor_core::cube_cli::ChipConnection;
 use tekmor_core::l10n;
 use tekmor_core::stm32_workflow::{ConfirmedTarget, WorkflowAction};
@@ -22,8 +24,18 @@ pub struct HardwareConfirmationModal {
 
 impl HardwareConfirmationModal {
     pub fn new(ws: Entity<Workspace>, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
+        let require_bin = ws
+            .read(cx)
+            .pending_confirmation
+            .as_ref()
+            .is_some_and(|p| p.require_bin_address);
         let addr_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(l10n::tr("sheet.binary.placeholder"))
+            let state =
+                InputState::new(window, cx).placeholder(l10n::tr("sheet.binary.placeholder"));
+            if require_bin {
+                state.focus(window, cx);
+            }
+            state
         });
         let ws_sub = ws.clone();
         let sub_input = cx.subscribe(&addr_input, move |_, input_ent, ev, cx| {
@@ -55,6 +67,41 @@ impl HardwareConfirmationModal {
             _subs: vec![sub_input, sub_ws],
         }
     }
+}
+
+pub fn confirm_pending_hardware(ws: &Entity<Workspace>, cx: &mut App) -> bool {
+    let mut accepted = false;
+    ws.update(cx, |w, cx| {
+        let Some(confirmed_state) = w.pending_confirmation.take() else {
+            return;
+        };
+        let Ok(addr) = confirmed_state.resolved_address() else {
+            w.pending_confirmation = Some(confirmed_state);
+            return;
+        };
+        accepted = true;
+        let confirmed = ConfirmedTarget {
+            connection: confirmed_state.connection.clone(),
+            chip: confirmed_state.chip.clone(),
+        };
+        let action = match confirmed_state.action {
+            PendingSafetyAction::FlashFile { file, standalone } => WorkflowAction::Flash {
+                file,
+                address: addr,
+                standalone,
+            },
+            PendingSafetyAction::EraseFlash => WorkflowAction::EraseFlash,
+        };
+        w.run_workflow(
+            confirmed_state.target,
+            action,
+            Some(confirmed),
+            Some(&confirmed_state.connection),
+            cx,
+        );
+        cx.notify();
+    });
+    accepted
 }
 
 impl Render for HardwareConfirmationModal {
@@ -103,41 +150,7 @@ impl Render for HardwareConfirmationModal {
                 "action.flashFirmware"
             }))
             .on_click(move |_, window, cx| {
-                let mut accepted = false;
-                ws_confirm.update(cx, |w, cx| {
-                    let Some(confirmed_state) = w.pending_confirmation.take() else {
-                        return;
-                    };
-                    let Ok(addr) = confirmed_state.resolved_address() else {
-                        w.pending_confirmation = Some(confirmed_state);
-                        return;
-                    };
-                    accepted = true;
-                    let confirmed = ConfirmedTarget {
-                        connection: confirmed_state.connection.clone(),
-                        chip: confirmed_state.chip.clone(),
-                    };
-                    let action = match confirmed_state.action {
-                        PendingSafetyAction::FlashFile { file, standalone } => {
-                            WorkflowAction::Flash {
-                                file,
-                                address: addr,
-                                standalone,
-                            }
-                        }
-                        PendingSafetyAction::EraseFlash => WorkflowAction::EraseFlash,
-                    };
-                    w.run_workflow(
-                        confirmed_state.target,
-                        action,
-                        Some(confirmed),
-                        Some(&confirmed_state.connection),
-                        cx,
-                    );
-
-                    cx.notify();
-                });
-                if accepted {
+                if confirm_pending_hardware(&ws_confirm, cx) {
                     window.close_dialog(cx);
                 }
             });

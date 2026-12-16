@@ -9,13 +9,18 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::separator::Separator;
 use gpui_kit::component::{ActiveTheme, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, ElementId, Entity, FontWeight, IntoElement, Stateful,
-    TestSupportExt, Window, div, prelude::*, px, relative,
+    AnyElement, App, ClickEvent, Div, ElementId, Entity, FocusHandle, FontWeight, IntoElement,
+    KeyDownEvent, Stateful, TestSupportExt, Window, div, prelude::*, px, relative,
 };
 use tekmor_core::l10n;
 use tekmor_core::updater::UpdateAvailability;
 
-pub fn render_sidebar(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App) -> impl IntoElement {
+pub fn render_sidebar(
+    ws: &Workspace,
+    ws_entity: &Entity<Workspace>,
+    focus_handle: &FocusHandle,
+    cx: &App,
+) -> impl IntoElement {
     let active = ws.active_page.clone();
     let prefs = ws.store.data();
     let current_sort = prefs.project_sort;
@@ -38,8 +43,35 @@ pub fn render_sidebar(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App) -
     let busy = ws.busy();
     let sort_ws = ws_entity.clone();
     let add_ws = ws_entity.clone();
+    let mut nav_pages: Vec<Page> = projects.iter().map(|p| Page::Project(p.entry.id)).collect();
+    nav_pages.extend([
+        Page::Devices,
+        Page::Flash,
+        Page::Serial,
+        Page::Toolchains,
+        Page::Settings,
+    ]);
+    let nav_ws = ws_entity.clone();
 
     v_flex()
+        .id("sidebar-nav")
+        .track_focus(focus_handle)
+        .on_key_down(move |ev: &KeyDownEvent, _, cx| {
+            let delta: isize = match ev.keystroke.key.as_str() {
+                "up" => -1,
+                "down" => 1,
+                _ => return,
+            };
+            if ev.keystroke.modifiers.modified() || nav_pages.is_empty() {
+                return;
+            }
+            let current = nav_ws.read(cx).active_page.clone();
+            let pos = nav_pages.iter().position(|p| *p == current).unwrap_or(0) as isize;
+            let next_idx = (pos + delta).rem_euclid(nav_pages.len() as isize) as usize;
+            let target = nav_pages[next_idx].clone();
+            nav_ws.update(cx, |w, cx| w.navigate(target, cx));
+            cx.stop_propagation();
+        })
         .size_full()
         .bg(cx.theme().sidebar)
         .child(
@@ -276,6 +308,7 @@ fn sidebar_row(
     let highlighted = selected && !project;
     h_flex()
         .id(id)
+        .aria_label(label.clone())
         .items_center()
         .justify_between()
         .gap(px(6.))
