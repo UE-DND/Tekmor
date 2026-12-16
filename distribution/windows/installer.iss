@@ -20,7 +20,8 @@
 AppId={{E652E25E-A004-4995-BD83-0CB75643124B}
 AppName=Tekmor
 AppVersion={#AppVersion}
-AppPublisher=Tekmor
+AppPublisher=UE-DND
+UninstallDisplayName=Tekmor
 DefaultDirName={autopf}\Tekmor
 DefaultGroupName=Tekmor
 UninstallDisplayIcon={app}\tekmor-app.exe
@@ -37,7 +38,7 @@ SolidCompression=yes
 WizardStyle=modern
 VersionInfoProductName=Tekmor
 VersionInfoProductVersion={#AppVersion}
-VersionInfoCompany=Tekmor
+VersionInfoCompany=UE-DND
 VersionInfoDescription=Tekmor STM32 Firmware Build, Flash, and Serial Workbench
 
 [Languages]
@@ -57,3 +58,34 @@ Name: "{autodesktop}\Tekmor"; Filename: "{app}\tekmor-app.exe"; Tasks: desktopic
 
 [Run]
 Filename: "{app}\tekmor-app.exe"; Description: "{cm:LaunchProgram,Tekmor}"; Flags: postinstall nowait skipifsilent runasoriginaluser
+
+[UninstallDelete]
+; Also clean up a shortcut left by a previous install without a matching log entry.
+Type: files; Name: "{autodesktop}\Tekmor.lnk"
+
+[Code]
+const
+  ReparsePoint = $400;
+
+function GetFileAttributes(Path: String): Cardinal;
+  external 'GetFileAttributesW@kernel32.dll stdcall uninstallonly';
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  DataDir, Toolchains: String;
+begin
+  if CurUninstallStep <> usPostUninstall then
+    Exit;
+
+  { Resolve the uninstalling account's profile at uninstall time. }
+  DataDir := ExpandConstant('{localappdata}\Tekmor');
+  Toolchains := DataDir + '\Toolchains';
+  if DirExists(Toolchains) then
+  begin
+    if ((GetFileAttributes(DataDir) or GetFileAttributes(Toolchains)) and
+        ReparsePoint) <> 0 then
+      Log('Skipping redirected toolchain directory: ' + Toolchains)
+    else if not DelTree(Toolchains, True, True, True) then
+      Log('Failed to remove toolchain directory: ' + Toolchains);
+  end;
+end;
