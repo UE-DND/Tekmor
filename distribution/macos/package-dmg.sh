@@ -19,7 +19,7 @@ fi
 STAGE_DIR="${OUT_DIR}/macos-stage"
 APP_BUNDLE="${STAGE_DIR}/Tekmor.app"
 rm -rf "${STAGE_DIR}"
-mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources" "${OUT_DIR}"
+mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources" "${APP_BUNDLE}/Contents/Resources/en.lproj" "${APP_BUNDLE}/Contents/Resources/zh-Hans.lproj" "${OUT_DIR}"
 
 cp "${BIN_PATH}" "${APP_BUNDLE}/Contents/MacOS/Tekmor"
 chmod +x "${APP_BUNDLE}/Contents/MacOS/Tekmor"
@@ -32,6 +32,11 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
 <dict>
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
+  <key>CFBundleLocalizations</key>
+  <array>
+    <string>en</string>
+    <string>zh-Hans</string>
+  </array>
   <key>CFBundleExecutable</key>
   <string>Tekmor</string>
   <key>CFBundleIconFile</key>

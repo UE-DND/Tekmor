@@ -1,4 +1,51 @@
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos")
+        && let Ok(out_dir) = std::env::var("OUT_DIR")
+    {
+        let plist_path = std::path::PathBuf::from(out_dir).join("Info.plist");
+        let plist = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleDisplayName</key>
+  <string>Tekmor</string>
+  <key>CFBundleIdentifier</key>
+  <string>com.tekmor.Tekmor</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleLocalizations</key>
+  <array>
+    <string>en</string>
+    <string>zh-Hans</string>
+  </array>
+  <key>CFBundleName</key>
+  <string>Tekmor</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>15.0</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+</dict>
+</plist>
+"#;
+        if let Err(err) = std::fs::write(&plist_path, plist) {
+            #[expect(
+                clippy::panic,
+                reason = "build script must fail if macOS Info.plist cannot be written"
+            )]
+            {
+                panic!("failed to write macOS Info.plist: {err}");
+            }
+        }
+        println!(
+            "cargo:rustc-link-arg-bin=tekmor-app=-Wl,-sectcreate,__TEXT,__info_plist,{}",
+            plist_path.display()
+        );
+    }
+
     #[cfg(target_os = "windows")]
     {
         println!("cargo:rerun-if-changed=../../assets/icons/tekmor.ico");
