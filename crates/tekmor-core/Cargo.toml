@@ -17,6 +17,7 @@ uuid.workspace = true
 dunce.workspace = true
 directories.workspace = true
 roxmltree.workspace = true
+tokio.workspace = true
 reqwest.workspace = true
 zip.workspace = true
 flate2.workspace = true

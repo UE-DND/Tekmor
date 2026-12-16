@@ -7,7 +7,7 @@ use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
@@ -77,6 +77,8 @@ pub enum InstallOutcome {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UpdateFailure {
+    /// The user cancelled an in-flight download or verification.
+    Cancelled,
     Configuration,
     Check,
     Incompatible,
@@ -402,66 +404,72 @@ pub fn download_and_verify_artifact(
     {
         return Err(UpdateFailure::Incompatible);
     }
-    if cancel.is_cancelled() {
-        return Err(UpdateFailure::Installation);
-    }
-
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_mins(5))
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
         .build()
         .map_err(|_| UpdateFailure::Check)?;
-    let mut resp = fetch_https(&client, &artifact.url, UpdateFailure::Check)?;
-    let expected_len = resp
-        .content_length()
-        .or_else(|| (artifact.size > 0).then_some(artifact.size));
-
-    let dest = std::env::temp_dir().join(format!("Tekmor-update-{version}.{ext}"));
-    let mut file = std::fs::File::create(&dest).map_err(|_| UpdateFailure::Location)?;
-    let mut buf = vec![0u8; 64 * 1024];
-    let mut received = 0u64;
-    on_progress(DownloadProgress::Downloading {
-        received: 0,
-        expected: expected_len,
+    let (abort, cancelled) = tokio::sync::oneshot::channel();
+    cancel.register_hook(move || {
+        let _ = abort.send(());
     });
-
-    loop {
-        if cancel.is_cancelled() {
-            let _ = std::fs::remove_file(&dest);
-            return Err(UpdateFailure::Installation);
+    let dest = std::env::temp_dir().join(format!(
+        "Tekmor-update-{version}-{}.{ext}",
+        uuid::Uuid::new_v4()
+    ));
+    let mut file = std::fs::File::create_new(&dest).map_err(|_| UpdateFailure::Location)?;
+    let staged = std::mem::DropGuard::new(dest, |path| {
+        if let Err(err) = std::fs::remove_file(&path) {
+            eprintln!("Failed to remove {}: {err}", path.display());
         }
-        let n = resp.read(&mut buf).map_err(|_| {
-            let _ = std::fs::remove_file(&dest);
-            UpdateFailure::Check
-        })?;
-        if n == 0 {
-            break;
+    });
+    let result = runtime.block_on(async {
+        let download = async {
+            let mut resp = reqwest::Client::builder()
+                .https_only(true)
+                .timeout(Duration::from_mins(5))
+                .build()
+                .map_err(|_| UpdateFailure::Check)?
+                .get(&artifact.url)
+                .send()
+                .await
+                .map_err(|_| UpdateFailure::Check)?;
+            if !resp.status().is_success() {
+                return Err(UpdateFailure::Check);
+            }
+            let expected = resp
+                .content_length()
+                .or_else(|| (artifact.size > 0).then_some(artifact.size));
+            let mut received = 0;
+            while let Some(chunk) = resp.chunk().await.map_err(|_| UpdateFailure::Check)? {
+                if cancel.is_cancelled() {
+                    return Err(UpdateFailure::Cancelled);
+                }
+                file.write_all(&chunk)
+                    .map_err(|_| UpdateFailure::Location)?;
+                received += chunk.len() as u64;
+                on_progress(DownloadProgress::Downloading { received, expected });
+            }
+            file.flush().map_err(|_| UpdateFailure::Location)
+        };
+        tokio::select! {
+            biased;
+            _ = cancelled => Err(UpdateFailure::Cancelled),
+            result = download => result,
         }
-        file.write_all(&buf[..n]).map_err(|_| {
-            let _ = std::fs::remove_file(&dest);
-            UpdateFailure::Location
-        })?;
-        received += n as u64;
-        on_progress(DownloadProgress::Downloading {
-            received,
-            expected: expected_len,
-        });
-    }
-    file.flush().map_err(|_| {
-        let _ = std::fs::remove_file(&dest);
-        UpdateFailure::Location
-    })?;
+    });
     drop(file);
-
+    // A blocking DNS lookup may outlive the cancelled HTTP future.
+    runtime.shutdown_background();
+    result?;
     on_progress(DownloadProgress::Verifying);
-    let actual_sha = sha256_file(&dest, cancel).map_err(|_| {
-        let _ = std::fs::remove_file(&dest);
-        UpdateFailure::Verification
+    let actual_sha = sha256_file(&staged, cancel).map_err(|err| match err {
+        crate::error::TekmorError::Cancelled => UpdateFailure::Cancelled,
+        _ => UpdateFailure::Verification,
     })?;
     if !actual_sha.eq_ignore_ascii_case(&artifact.sha256) {
-        let _ = std::fs::remove_file(&dest);
         return Err(UpdateFailure::Verification);
     }
-    Ok(dest)
+    Ok(std::mem::DropGuard::dismiss(staged))
 }
 
 #[cfg(target_os = "macos")]

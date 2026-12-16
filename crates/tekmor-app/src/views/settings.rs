@@ -456,6 +456,7 @@ fn setting_row(
 
 fn update_failure_message(failure: UpdateFailure) -> String {
     l10n::tr(match failure {
+        UpdateFailure::Cancelled => "status.cancelled",
         UpdateFailure::Configuration => "settings.updates.error.configuration",
         UpdateFailure::Check => "settings.updates.error.check",
         UpdateFailure::Incompatible => "settings.updates.error.incompatible",

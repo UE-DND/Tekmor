@@ -236,6 +236,11 @@ impl Workspace {
             move |w, res, _| {
                 w.updater.download_cancel = None;
                 if cancel_done.is_cancelled() {
+                    if let Ok(path) = res
+                        && let Err(err) = std::fs::remove_file(&path)
+                    {
+                        eprintln!("Failed to remove {}: {err}", path.display());
+                    }
                     w.updater.status = UpdateStatus::Idle;
                     return;
                 }

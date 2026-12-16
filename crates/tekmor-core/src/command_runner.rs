@@ -72,7 +72,8 @@ impl CancelToken {
         }
     }
 
-    fn register_hook(&self, hook: impl FnOnce() + Send + 'static) {
+    /// Run a one-shot abort hook immediately if cancellation has already happened.
+    pub(crate) fn register_hook(&self, hook: impl FnOnce() + Send + 'static) {
         let mut guard = self
             .inner
             .hooks
