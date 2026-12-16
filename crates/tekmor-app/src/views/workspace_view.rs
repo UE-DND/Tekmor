@@ -46,6 +46,7 @@ pub struct WorkspaceView {
     sidebar_split: Entity<ResizableState>,
     focus_handle: FocusHandle,
     sidebar_focus: FocusHandle,
+    sidebar_recent: Option<Vec<Uuid>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -110,6 +111,7 @@ impl WorkspaceView {
             sidebar_split,
             focus_handle,
             sidebar_focus,
+            sidebar_recent: None,
             _subscriptions: vec![sub_ws, sub_app],
         }
     }
@@ -470,7 +472,20 @@ impl Render for WorkspaceView {
             .overflow_hidden()
             .child(content);
         let body: AnyElement = if sidebar_visible || self.sidebar_animation.transition.is_some() {
-            let side_el = sidebar::render_sidebar(ws, &ws_entity, &self.sidebar_focus, cx);
+            // Navigation updates recency immediately. Keep the displayed order until focus leaves.
+            let prefs = ws.store.data();
+            let recent = if sidebar_visible
+                && self.sidebar_focus.is_focused(window)
+                && prefs.project_sort == crate::preferences::ProjectSort::Recent
+            {
+                self.sidebar_recent
+                    .get_or_insert_with(|| prefs.recent_projects.clone())
+                    .as_slice()
+            } else {
+                self.sidebar_recent = None;
+                &prefs.recent_projects
+            };
+            let side_el = sidebar::render_sidebar(ws, &ws_entity, &self.sidebar_focus, recent, cx);
             if self.sidebar_animation.transition.is_some() {
                 h_flex()
                     .size_full()

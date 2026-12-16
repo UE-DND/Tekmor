@@ -19,6 +19,7 @@ pub fn render_sidebar(
     ws: &Workspace,
     ws_entity: &Entity<Workspace>,
     focus_handle: &FocusHandle,
+    recent: &[uuid::Uuid],
     cx: &App,
 ) -> impl IntoElement {
     let active = ws.active_page.clone();
@@ -29,8 +30,7 @@ pub fn render_sidebar(
         ProjectSort::Added => {}
         ProjectSort::Name => projects.sort_by_cached_key(|p| p.entry.name.to_lowercase()),
         ProjectSort::Recent => projects.sort_by_key(|p| {
-            prefs
-                .recent_projects
+            recent
                 .iter()
                 .position(|id| *id == p.entry.id)
                 .unwrap_or(usize::MAX)
@@ -56,21 +56,27 @@ pub fn render_sidebar(
     v_flex()
         .id("sidebar-nav")
         .track_focus(focus_handle)
-        .on_key_down(move |ev: &KeyDownEvent, _, cx| {
-            let delta: isize = match ev.keystroke.key.as_str() {
-                "up" => -1,
-                "down" => 1,
-                _ => return,
-            };
-            if ev.keystroke.modifiers.modified() || nav_pages.is_empty() {
-                return;
+        .on_key_down({
+            let focus = focus_handle.clone();
+            move |ev: &KeyDownEvent, window, cx| {
+                if !focus.is_focused(window) {
+                    return;
+                }
+                let delta: isize = match ev.keystroke.key.as_str() {
+                    "up" => -1,
+                    "down" => 1,
+                    _ => return,
+                };
+                if ev.keystroke.modifiers.modified() || nav_pages.is_empty() {
+                    return;
+                }
+                let current = nav_ws.read(cx).active_page.clone();
+                let pos = nav_pages.iter().position(|p| *p == current).unwrap_or(0) as isize;
+                let next_idx = (pos + delta).rem_euclid(nav_pages.len() as isize) as usize;
+                let target = nav_pages[next_idx].clone();
+                nav_ws.update(cx, |w, cx| w.navigate(target, cx));
+                cx.stop_propagation();
             }
-            let current = nav_ws.read(cx).active_page.clone();
-            let pos = nav_pages.iter().position(|p| *p == current).unwrap_or(0) as isize;
-            let next_idx = (pos + delta).rem_euclid(nav_pages.len() as isize) as usize;
-            let target = nav_pages[next_idx].clone();
-            nav_ws.update(cx, |w, cx| w.navigate(target, cx));
-            cx.stop_propagation();
         })
         .size_full()
         .bg(cx.theme().sidebar)
