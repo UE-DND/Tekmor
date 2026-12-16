@@ -58,6 +58,8 @@ Name: "{autodesktop}\Tekmor"; Filename: "{app}\tekmor-app.exe"; Tasks: desktopic
 
 [Run]
 Filename: "{app}\tekmor-app.exe"; Description: "{cm:LaunchProgram,Tekmor}"; Flags: postinstall nowait skipifsilent runasoriginaluser
+; Only the in-app update opts into a silent relaunch.
+Filename: "{app}\tekmor-app.exe"; Flags: nowait runasoriginaluser skipifnotsilent; Check: RelaunchAfterUpdate
 
 [UninstallDelete]
 ; Also clean up a shortcut left by a previous install without a matching log entry.
@@ -69,6 +71,11 @@ const
 
 function GetFileAttributes(Path: String): Cardinal;
   external 'GetFileAttributesW@kernel32.dll stdcall uninstallonly';
+
+function RelaunchAfterUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:TEKMORRELAUNCH|0}') = '1';
+end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var

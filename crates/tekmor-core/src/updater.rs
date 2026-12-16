@@ -177,34 +177,6 @@ impl AppUpdaterState {
     }
 }
 
-/// Registers the running process with Windows Restart Manager so silent updates can relaunch it.
-#[cfg_attr(
-    target_os = "macos",
-    expect(
-        clippy::missing_const_for_fn,
-        reason = "Windows calls RegisterApplicationRestart at runtime"
-    )
-)]
-pub fn register_application_restart() {
-    #[cfg(target_os = "windows")]
-    {
-        use windows::Win32::System::Recovery::{
-            RESTART_NO_CRASH, RESTART_NO_HANG, RESTART_NO_REBOOT, RegisterApplicationRestart,
-        };
-        use windows::core::PCWSTR;
-
-        // SAFETY: Passing a null command line and valid restart flags requires no borrowed buffer.
-        if let Err(err) = unsafe {
-            RegisterApplicationRestart(
-                PCWSTR::null(),
-                RESTART_NO_CRASH | RESTART_NO_HANG | RESTART_NO_REBOOT,
-            )
-        } {
-            eprintln!("RegisterApplicationRestart failed: {err}");
-        }
-    }
-}
-
 /// Returns the manifest artifact key for the current compile-time target.
 #[must_use]
 pub const fn current_platform_key() -> &'static str {
@@ -803,7 +775,7 @@ fn install_macos_dmg(
 /// On macOS, mounts the DMG, verifies the bundle signature, atomically replaces the running
 /// `.app` bundle, and spawns a detached relaunch helper waiting for this PID to exit.
 /// On Windows, launches the Inno Setup installer silently with `/CLOSEAPPLICATIONS` and
-/// `/RESTARTAPPLICATIONS` and sets `handoff` once elevated execution begins.
+/// `/NORESTARTAPPLICATIONS` and sets `handoff` once Setup starts.
 pub fn launch_staged_installer(
     package_path: &Path,
     handoff: &AtomicBool,
@@ -835,9 +807,10 @@ pub fn launch_staged_installer(
             .chain(std::iter::once(0))
             .collect();
         let parameters = windows::core::w!(
-            "/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS"
+            "/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART /CLOSEAPPLICATIONS /NORESTARTAPPLICATIONS /TEKMORRELAUNCH=1"
         );
-        let operation = windows::core::w!("runas");
+        // Let Setup request elevation so runasoriginaluser retains the caller's token.
+        let operation = windows::core::w!("open");
         let cb_size = u32::try_from(size_of::<SHELLEXECUTEINFOW>())
             .map_err(|_| UpdateFailure::Installation)?;
         let mut sei = SHELLEXECUTEINFOW {
