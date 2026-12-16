@@ -145,7 +145,11 @@ impl WorkspaceView {
             cx,
             move |headline, window, cx| {
                 let modal = cx.new(|cx| HardwareConfirmationModal::new(ws_hw.clone(), window, cx));
-                window.open_dialog(cx, move |dialog, _, cx| {
+                let initial_focus = std::cell::Cell::new(true);
+                window.open_dialog(cx, move |dialog, window, cx| {
+                    if initial_focus.replace(false) {
+                        modal.update(cx, |modal, cx| modal.focus_address(window, cx));
+                    }
                     let ws_close = ws_hw.clone();
                     let ws_ok = ws_hw.clone();
                     let weak = weak_hw.clone();

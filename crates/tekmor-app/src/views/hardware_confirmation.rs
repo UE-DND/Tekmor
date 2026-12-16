@@ -24,19 +24,23 @@ pub struct HardwareConfirmationModal {
 }
 
 impl HardwareConfirmationModal {
-    pub fn new(ws: Entity<Workspace>, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
-        let require_bin = ws
+    /// Focus the address field only when the dialog requests a BIN load address.
+    pub(super) fn focus_address(&self, window: &mut Window, cx: &mut App) {
+        if self
+            .ws
             .read(cx)
             .pending_confirmation
             .as_ref()
-            .is_some_and(|p| p.require_bin_address);
+            .is_some_and(|p| p.require_bin_address)
+        {
+            self.addr_input
+                .update(cx, |input, cx| input.focus(window, cx));
+        }
+    }
+
+    pub fn new(ws: Entity<Workspace>, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let addr_input = cx.new(|cx| {
-            let state =
-                InputState::new(window, cx).placeholder(l10n::tr("sheet.binary.placeholder"));
-            if require_bin {
-                state.focus(window, cx);
-            }
-            state
+            InputState::new(window, cx).placeholder(l10n::tr("sheet.binary.placeholder"))
         });
         let ws_sub = ws.clone();
         let sub_input = cx.subscribe(&addr_input, move |_, input_ent, ev, cx| {
