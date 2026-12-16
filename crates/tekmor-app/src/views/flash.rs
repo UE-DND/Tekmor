@@ -215,18 +215,39 @@ pub fn render(
                         ),
                 )
                 .child(
-                    Button::new("choose-file")
-                        .small()
-                        .outline()
-                        .label(l10n::tr("flash.selectFile"))
-                        .on_click(move |_, _, cx| {
-                            Workspace::choose_path(
-                                &file_owner,
-                                false,
-                                cx,
-                                Workspace::select_firmware,
-                            );
-                        }),
+                    h_flex()
+                        .gap(px(6.))
+                        .items_center()
+                        .when(has_file, |d| {
+                            d.child(
+                                ui::icon_button(
+                                    "clear-file",
+                                    IconName::Close,
+                                    l10n::tr("flash.clearFile"),
+                                )
+                                .small()
+                                .on_click(ui::ws_click(
+                                    ws_entity,
+                                    |w, cx| {
+                                        w.clear_firmware(cx);
+                                    },
+                                )),
+                            )
+                        })
+                        .child(
+                            Button::new("choose-file")
+                                .small()
+                                .outline()
+                                .label(l10n::tr("flash.selectFile"))
+                                .on_click(move |_, _, cx| {
+                                    Workspace::choose_path(
+                                        &file_owner,
+                                        false,
+                                        cx,
+                                        Workspace::select_firmware,
+                                    );
+                                }),
+                        ),
                 ),
         );
 

@@ -221,6 +221,7 @@
   "error.portOccupied": "{0} 正由 {1} 使用，请先手动断开。",
   "devices.action.goToSession": "前往会话",
   "error.disconnectMonitor": "请先停止当前串口监听。",
+  "flash.clearFile": "清空固件",
   "flash.selectFile": "选择固件…",
   "flash.dropFile": "拖入 ELF、HEX 或 BIN 固件",
   "flash.dropOverlaySubtitle": "支持 ELF、Intel HEX 和 BIN 格式固件。",

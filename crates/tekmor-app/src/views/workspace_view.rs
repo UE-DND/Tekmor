@@ -1401,7 +1401,9 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn flash_page_shows_drop_overlay_on_file_drag(cx: &mut TestAppContext) {
+    fn flash_page_shows_drop_overlay_on_file_drag_and_clears_selected_firmware(
+        cx: &mut TestAppContext,
+    ) {
         use gpui_kit::InputEvent as _;
 
         let root = std::env::temp_dir().join(format!("tekmor-flash-drop-{}", Uuid::new_v4()));
@@ -1420,6 +1422,7 @@ mod tests {
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
             assert!(!window.find("flash-drop-overlay").visible());
+            assert!(window.try_find("clear-file").is_none());
 
             let center = window.find("flash-page").bounds().center();
             window.dispatch_event(
@@ -1455,6 +1458,12 @@ mod tests {
             window.render_frame(cx);
             assert!(!window.find("flash-drop-overlay").visible());
             assert_eq!(owner.read(cx).flash.file.as_ref(), Some(&firmware));
+            assert!(window.find("clear-file").visible());
+
+            window.click("clear-file", cx);
+            window.render_frame(cx);
+            assert_eq!(owner.read(cx).flash.file, None);
+            assert!(window.try_find("clear-file").is_none());
         })
         .unwrap();
     }

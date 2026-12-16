@@ -221,6 +221,7 @@
   "error.portOccupied": "{0} is in use by {1}. Disconnect it first.",
   "devices.action.goToSession": "Go to Session",
   "error.disconnectMonitor": "Stop listening on the current serial port first.",
+  "flash.clearFile": "Clear Firmware",
   "flash.selectFile": "Choose Firmware…",
   "flash.dropFile": "Drop an ELF, HEX, or BIN file here",
   "flash.dropOverlaySubtitle": "Supports ELF, Intel HEX, and BIN images.",

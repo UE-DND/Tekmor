@@ -211,6 +211,13 @@ impl Workspace {
         self.flash.file = Some(path);
         self.navigate(Page::Flash, cx);
     }
+
+    /// Clear the selected standalone firmware file.
+    pub fn clear_firmware(&mut self, cx: &mut Context<'_, Self>) {
+        if self.flash.file.take().is_some() {
+            cx.notify();
+        }
+    }
     pub fn request_confirmed_safety_action(
         &mut self,
         target: impl Into<Target>,
