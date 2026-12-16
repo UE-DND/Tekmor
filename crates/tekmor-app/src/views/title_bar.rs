@@ -43,7 +43,7 @@ pub fn render(
                                     "help.showSidebar"
                                 }),
                             )
-                            .xsmall()
+                            .small()
                             // Keep the title bar's drag hitbox out of Windows hit testing here.
                             .occlude()
                             .selected(sidebar_visible)

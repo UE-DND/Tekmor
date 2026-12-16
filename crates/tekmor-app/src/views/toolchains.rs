@@ -168,7 +168,7 @@ impl ToolchainsView {
                             IconName::Search,
                             l10n::tr("action.searchActiveConsole"),
                         )
-                        .xsmall()
+                        .small()
                         .selected(find_open && log_open)
                         .toggled(find_open && log_open)
                         .on_click(move |_, window, cx| {
@@ -212,7 +212,7 @@ impl ToolchainsView {
                                 "tools.output.expand"
                             }),
                         )
-                        .xsmall()
+                        .small()
                         .on_click(move |_, _, cx| {
                             this_toggle.update(cx, |v, cx| {
                                 v.log_open = !v.log_open;

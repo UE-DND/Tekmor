@@ -544,7 +544,7 @@ impl Render for ConsoleViewport {
                                                 .when_some(diag, |d, path| {
                                                     d.child(
                                                         ui::icon_button("diag-open", IconName::ExternalLink, l10n::tr("action.revealFile"))
-                                                            .xsmall()
+                                                            .small()
                                                             .text_color(cx.theme().info)
                                                             .on_click(move |_, _, cx| cx.reveal_path(&path)),
                                                     )

@@ -76,7 +76,7 @@ fn pane_tool_button(
     icon_name: IconName,
     label: String,
 ) -> gpui_kit::component::button::Button {
-    ui::icon_button(id, icon_name, label).xsmall()
+    ui::icon_button(id, icon_name, label).small()
 }
 
 fn pane_tool_separator() -> Div {

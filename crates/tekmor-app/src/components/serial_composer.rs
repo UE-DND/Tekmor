@@ -243,7 +243,7 @@ impl Render for SerialComposer {
                                     IconName::Close,
                                     l10n::tr("serial.snippets.delete"),
                                 )
-                                .xsmall()
+                                .small()
                                 .on_click(ui::ws_click(
                                     &self.ws,
                                     move |w, cx| {

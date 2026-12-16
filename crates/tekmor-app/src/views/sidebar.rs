@@ -96,7 +96,7 @@ pub fn render_sidebar(
                         IconName::ArrowUpDown,
                         l10n::tr("sidebar.sort"),
                     )
-                    .with_size(px(23.))
+                    .small()
                     .dropdown_menu(move |mut menu, _, _| {
                         for (mode, label) in [
                             (ProjectSort::Added, "sidebar.sort.added"),
@@ -123,7 +123,7 @@ pub fn render_sidebar(
                             IconName::Plus,
                             l10n::tr("action.addProjectEllipsis"),
                         )
-                        .with_size(px(23.))
+                        .small()
                         .on_click(move |_, _, cx| {
                             Workspace::choose_path(&add_ws, true, cx, Workspace::add_project);
                         }),

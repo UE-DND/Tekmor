@@ -184,7 +184,7 @@ pub fn render_status_bar(ws: &Workspace, owner: &Entity<Workspace>, cx: &App) ->
             .right(
                 Button::new("follow-output")
                     .ghost()
-                    .xsmall()
+                    .small()
                     .selected(follow)
                     .toggled(follow)
                     .icon(icon(IconName::ArrowDownToLine))
