@@ -1,6 +1,6 @@
 use crate::components::console_find_bar::{ConsoleFindBar, FindSnapshot, FindTarget};
 use crate::theme::type_scale;
-use crate::theme::{FIND_CURRENT, FIND_HIGHLIGHT, hex, hexa, mono_font_family, palette};
+use crate::theme::{find_background, mono_font_family};
 use crate::ui;
 use crate::workspace::Workspace;
 use crate::workspace::terminal_sessions::TerminalSessionHandle;
@@ -16,7 +16,7 @@ use alacritty_terminal::tty::{self, Options as PtyOptions, Shell as PtyShell};
 use alacritty_terminal::vte::ansi::{Color as TermColor, NamedColor};
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::dialog::DialogFooter;
+use gpui_kit::component::dialog::{Confirm, DialogFooter};
 use gpui_kit::component::scroll::{ScrollableElement as _, ScrollbarHandle};
 use gpui_kit::component::separator::Separator;
 use gpui_kit::component::{ActiveTheme, Sizable as _, WindowExt as _, h_flex, v_flex};
@@ -31,8 +31,10 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tekmor_core::l10n;
 use tekmor_workbench::search::{SearchOptions, TextSearchMatch, TextSearchResults};
+use tokio::sync::mpsc;
 use uuid::Uuid;
 
 #[derive(Clone, Copy)]
@@ -56,6 +58,7 @@ impl Dimensions for TermDims {
 }
 
 struct ActivePty {
+    _events: gpui_kit::Task<()>,
     term: Arc<FairMutex<Term<TerminalListener>>>,
     sender: EventLoopSender,
     cols: usize,
@@ -65,23 +68,26 @@ struct ActivePty {
 
 #[derive(Clone)]
 struct TerminalListener {
-    sender: crate::workspace::WorkspaceEventTx<TerminalEvent>,
+    sender: mpsc::UnboundedSender<TerminalEvent>,
+    wake_pending: Arc<AtomicBool>,
     session: Arc<TerminalSessionHandle>,
 }
 
 impl EventListener for TerminalListener {
     fn send_event(&self, event: PtyEvent) {
-        match event {
-            PtyEvent::Wakeup => self.sender.send(TerminalEvent::Wakeup),
-            PtyEvent::PtyWrite(text) => {
-                self.sender.send(TerminalEvent::PtyInput(text.into_bytes()));
+        let event = match event {
+            PtyEvent::Wakeup if !self.wake_pending.swap(true, Ordering::Relaxed) => {
+                TerminalEvent::Wakeup
             }
+            PtyEvent::PtyWrite(text) => TerminalEvent::PtyInput(text.into_bytes()),
             PtyEvent::ChildExit(code) => {
                 self.session.exited();
-                self.sender.send(TerminalEvent::Exited(code));
+                TerminalEvent::Exited(code)
             }
-            _ => {}
-        }
+            _ => return,
+        };
+        // The session may already have been replaced or closed.
+        let _ = self.sender.send(event);
     }
 }
 
@@ -309,7 +315,7 @@ impl ProjectTerminalView {
 
     pub fn open_output_snapshot_dialog(entity: &Entity<Self>, window: &mut Window, cx: &mut App) {
         let snapshot = entity.read(cx).snapshot_transcript();
-        window.open_dialog(cx, move |dialog, _, cx| {
+        window.open_dialog(cx, move |dialog, window, cx| {
             let copy_text = snapshot.clone();
             let display_text = snapshot.clone();
             dialog
@@ -337,13 +343,15 @@ impl ProjectTerminalView {
                                 }),
                         )
                         .child(
-                            Button::new("term-snap-done")
-                                .primary()
-                                .small()
-                                .label(l10n::tr("action.done"))
-                                .on_click(|_, window, cx| {
-                                    window.close_dialog(cx);
-                                }),
+                            ui::dialog_button(
+                                "term-snap-done",
+                                Confirm { secondary: false },
+                                window,
+                                cx,
+                            )
+                            .primary()
+                            .small()
+                            .label(l10n::tr("action.done")),
                         ),
                 )
         });
@@ -473,9 +481,11 @@ impl ProjectTerminalView {
         };
         let pty = tty::new(&options, window_size, self.project_id.as_u128() as u64)
             .map_err(|e| e.to_string())?;
-        let (tx_wake, rx_wake) = crate::workspace::workspace_channel::<TerminalEvent>();
+        let (tx_wake, mut rx_wake) = mpsc::unbounded_channel();
+        let wake_pending = Arc::new(AtomicBool::new(false));
         let listener = TerminalListener {
             sender: tx_wake,
+            wake_pending: wake_pending.clone(),
             session: handle.clone(),
         };
         let term = Arc::new(FairMutex::new(Term::new(
@@ -492,19 +502,21 @@ impl ProjectTerminalView {
         });
         let _event_loop_thread = event_loop.spawn();
 
-        let current = term.clone();
         let event_sender = sender.clone();
-        cx.spawn(async move |this, cx| {
-            while let Some(batch) = rx_wake.recv_batch().await {
+        let events = cx.spawn(async move |this, cx| {
+            let mut batch = Vec::new();
+            while rx_wake.recv_many(&mut batch, 64).await != 0 {
                 let mut exit_code = None;
                 let mut input_bytes = Vec::new();
-                for event in batch {
-                    match event {
-                        TerminalEvent::Wakeup => {}
-                        TerminalEvent::PtyInput(bytes) => input_bytes.extend(bytes),
-                        TerminalEvent::Exited(code) => exit_code = Some(code),
-                    }
-                }
+                #[expect(
+                    clippy::iter_with_drain,
+                    reason = "reuse the receive buffer across batches"
+                )]
+                batch.drain(..).for_each(|event| match event {
+                    TerminalEvent::Wakeup => wake_pending.store(false, Ordering::Relaxed),
+                    TerminalEvent::PtyInput(bytes) => input_bytes.extend(bytes),
+                    TerminalEvent::Exited(code) => exit_code = Some(code),
+                });
                 let finished = exit_code.is_some();
                 let ok = this.update(cx, |view, cx| {
                     if !input_bytes.is_empty()
@@ -514,7 +526,6 @@ impl ProjectTerminalView {
                     }
                     if let Some(code) = exit_code
                         && let Some(ref mut pty) = view.pty
-                        && Arc::ptr_eq(&current, &pty.term)
                     {
                         pty.exited = Some(code);
                         view.handle = None;
@@ -528,11 +539,11 @@ impl ProjectTerminalView {
                     break;
                 }
             }
-        })
-        .detach();
+        });
 
         self.scroll_handle.set_term(Some(term.clone()));
         self.pty = Some(ActivePty {
+            _events: events,
             term,
             sender,
             cols,
@@ -1047,11 +1058,7 @@ impl Render for ProjectTerminalView {
                                 hl.push((
                                     m.range.start..end,
                                     HighlightStyle {
-                                        background_color: Some(hexa(if is_curr {
-                                            FIND_CURRENT
-                                        } else {
-                                            FIND_HIGHLIGHT
-                                        })),
+                                        background_color: Some(find_background(is_curr, cx)),
                                         ..Default::default()
                                     },
                                 ));
@@ -1121,7 +1128,7 @@ impl Render for ProjectTerminalView {
                         .py(px(6.))
                         .border_b_1()
                         .border_color(cx.theme().warning)
-                        .bg(hex(palette(cx).warning_bg))
+                        .bg(cx.theme().yellow_light)
                         .items_center()
                         .justify_between()
                         .text_size(type_scale::CAPTION)

@@ -1,6 +1,6 @@
 use crate::components::console_find_bar::{ConsoleFindBar, FindTarget};
 use crate::theme::type_scale;
-use crate::theme::{FIND_CURRENT, FIND_HIGHLIGHT, hexa, icon, mono_font_family};
+use crate::theme::{find_background, icon, mono_font_family};
 use crate::ui;
 use crate::workspace::Target;
 use crate::workspace::Workspace;
@@ -291,11 +291,7 @@ fn build_line_highlights(
         };
         if end > start {
             let is_curr = selected == Some(m);
-            let bg = hexa(if is_curr {
-                FIND_CURRENT
-            } else {
-                FIND_HIGHLIGHT
-            });
+            let bg = find_background(is_curr, cx);
             highlights.push((
                 start..end,
                 HighlightStyle {
