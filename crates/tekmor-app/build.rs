@@ -2,11 +2,14 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos")
         && let Ok(out_dir) = std::env::var("OUT_DIR")
     {
-        let plist_path = std::path::PathBuf::from(out_dir).join("Info.plist");
+        let out_path = std::path::PathBuf::from(out_dir);
+        let plist_path = out_path.join("Info.plist");
         let plist = r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>CFBundleAllowMixedLocalizations</key>
+  <true/>
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>
@@ -44,6 +47,23 @@ fn main() {
             "cargo:rustc-link-arg-bin=tekmor-app=-Wl,-sectcreate,__TEXT,__info_plist,{}",
             plist_path.display()
         );
+        // `NSOpenPanel` runs in an XPC service that reads `.lproj` directories next to
+        // the executable when running unbundled via `cargo run`.
+        if let Some(target_dir) = out_path
+            .ancestors()
+            .find(|p| p.file_name().is_some_and(|n| n == "build"))
+            .and_then(|p| p.parent())
+        {
+            for lproj in ["en.lproj", "zh-Hans.lproj"] {
+                let dir = target_dir.join(lproj);
+                if let Err(err) = std::fs::create_dir_all(&dir) {
+                    println!(
+                        "cargo:warning=failed to create {} for macOS panel localization: {err}",
+                        dir.display()
+                    );
+                }
+            }
+        }
     }
 
     #[cfg(target_os = "windows")]
