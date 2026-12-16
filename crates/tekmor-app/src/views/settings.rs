@@ -601,6 +601,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn settings_page_centers_within_max_width_on_wide_window(cx: &mut TestAppContext) {
+        let _guard = crate::lock_ui_test();
         let root = std::env::temp_dir().join(format!("tekmor-settings-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let _cleanup =
@@ -637,6 +638,7 @@ mod tests {
         use tekmor_core::command_runner::CancelToken;
         use tekmor_core::updater::{ReleaseArtifact, UpdateAvailability, UpdateStatus};
 
+        let _guard = crate::lock_ui_test();
         let root = std::env::temp_dir().join(format!("tekmor-settings-upd-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let _cleanup =

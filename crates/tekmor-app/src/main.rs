@@ -102,6 +102,15 @@ fn main() {
         });
 }
 
+// Workspace initialization and language switches change process-wide labels and layout.
+// Keep them stable between rendering a frame and dispatching a click.
+#[cfg(test)]
+fn lock_ui_test() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

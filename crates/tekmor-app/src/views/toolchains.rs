@@ -569,6 +569,7 @@ mod tests {
     fn fresh_toolchains_page_shows_one_click_install_components_and_live_log(
         cx: &mut TestAppContext,
     ) {
+        let _guard = crate::lock_ui_test();
         let root = std::env::temp_dir().join(format!("tekmor-toolchains-fresh-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let _cleanup =
@@ -663,6 +664,7 @@ mod tests {
     fn open_folder_button_is_per_installed_toolchain_row_and_absent_from_toolbar(
         cx: &mut TestAppContext,
     ) {
+        let _guard = crate::lock_ui_test();
         let root = std::env::temp_dir().join(format!("tekmor-toolchains-ui-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let _cleanup =

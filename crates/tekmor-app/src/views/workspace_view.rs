@@ -686,6 +686,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn project_preset_and_target_roles_remain_visible(cx: &mut TestAppContext) {
+        let _guard = crate::lock_ui_test();
         let root = std::env::temp_dir().join(format!("tekmor-role-labels-{}", Uuid::new_v4()));
         let _cleanup =
             std::mem::DropGuard::new(root.clone(), |dir| std::fs::remove_dir_all(dir).unwrap());
@@ -754,6 +755,7 @@ mod tests {
     fn preset_and_target_menus_follow_configuration_modes(cx: &mut TestAppContext) {
         use gpui_kit::test::TestQueryExt;
 
+        let _guard = crate::lock_ui_test();
         let root = std::env::temp_dir().join(format!("tekmor-config-menus-{}", Uuid::new_v4()));
         let _cleanup =
             std::mem::DropGuard::new(root.clone(), |dir| std::fs::remove_dir_all(dir).unwrap());
@@ -903,6 +905,7 @@ mod tests {
         use gpui_kit::{Role, px};
         use std::time::Duration;
 
+        let _guard = crate::lock_ui_test();
         let root = std::env::temp_dir().join(format!("tekmor-notifications-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let _cleanup =
@@ -974,6 +977,7 @@ mod tests {
     fn clear_shortcut_only_affects_the_visible_console(cx: &mut TestAppContext) {
         use crate::preferences::Page;
         use tekmor_workbench::console_buffer::LineKind;
+        let _guard = crate::lock_ui_test();
         let root = std::env::temp_dir().join(format!("tekmor-commands-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let _cleanup =
@@ -1025,6 +1029,7 @@ mod tests {
     #[gpui_kit::test]
     fn window_controls_span_both_columns_across_navigation(cx: &mut TestAppContext) {
         use crate::preferences::Page;
+        let _guard = crate::lock_ui_test();
         let root = std::env::temp_dir().join(format!("tekmor-window-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let _cleanup =
@@ -1059,6 +1064,7 @@ mod tests {
     #[gpui_kit::test]
     fn command_w_respects_window_close_protection(cx: &mut TestAppContext) {
         use tekmor_core::updater::UpdateStatus;
+        let _guard = crate::lock_ui_test();
         let root = std::env::temp_dir().join(format!("tekmor-close-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let _cleanup =
@@ -1082,6 +1088,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn add_project_and_switch_panes(cx: &mut TestAppContext) {
+        let _guard = crate::lock_ui_test();
         let root = std::env::temp_dir().join(format!("tekmor-ui-{}", Uuid::new_v4()));
         let project = root.join("example");
         std::fs::create_dir_all(&project).unwrap();
@@ -1225,6 +1232,7 @@ mod tests {
         use crate::preferences::Page;
         use tekmor_workbench::console_buffer::LineKind;
 
+        let _guard = crate::lock_ui_test();
         let root = std::env::temp_dir().join(format!("tekmor-find-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let _cleanup =
@@ -1380,6 +1388,7 @@ mod tests {
     ) {
         use gpui_kit::InputEvent as _;
 
+        let _guard = crate::lock_ui_test();
         let root = std::env::temp_dir().join(format!("tekmor-flash-drop-{}", Uuid::new_v4()));
         let _cleanup =
             std::mem::DropGuard::new(root.clone(), |dir| std::fs::remove_dir_all(dir).unwrap());
