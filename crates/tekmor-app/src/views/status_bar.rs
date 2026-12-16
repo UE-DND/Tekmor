@@ -4,12 +4,12 @@ use crate::ui;
 use crate::workspace::Workspace;
 use crate::workspace::output::ConsoleKind;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::separator::Separator;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::status_bar::StatusBar;
 use gpui_kit::component::tag::Tag;
-use gpui_kit::component::{ActiveTheme, Disableable as _, Selectable as _, Sizable as _};
+use gpui_kit::component::{ActiveTheme, Disableable as _, Selectable as _, Sizable as _, h_flex};
 use gpui_kit::{AnyElement, App, Entity, div, prelude::*, px};
 use tekmor_core::l10n;
 use tekmor_core::project::FlashMethod;
@@ -150,53 +150,77 @@ pub fn render_status_bar(ws: &Workspace, owner: &Entity<Workspace>, cx: &App) ->
 
     if let Some(t) = tab {
         let lines = l10n::tr_plural("count.lines", t.buffer.line_count());
-        let stats = monitor
-            .filter(|_| ws.active_pane() == ConsolePane::Serial)
-            .map_or_else(
-                || {
-                    l10n::tr_args(
-                        "status.lines",
-                        &[&lines, &byte_count(t.buffer.transcript().len())],
-                    )
-                },
-                |p| {
-                    l10n::tr_args(
-                        "status.serialLines",
-                        &[
-                            &lines,
-                            &byte_count(p.session.total_rx_bytes),
-                            &byte_count(p.session.total_tx_bytes),
-                        ],
-                    )
-                },
-            );
+        let serial_monitor = monitor.filter(|_| ws.active_pane() == ConsolePane::Serial);
         let follow = t.auto_follow;
         let follow_label = l10n::tr("statusBar.followOutput");
-        bar = bar
-            .right(
-                div()
-                    .font_family(mono_font_family())
-                    .text_color(cx.theme().secondary_foreground)
-                    .truncate()
-                    .child(stats),
-            )
-            .right(div().h(px(12.)).child(Separator::vertical()))
-            .right(
-                Button::new("follow-output")
-                    .ghost()
-                    .small()
-                    .selected(follow)
-                    .toggled(follow)
-                    .icon(icon(IconName::ArrowDownToLine))
-                    .label(follow_label.clone())
-                    .accessibility_label(follow_label)
-                    .on_click(ui::ws_click(owner, |w, cx| {
-                        if let Some(t) = w.active_tab_mut() {
-                            t.auto_follow.toggle();
-                            cx.notify();
-                        }
-                    })),
-            );
+
+        let stat_sep = || div().h(px(12.)).child(Separator::vertical());
+        let metric_pair = |role: &'static str, value: String, cx: &App| {
+            h_flex()
+                .items_center()
+                .gap(px(4.))
+                .child(div().text_color(cx.theme().muted_foreground).child(role))
+                .child(
+                    div()
+                        .font_family(mono_font_family())
+                        .text_color(cx.theme().secondary_foreground)
+                        .child(value),
+                )
+        };
+
+        bar = bar.right(
+            h_flex()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .font_family(mono_font_family())
+                        .text_color(cx.theme().secondary_foreground)
+                        .child(lines),
+                )
+                .child(stat_sep())
+                .map(|row| match serial_monitor {
+                    Some(p) => row
+                        .child(metric_pair("RX", byte_count(p.session.total_rx_bytes), cx))
+                        .child(stat_sep())
+                        .child(metric_pair("TX", byte_count(p.session.total_tx_bytes), cx)),
+                    None => row.child(
+                        div()
+                            .font_family(mono_font_family())
+                            .text_color(cx.theme().secondary_foreground)
+                            .child(byte_count(t.buffer.transcript().len())),
+                    ),
+                }),
+        );
+
+        let follow_btn = Button::new("follow-output")
+            .small()
+            .selected(follow)
+            .toggled(follow)
+            .icon(icon(IconName::ArrowDownToLine))
+            .label(follow_label.clone())
+            .accessibility_label(follow_label)
+            .map(|btn| {
+                if follow {
+                    btn.custom(
+                        ButtonCustomVariant::new(cx)
+                            .color(cx.theme().primary)
+                            .foreground(cx.theme().primary)
+                            .hover(cx.theme().primary.opacity(0.28))
+                            .active(cx.theme().primary.opacity(0.36)),
+                    )
+                } else {
+                    btn.ghost().text_color(cx.theme().muted_foreground)
+                }
+            })
+            .on_click(ui::ws_click(owner, |w, cx| {
+                if let Some(t) = w.active_tab_mut() {
+                    t.auto_follow.toggle();
+                    cx.notify();
+                }
+            }));
+
+        bar = bar.right(stat_sep()).right(follow_btn);
     }
 
     bar.into_any_element()
