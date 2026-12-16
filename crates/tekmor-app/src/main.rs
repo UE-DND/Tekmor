@@ -55,6 +55,7 @@ fn main() {
     gpui_kit::application()
         .with_assets(theme::TekmorAssets)
         .run(move |cx| {
+            tekmor_core::updater::register_application_restart();
             gpui_kit::init(cx);
             workspace::commands::register_keybindings(cx);
             cx.on_window_closed(|cx, _| {

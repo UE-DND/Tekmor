@@ -43,7 +43,8 @@ use tekmor_core::stm32_workflow::{
     WorkflowInteraction, WorkflowOutcome, WorkflowStage,
 };
 use tekmor_core::updater::{
-    self, AppUpdaterState, ReleaseArtifact, UpdateAvailability, UpdateStatus,
+    self, AppUpdaterState, DownloadProgress, InstallOutcome, ReleaseArtifact, UpdateAvailability,
+    UpdateStatus,
 };
 use tekmor_workbench::console_buffer::ConsoleMode;
 use tekmor_workbench::console_buffer::LineKind;
@@ -892,8 +893,19 @@ impl Workspace {
         }
     }
 
+    pub(super) fn disconnect_for_quit(&mut self, cx: &mut Context<'_, Self>) {
+        self.stop_active_task(cx);
+        for proj in &mut self.projects {
+            proj.monitor.session.disconnect();
+        }
+        self.serial.monitor.session.disconnect();
+        self.terminal_sessions.stop_all_bounded();
+    }
+
     pub fn prepare_for_quit(&mut self, cx: &mut Context<'_, Self>) -> bool {
-        if matches!(self.updater.status, UpdateStatus::Installing) {
+        if matches!(self.updater.status, UpdateStatus::Installing)
+            && !self.updater.is_installer_handoff()
+        {
             self.report_error(l10n::tr("settings.updates.installing"), cx);
             return false;
         }
@@ -906,12 +918,7 @@ impl Workspace {
             self.report_error(message, cx);
             return false;
         }
-        self.stop_active_task(cx);
-        for proj in &mut self.projects {
-            proj.monitor.session.disconnect();
-        }
-        self.serial.monitor.session.disconnect();
-        self.terminal_sessions.stop_all_bounded();
+        self.disconnect_for_quit(cx);
         true
     }
 

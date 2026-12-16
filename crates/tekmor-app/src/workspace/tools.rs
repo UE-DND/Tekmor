@@ -1,7 +1,7 @@
 use super::{
-    CancelToken, Context, CubeBundle, CubeCLI, CubeInstallation, PendingToolchainModal,
-    ReleaseArtifact, Result, TekmorError, ToolLog, UpdateAvailability, UpdateStatus, Workspace,
-    l10n, theme, updater,
+    CancelToken, Context, CubeBundle, CubeCLI, CubeInstallation, DownloadProgress, InstallOutcome,
+    PendingToolchainModal, ReleaseArtifact, Result, TekmorError, ToolLog, UpdateAvailability,
+    UpdateStatus, Workspace, l10n, theme, updater,
 };
 
 impl Workspace {
@@ -209,7 +209,12 @@ impl Workspace {
         artifact: ReleaseArtifact,
         cx: &mut Context<'_, Self>,
     ) {
+        if !self.updater.can_check() {
+            return;
+        }
         let cancel = CancelToken::new();
+        let cancel_done = cancel.clone();
+        self.updater.download_cancel = Some(cancel.clone());
         self.updater.status = UpdateStatus::Downloading {
             received: 0,
             expected: (artifact.size > 0).then_some(artifact.size),
@@ -217,23 +222,37 @@ impl Workspace {
         let tx_prog = self.event_tx.clone();
         self.spawn_thread(
             move || {
-                updater::download_and_verify_artifact(&artifact, &version, &cancel, |done, exp| {
+                updater::download_and_verify_artifact(&artifact, &version, &cancel, |progress| {
                     tx_prog.post(move |w, _| {
-                        w.updater.status = UpdateStatus::Downloading {
-                            received: done,
-                            expected: exp,
+                        w.updater.status = match progress {
+                            DownloadProgress::Downloading { received, expected } => {
+                                UpdateStatus::Downloading { received, expected }
+                            }
+                            DownloadProgress::Verifying => UpdateStatus::Verifying,
                         };
                     });
                 })
             },
-            |w, res, _| match res {
-                Ok(path) => {
-                    w.updater.staged_package = Some(path);
-                    w.updater.status = UpdateStatus::WaitingToRestart;
+            move |w, res, _| {
+                w.updater.download_cancel = None;
+                if cancel_done.is_cancelled() {
+                    w.updater.status = UpdateStatus::Idle;
+                    return;
                 }
-                Err(failure) => w.updater.status = UpdateStatus::Failed(failure),
+                match res {
+                    Ok(path) => {
+                        w.updater.staged_package = Some(path);
+                        w.updater.status = UpdateStatus::WaitingToRestart;
+                    }
+                    Err(failure) => w.updater.status = UpdateStatus::Failed(failure),
+                }
             },
         );
+        cx.notify();
+    }
+
+    pub fn cancel_update_download(&mut self, cx: &mut Context<'_, Self>) {
+        self.updater.cancel_download();
         cx.notify();
     }
 
@@ -244,11 +263,19 @@ impl Workspace {
         let Some(path) = self.updater.staged_package.clone() else {
             return;
         };
+        let handoff = self.updater.installer_handoff.clone();
         self.updater.status = UpdateStatus::Installing;
         self.spawn_thread(
-            move || updater::launch_staged_installer(&path),
-            |w, result, _| match result {
-                Ok(()) => {
+            move || updater::launch_staged_installer(&path, &handoff),
+            |w, result, cx| match result {
+                Ok(InstallOutcome::QuitToRelaunch) => {
+                    w.updater.staged_package = None;
+                    w.updater.availability = None;
+                    w.updater.status = UpdateStatus::Idle;
+                    w.disconnect_for_quit(cx);
+                    cx.quit();
+                }
+                Ok(InstallOutcome::Completed) => {
                     w.updater.staged_package = None;
                     w.updater.availability = None;
                     w.updater.status = UpdateStatus::Idle;
