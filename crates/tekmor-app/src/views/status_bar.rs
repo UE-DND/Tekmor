@@ -136,10 +136,10 @@ pub fn render_status_bar(ws: &Workspace, owner: &Entity<Workspace>, cx: &App) ->
             ui::icon_button(
                 "status-stop-btn",
                 IconName::Square,
-                l10n::tr("action.cancelTask"),
+                l10n::tr("help.cancelTask"),
             )
             .small()
-            .tooltip(l10n::tr("help.cancelTask"))
+            .accessibility_label(l10n::tr("action.cancelTask"))
             .disabled(!task.can_cancel())
             .on_click(ui::ws_click(owner, Workspace::stop_active_task)),
         );

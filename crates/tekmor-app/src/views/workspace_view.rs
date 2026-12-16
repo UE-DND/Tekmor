@@ -1258,7 +1258,7 @@ mod tests {
             window.render_frame(cx);
             assert_eq!(owner.read(cx).flash.output.search_results.matches.len(), 2);
 
-            window.click("find-word-btn", cx);
+            click_test_label(window, &l10n::tr("search.wholeWord"), cx);
             window.render_frame(cx);
             assert_eq!(owner.read(cx).flash.output.search_results.matches.len(), 1);
 

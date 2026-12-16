@@ -240,7 +240,6 @@ fn option_button(
     active: bool,
     on_click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Button {
-    let tip = l10n::tr(tip_key);
     Button::new(id)
         .ghost()
         .xsmall()
@@ -249,8 +248,7 @@ fn option_button(
         .selected(active)
         .toggled(active)
         .icon(icon(icon_name))
-        .accessibility_label(tip.clone())
-        .tooltip_with_action(tip, action, Some("FindBar"))
+        .tooltip_with_action(l10n::tr(tip_key), action, Some("FindBar"))
         .on_click(on_click)
 }
 
@@ -421,7 +419,9 @@ impl Render for ConsoleFindBar {
                     let target = target_nav.clone();
                     let query_for_history = snap.query.clone();
                     let this = cx.entity();
-                    ui::icon_button(id, icon_name, l10n::tr(tip_key))
+                    Button::new(id)
+                        .ghost()
+                        .icon(icon(icon_name))
                         .small()
                         .disabled(snap.total == 0)
                         .tooltip_with_action(l10n::tr(tip_key), action, None)

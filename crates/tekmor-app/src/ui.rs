@@ -62,14 +62,12 @@ pub fn target_pref_item(
 pub fn icon_button(
     id: impl Into<ElementId>,
     icon_name: IconName,
-    label: impl Into<SharedString>,
+    tooltip: impl Into<SharedString>,
 ) -> Button {
-    let label: SharedString = label.into();
     Button::new(id)
         .ghost()
         .icon(icon(icon_name))
-        .tooltip(label.clone())
-        .accessibility_label(label)
+        .tooltip(tooltip)
 }
 
 pub fn choice_button(

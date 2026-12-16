@@ -37,18 +37,18 @@ pub fn render(
                             ui::icon_button(
                                 "toggle-sidebar-btn",
                                 IconName::PanelLeft,
-                                l10n::tr("action.sidebar"),
+                                l10n::tr(if sidebar_visible {
+                                    "help.hideSidebar"
+                                } else {
+                                    "help.showSidebar"
+                                }),
                             )
                             .xsmall()
                             // Keep the title bar's drag hitbox out of Windows hit testing here.
                             .occlude()
                             .selected(sidebar_visible)
                             .toggled(sidebar_visible)
-                            .tooltip(l10n::tr(if sidebar_visible {
-                                "help.hideSidebar"
-                            } else {
-                                "help.showSidebar"
-                            }))
+                            .accessibility_label(l10n::tr("action.sidebar"))
                             .on_click(ui::ws_click(ws_entity, Workspace::toggle_sidebar)),
                         )
                         .child(

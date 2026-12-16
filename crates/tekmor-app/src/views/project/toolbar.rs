@@ -158,15 +158,15 @@ pub fn render_toolbar(
         ui::icon_button(
             "toggle-inspector-btn",
             IconName::PanelRight,
-            l10n::tr("action.inspector"),
+            l10n::tr(if inspector_visible {
+                "help.hideInspector"
+            } else {
+                "help.showInspector"
+            }),
         )
         .selected(inspector_visible)
         .toggled(inspector_visible)
-        .tooltip(l10n::tr(if inspector_visible {
-            "help.hideInspector"
-        } else {
-            "help.showInspector"
-        }))
+        .accessibility_label(l10n::tr("action.inspector"))
         .on_click(ui::ws_click(ws_entity, Workspace::toggle_inspector)),
     );
     let ws_preset = ws_entity.clone();
