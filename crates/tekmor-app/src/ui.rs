@@ -439,7 +439,7 @@ pub fn page(
                         .id("detail-title")
                         .test_support()
                         .flex_1()
-                        .min_w(px(0.))
+                        .min_w(px(124.))
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .truncate()
                         .child(title),

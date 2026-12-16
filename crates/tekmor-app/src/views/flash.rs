@@ -1,5 +1,6 @@
 use crate::{
     components::{target_picker, workbench::WorkbenchView},
+    theme::{icon, mono_font_family, type_scale},
     ui,
     workspace::{PendingSafetyAction, Target, Workspace},
 };
@@ -7,10 +8,11 @@ use gpui_kit::{
     AnyElement, App, Entity, ExternalPaths,
     assets::IconName,
     component::{
-        Disableable as _, Sizable as _,
+        ActiveTheme, Disableable as _, Sizable as _,
         button::{Button, ButtonVariants as _},
         h_flex,
         menu::{DropdownMenu as _, PopupMenuItem},
+        separator::Separator,
         v_flex,
     },
     div,
@@ -36,32 +38,45 @@ pub fn render(
         .clone()
         .filter(|port| conflict.is_some() && ws.monitor_owner(port).is_some());
     let file = ws.flash.file.clone();
+    let has_file = file.is_some();
     let file_label = file
         .as_ref()
         .map_or_else(|| l10n::tr("flash.dropFile"), |p| p.display().to_string());
     let connection = ws.resolve_connection(Target::Flash);
-    let details = match &connection {
-        Err(error) => Some(error.to_string()),
-        Ok((c, _)) => match ws.chip_readings.get(c.id()) {
-            Some(tekmor_core::hardware::ChipReadStatus::Ready(chip)) => {
-                Some(format!("{} · {}", chip.title(), chip.details()))
-            }
-            _ => None,
-        },
-    };
+    let has_conflict = conflict.is_some();
     let actions = h_flex()
+        .gap(px(6.))
+        .items_center()
+        .min_w(px(0.))
+        .flex_shrink(1.)
+        .child(target_picker::target_picker(
+            ws,
+            Target::Flash,
+            ws_entity,
+            cx,
+        ))
+        .when_some(occupied, |d, port| {
+            d.child(
+                Button::new("flash-monitor-owner")
+                    .small()
+                    .ghost()
+                    .label(l10n::tr("devices.action.goToSession"))
+                    .on_click(ui::ws_click(ws_entity, move |w, cx| {
+                        w.open_monitor(&port, cx);
+                    })),
+            )
+        })
+        .child(div().h(px(12.)).child(Separator::vertical()))
         .child(WorkbenchView::console_tools(
             &output,
             tekmor_workbench::layout::ConsolePane::BuildLog,
             cx,
         ))
-        .gap(px(5.))
-        .items_center()
         .child(
             Button::new("flash-file")
                 .small()
                 .primary()
-                .disabled(ws.busy() || conflict.is_some() || file.is_none() || connection.is_err())
+                .disabled(ws.busy() || has_conflict || file.is_none() || connection.is_err())
                 .label(l10n::tr("action.flashFirmware"))
                 .on_click(ui::ws_click(ws_entity, move |w, cx| {
                     if let Some(file) = file.clone() {
@@ -154,54 +169,120 @@ pub fn render(
                 )
             }),
         );
-    let content =
-        v_flex()
-            .id("flash-page")
-            .size_full()
-            .on_drop::<ExternalPaths>(move |paths, _, cx| {
-                drop_firmware(&drop_owner, Target::Flash, paths, cx);
-            })
-            .child(h_flex().px(px(12.)).h(px(42.)).items_center().child(
-                target_picker::target_picker(ws, Target::Flash, ws_entity, cx),
-            ))
-            .child(
-                h_flex()
-                    .px(px(12.))
-                    .gap(px(10.))
-                    .h(px(42.))
-                    .items_center()
-                    .child(
-                        Button::new("choose-file")
-                            .small()
-                            .outline()
-                            .label(l10n::tr("flash.selectFile"))
-                            .on_click(move |_, _, cx| {
-                                Workspace::choose_path(
-                                    &file_owner,
-                                    false,
-                                    cx,
-                                    Workspace::select_firmware,
-                                );
-                            }),
-                    )
-                    .child(div().flex_1().truncate().child(file_label)),
-            )
-            .when_some(conflict.or(details), |d, msg| {
-                d.child(div().px(px(12.)).pb(px(8.)).child(ui::caption(msg, cx)))
-            })
-            .when_some(occupied, |d, port| {
-                d.child(
-                    Button::new("flash-monitor-owner")
-                        .small()
-                        .ghost()
-                        .label(l10n::tr("devices.action.goToSession"))
-                        .on_click(ui::ws_click(ws_entity, move |w, cx| {
-                            w.open_monitor(&port, cx);
-                        })),
+    let content = v_flex()
+        .size_full()
+        .child(div().flex_1().overflow_hidden().child(output))
+        .child(
+            h_flex()
+                .h(px(42.))
+                .px(px(14.))
+                .gap(px(10.))
+                .items_center()
+                .flex_shrink_0()
+                .bg(cx.theme().background)
+                .border_t_1()
+                .border_color(cx.theme().border)
+                .child(
+                    h_flex()
+                        .min_w(px(0.))
+                        .flex_1()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            icon(IconName::Upload)
+                                .size(px(14.))
+                                .text_color(if has_file {
+                                    cx.theme().primary
+                                } else {
+                                    cx.theme().muted_foreground
+                                }),
+                        )
+                        .child(
+                            div()
+                                .min_w(px(0.))
+                                .flex_1()
+                                .truncate()
+                                .when(has_file, |d| {
+                                    d.font_family(mono_font_family())
+                                        .text_size(type_scale::CAPTION)
+                                        .text_color(cx.theme().foreground)
+                                })
+                                .when(!has_file, |d| {
+                                    d.text_size(type_scale::BODY)
+                                        .text_color(cx.theme().muted_foreground)
+                                })
+                                .child(file_label),
+                        ),
                 )
-            })
-            .child(div().flex_1().overflow_hidden().child(output));
-    ui::page(l10n::tr("action.flashFirmware"), actions, content, cx)
+                .child(
+                    Button::new("choose-file")
+                        .small()
+                        .outline()
+                        .label(l10n::tr("flash.selectFile"))
+                        .on_click(move |_, _, cx| {
+                            Workspace::choose_path(
+                                &file_owner,
+                                false,
+                                cx,
+                                Workspace::select_firmware,
+                            );
+                        }),
+                ),
+        );
+
+    let drop_overlay = div()
+        .invisible()
+        .group_drag_over::<ExternalPaths>("flash-drop", gpui_kit::Styled::visible)
+        .absolute()
+        .inset(px(10.))
+        .rounded(px(8.))
+        .border_2()
+        .border_dashed()
+        .border_color(cx.theme().primary)
+        .bg(cx.theme().background.opacity(0.92))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            v_flex()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    icon(IconName::Upload)
+                        .size(px(28.))
+                        .text_color(cx.theme().primary),
+                )
+                .child(
+                    div()
+                        .text_size(type_scale::HEADING)
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .text_color(cx.theme().foreground)
+                        .child(l10n::tr("flash.dropOverlayTitle")),
+                )
+                .child(
+                    div()
+                        .text_size(type_scale::BODY)
+                        .text_color(cx.theme().muted_foreground)
+                        .child(l10n::tr("flash.dropOverlaySubtitle")),
+                ),
+        );
+
+    div()
+        .id("flash-page")
+        .size_full()
+        .relative()
+        .group("flash-drop")
+        .on_drop::<ExternalPaths>(move |paths, _, cx| {
+            drop_firmware(&drop_owner, Target::Flash, paths, cx);
+        })
+        .child(ui::page(
+            l10n::tr("action.flashFirmware"),
+            actions,
+            content,
+            cx,
+        ))
+        .child(drop_overlay)
+        .into_any_element()
 }
 
 pub(super) fn drop_firmware(

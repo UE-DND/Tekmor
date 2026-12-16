@@ -223,6 +223,8 @@
   "error.disconnectMonitor": "请先停止当前串口监听。",
   "flash.selectFile": "选择固件…",
   "flash.dropFile": "拖入 ELF、HEX 或 BIN 固件",
+  "flash.dropOverlaySubtitle": "支持 ELF、Intel HEX 和 BIN 格式固件。",
+  "flash.dropOverlayTitle": "松开以选择固件",
   "error.selectMonitorSerial": "请选择用于监听的串口。",
   "error.waitForToolchain": "工具链操作完成后即可退出。",
   "help.buildAndFlash": "构建、烧录并复位目标（{mod}R）",

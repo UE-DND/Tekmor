@@ -223,6 +223,8 @@
   "error.disconnectMonitor": "Stop listening on the current serial port first.",
   "flash.selectFile": "Choose Firmware…",
   "flash.dropFile": "Drop an ELF, HEX, or BIN file here",
+  "flash.dropOverlaySubtitle": "Supports ELF, Intel HEX, and BIN images.",
+  "flash.dropOverlayTitle": "Drop Firmware File",
   "error.selectMonitorSerial": "Select a serial port to listen on.",
   "error.waitForToolchain": "Wait for the toolchain operation to finish before quitting.",
   "help.buildAndFlash": "Build, flash, and reset target ({mod}R)",
