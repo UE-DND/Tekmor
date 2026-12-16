@@ -704,11 +704,21 @@ fn stage_and_swap_macos_dmg(
 
     verify_staged_app(&staged_app, current_bundle)?;
 
-    let backup_app = stage_dir.join("Tekmor-old.app");
-    std::fs::rename(current_bundle, &backup_app).map_err(|_| UpdateFailure::Location)?;
-    if std::fs::rename(&staged_app, current_bundle).is_err() {
-        let _ = std::fs::rename(&backup_app, current_bundle);
-        return Err(UpdateFailure::Installation);
+    swap_bundles(current_bundle, &staged_app)
+}
+
+#[cfg(target_os = "macos")]
+fn swap_bundles(current: &Path, staged: &Path) -> Result<(), UpdateFailure> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let path =
+        |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(|_| UpdateFailure::Location);
+    let current = path(current)?;
+    let staged = path(staged)?;
+    // SAFETY: Both C strings are NUL-terminated and live for the entire syscall.
+    if unsafe { libc::renamex_np(current.as_ptr(), staged.as_ptr(), libc::RENAME_SWAP) } != 0 {
+        return Err(UpdateFailure::Location);
     }
     Ok(())
 }
@@ -726,10 +736,7 @@ fn install_macos_dmg(
     let install_parent = current_bundle.parent().ok_or(UpdateFailure::Location)?;
 
     let pid = std::process::id();
-    let stage_dir = install_parent.join(format!(".Tekmor-update-{pid}"));
-    if stage_dir.exists() {
-        std::fs::remove_dir_all(&stage_dir).map_err(|_| UpdateFailure::Location)?;
-    }
+    let stage_dir = install_parent.join(format!(".Tekmor-update-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&stage_dir).map_err(|_| UpdateFailure::Location)?;
     let mut stage_guard = StageDirGuard::new(stage_dir.clone());
 
@@ -738,7 +745,7 @@ fn install_macos_dmg(
     let script = concat!(
         "pid=\"$1\"; app=\"$2\"; stage=\"$3\"; pkg=\"$4\"; ",
         "while kill -0 \"$pid\" 2>/dev/null; do sleep 0.1; done; ",
-        "/usr/bin/open -n \"$app\"; ",
+        "/usr/bin/open -n \"$app\" && ",
         "rm -rf \"$stage\" \"$pkg\""
     );
     let mut cmd = std::process::Command::new("/bin/sh");
@@ -760,7 +767,17 @@ fn install_macos_dmg(
             }
         });
     }
-    cmd.spawn().map_err(|_| UpdateFailure::Installation)?;
+    if cmd.spawn().is_err() {
+        if let Err(err) = swap_bundles(&current_bundle, &stage_dir.join("Tekmor.app")) {
+            stage_guard.disarm();
+            eprintln!(
+                "Could not roll back update. Backup retained in {}",
+                stage_dir.display()
+            );
+            return Err(err);
+        }
+        return Err(UpdateFailure::Installation);
+    }
 
     stage_guard.disarm();
     handoff.store(true, AtomicOrdering::Release);
