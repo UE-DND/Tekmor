@@ -19,6 +19,7 @@ pub fn render_sidebar(
     ws: &Workspace,
     ws_entity: &Entity<Workspace>,
     focus_handle: &FocusHandle,
+    scroll: &gpui_kit::ScrollHandle,
     recent: &[uuid::Uuid],
     cx: &App,
 ) -> impl IntoElement {
@@ -56,8 +57,13 @@ pub fn render_sidebar(
     v_flex()
         .id("sidebar-nav")
         .track_focus(focus_handle)
+        .focus_visible({
+            let ring = cx.theme().ring;
+            move |style| style.border_1().border_color(ring)
+        })
         .on_key_down({
             let focus = focus_handle.clone();
+            let scroll = scroll.clone();
             move |ev: &KeyDownEvent, window, cx| {
                 if !focus.is_focused(window) {
                     return;
@@ -74,6 +80,9 @@ pub fn render_sidebar(
                 let pos = nav_pages.iter().position(|p| *p == current).unwrap_or(0) as isize;
                 let next_idx = (pos + delta).rem_euclid(nav_pages.len() as isize) as usize;
                 let target = nav_pages[next_idx].clone();
+                if matches!(target, Page::Project(_)) {
+                    scroll.scroll_to_item(next_idx);
+                }
                 nav_ws.update(cx, |w, cx| w.navigate(target, cx));
                 cx.stop_propagation();
             }
@@ -143,7 +152,8 @@ pub fn render_sidebar(
                 .px(px(9.))
                 .py(px(2.))
                 .gap(px(2.))
-                .overflow_y_scrollbar()
+                .overflow_y_scroll()
+                .track_scroll(scroll)
                 .when(projects.is_empty(), |d| {
                     d.child(
                         ui::caption(l10n::tr("project.empty.add"), cx)
@@ -204,7 +214,8 @@ pub fn render_sidebar(
                             .danger(),
                         )
                     })
-                })),
+                }))
+                .vertical_scrollbar(scroll),
         )
         .child(div().h(px(8.)).flex_shrink_0())
         .child(flat_section_header(

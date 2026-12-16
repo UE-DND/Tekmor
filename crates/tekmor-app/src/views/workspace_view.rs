@@ -46,6 +46,7 @@ pub struct WorkspaceView {
     sidebar_split: Entity<ResizableState>,
     focus_handle: FocusHandle,
     sidebar_focus: FocusHandle,
+    sidebar_scroll: gpui_kit::ScrollHandle,
     sidebar_recent: Option<Vec<Uuid>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -94,7 +95,7 @@ impl WorkspaceView {
 
         let sidebar_visible = workspace.read(cx).store.data().sidebar_visible;
         let sidebar_split = cx.new(|_| ResizableState::default());
-        let sidebar_focus = cx.focus_handle();
+        let sidebar_focus = cx.focus_handle().tab_stop(true);
 
         Self {
             flash: cx.new(|cx| WorkbenchView::new(Target::Flash, workspace.clone(), window, cx)),
@@ -111,6 +112,7 @@ impl WorkspaceView {
             sidebar_split,
             focus_handle,
             sidebar_focus,
+            sidebar_scroll: gpui_kit::ScrollHandle::new(),
             sidebar_recent: None,
             _subscriptions: vec![sub_ws, sub_app],
         }
@@ -485,7 +487,14 @@ impl Render for WorkspaceView {
                 self.sidebar_recent = None;
                 &prefs.recent_projects
             };
-            let side_el = sidebar::render_sidebar(ws, &ws_entity, &self.sidebar_focus, recent, cx);
+            let side_el = sidebar::render_sidebar(
+                ws,
+                &ws_entity,
+                &self.sidebar_focus,
+                &self.sidebar_scroll,
+                recent,
+                cx,
+            );
             if self.sidebar_animation.transition.is_some() {
                 h_flex()
                     .size_full()
