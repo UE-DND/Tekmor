@@ -52,9 +52,9 @@ impl ToolchainsView {
             ws,
             console,
             split_state,
-            log_open: true,
+            log_open: false,
             log_height: 220.,
-            log_animation: PanelAnimation::new(true),
+            log_animation: PanelAnimation::new(false),
             last_tool_op_seq,
             _sub: sub,
         }
@@ -601,7 +601,8 @@ mod tests {
 
             assert!(window.try_find("tools-prepare-btn").is_some());
             assert!(window.try_find("install-all-banner-btn").is_some());
-            assert!(window.try_find("tools-log-panel").is_some());
+            assert!(window.try_find("tools-log-panel").is_none());
+            assert!(window.try_find("tools-log-header").is_some());
             assert!(window.try_find("bundle-row-cmake").is_some());
             assert!(window.try_find("bundle-row-gnu-tools-for-stm32").is_some());
             assert!(window.try_find("bundle-row-ninja").is_some());
@@ -613,7 +614,7 @@ mod tests {
             let nav_settings = window.find("nav-settings").bounds();
             assert!(nav_tools.bottom() <= nav_settings.top());
 
-            // Collapsing animates the log body away while keeping the header bar.
+            // Expanding shows the log body; collapsing animates it away while keeping the header bar.
             let label_matches = |window: &gpui_kit::Window, key: &str| {
                 let expected = [
                     l10n::tr_with_lang(key, AppLanguage::English),
@@ -624,6 +625,9 @@ mod tests {
                     .label()
                     .is_some_and(|label| expected.iter().any(|candidate| candidate == label))
             };
+            assert!(label_matches(window, "tools.output.expand"));
+            window.click("tool-log-toggle", cx);
+            window.render_frame(cx);
             assert!(label_matches(window, "tools.output.collapse"));
             window.click("tool-log-toggle", cx);
             window.render_frame(cx);
