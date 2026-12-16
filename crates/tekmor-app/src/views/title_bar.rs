@@ -40,6 +40,8 @@ pub fn render(
                                 l10n::tr("action.sidebar"),
                             )
                             .xsmall()
+                            // Keep the title bar's drag hitbox out of Windows hit testing here.
+                            .occlude()
                             .selected(sidebar_visible)
                             .toggled(sidebar_visible)
                             .tooltip(l10n::tr(if sidebar_visible {
