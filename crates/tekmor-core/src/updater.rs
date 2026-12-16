@@ -561,49 +561,63 @@ fn find_app_bundle_in_mount(mount_point: &Path) -> std::result::Result<PathBuf, 
 }
 
 #[cfg(target_os = "macos")]
-fn codesign_field(bundle: &Path, field_prefix: &str) -> Option<String> {
-    let output = std::process::Command::new("/usr/bin/codesign")
-        .args(["-dv"])
-        .arg(bundle)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&output.stderr);
-    for line in text.lines() {
-        if let Some(val) = line.strip_prefix(field_prefix) {
-            let trimmed = val.trim();
-            if !trimmed.is_empty() && trimmed != "not set" {
-                return Some(trimmed.to_string());
-            }
+fn verify_staged_app(staged_app: &Path, current_bundle: &Path) -> Result<(), UpdateFailure> {
+    use crate::command_runner::{CommandRunner, noop_log};
+    let identity = |bundle: &Path| {
+        let path = bundle.to_str().ok_or(UpdateFailure::Verification)?;
+        let result = CommandRunner::new()
+            .run(
+                Path::new("/usr/bin/codesign"),
+                &["-dvvv", path],
+                None,
+                None,
+                Some(Duration::from_secs(30)),
+                &CancelToken::new(),
+                &noop_log(),
+            )
+            .map_err(|_| UpdateFailure::Verification)?;
+        if !result.succeeded() {
+            return Err(UpdateFailure::Verification);
         }
-    }
-    None
-}
-
-#[cfg(target_os = "macos")]
-fn verify_staged_app(
-    staged_app: &Path,
-    current_bundle: &Path,
-) -> std::result::Result<(), UpdateFailure> {
-    let verify = std::process::Command::new("/usr/bin/codesign")
-        .args(["--verify", "--deep", "--strict"])
-        .arg(staged_app)
-        .output()
+        let field = |prefix: &str| {
+            result
+                .error_output
+                .lines()
+                .find_map(|line| line.strip_prefix(prefix))
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .ok_or(UpdateFailure::Verification)
+        };
+        let team = match field("TeamIdentifier=")? {
+            "not set" if field("Signature=")? == "adhoc" => None,
+            "not set" => return Err(UpdateFailure::Verification),
+            team => Some(team.to_owned()),
+        };
+        Ok((field("Identifier=")?.to_owned(), team))
+    };
+    let verify = CommandRunner::new()
+        .run(
+            Path::new("/usr/bin/codesign"),
+            &[
+                "--verify",
+                "--deep",
+                "--strict",
+                staged_app.to_str().ok_or(UpdateFailure::Verification)?,
+            ],
+            None,
+            None,
+            Some(Duration::from_secs(60)),
+            &CancelToken::new(),
+            &noop_log(),
+        )
         .map_err(|_| UpdateFailure::Verification)?;
-    if !verify.status.success() {
+    if !verify.succeeded() {
         return Err(UpdateFailure::Verification);
     }
-    if let Some(current_team) = codesign_field(current_bundle, "TeamIdentifier=") {
-        if codesign_field(staged_app, "TeamIdentifier=").as_deref() != Some(current_team.as_str()) {
-            return Err(UpdateFailure::Verification);
-        }
-        if let Some(current_id) = codesign_field(current_bundle, "Identifier=")
-            && codesign_field(staged_app, "Identifier=").as_deref() != Some(current_id.as_str())
-        {
-            return Err(UpdateFailure::Verification);
-        }
+    let (current_id, current_team) = identity(current_bundle)?;
+    let (new_id, new_team) = identity(staged_app)?;
+    if current_id != new_id || (current_team.is_some() && current_team != new_team) {
+        return Err(UpdateFailure::Verification);
     }
     Ok(())
 }
