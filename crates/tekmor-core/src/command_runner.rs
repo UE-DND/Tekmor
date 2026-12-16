@@ -29,6 +29,14 @@ pub struct CancelToken {
     inner: Arc<CancelInner>,
 }
 
+impl std::fmt::Debug for CancelToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CancelToken")
+            .field("cancelled", &self.is_cancelled())
+            .finish()
+    }
+}
+
 impl CancelToken {
     #[must_use]
     pub fn new() -> Self {
