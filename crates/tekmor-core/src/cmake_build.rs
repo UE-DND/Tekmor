@@ -408,14 +408,37 @@ impl CMakeBuild {
 
     /// Removes identified build directories belonging to `project` from Tekmor's cache.
     pub fn clean_cache(&self, project: &Path, cancel: &CancelToken) -> Result<()> {
-        let Some(root) = ok_if_found(dunce::canonicalize(&self.cache))? else {
-            return Ok(());
-        };
         let project_canon = dunce::canonicalize(project)?;
+        self.remove_cache_entries(cancel, |path| {
+            Ok(Self::cached_project_path(path)?
+                .is_some_and(|cached| paths_equal(&cached, &project_canon)))
+        })?;
+        Ok(())
+    }
+
+    /// Removes every identified Tekmor build directory from the global cache.
+    ///
+    /// Returns the number of build directories that were removed.
+    pub fn clean_all_caches(&self, cancel: &CancelToken) -> Result<usize> {
+        self.remove_cache_entries(
+            cancel,
+            |path| Ok(Self::cached_project_path(path)?.is_some()),
+        )
+    }
+
+    fn remove_cache_entries(
+        &self,
+        cancel: &CancelToken,
+        mut should_remove: impl FnMut(&Path) -> Result<bool>,
+    ) -> Result<usize> {
+        let Some(root) = ok_if_found(dunce::canonicalize(&self.cache))? else {
+            return Ok(0);
+        };
         let Some(entries) = ok_if_found(std::fs::read_dir(&root))? else {
-            return Ok(());
+            return Ok(0);
         };
 
+        let mut removed = 0;
         for entry in entries {
             cancel.check()?;
             let entry = entry?;
@@ -433,13 +456,12 @@ impl CMakeBuild {
             if !meta.is_dir() || meta.file_type().is_symlink() {
                 continue;
             }
-            if Self::cached_project_path(&path)?
-                .is_some_and(|cached| paths_equal(&cached, &project_canon))
-            {
+            if should_remove(&path)? {
                 std::fs::remove_dir_all(&path)?;
+                removed += 1;
             }
         }
-        Ok(())
+        Ok(removed)
     }
 
     fn cached_project_path(directory: &Path) -> Result<Option<PathBuf>> {

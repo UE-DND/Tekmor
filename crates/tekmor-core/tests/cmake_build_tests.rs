@@ -161,6 +161,80 @@ fn clean_cache_removes_only_target_project_cache_and_preserves_siblings_and_sour
 }
 
 #[test]
+fn clean_all_caches_removes_only_identified_directories_and_preserves_other_entries() {
+    let tmp = TempDir::new("cmake-clean-all");
+    let cache = tmp.0.join("cache");
+    let project = tmp.0.join("project");
+    let first = cache.join("a".repeat(64));
+    let second = cache.join("b".repeat(64));
+    let unrelated = cache.join("unrelated");
+    let uppercase = cache.join("C".repeat(64));
+    let unowned_hash = cache.join("e".repeat(64));
+    fs::create_dir_all(&first).unwrap();
+    fs::create_dir_all(&second).unwrap();
+    fs::create_dir_all(&unrelated).unwrap();
+    fs::create_dir_all(&uppercase).unwrap();
+    fs::create_dir_all(&unowned_hash).unwrap();
+    fs::create_dir_all(&project).unwrap();
+    fs::write(first.join(".tekmor-project"), b"/project/one").unwrap();
+    fs::write(
+        second.join("CMakeCache.txt"),
+        b"CMAKE_HOME_DIRECTORY:INTERNAL=/project/two\n",
+    )
+    .unwrap();
+    fs::write(cache.join("notes.txt"), b"keep").unwrap();
+    fs::write(unowned_hash.join("keep.txt"), b"keep").unwrap();
+    fs::write(project.join("CMakeLists.txt"), b"project(example NONE)").unwrap();
+    fs::write(unrelated.join("keep.txt"), b"keep").unwrap();
+
+    #[cfg(unix)]
+    let symlink = {
+        let path = cache.join("d".repeat(64));
+        std::os::unix::fs::symlink(&project, &path).unwrap();
+        path
+    };
+
+    let builder = CMakeBuild::new(&cache);
+    let cancel = CancelToken::new();
+
+    assert_eq!(builder.clean_all_caches(&cancel).unwrap(), 2);
+    assert!(!first.exists());
+    assert!(!second.exists());
+    assert!(unrelated.join("keep.txt").is_file());
+    assert!(uppercase.is_dir());
+    assert!(unowned_hash.join("keep.txt").is_file());
+    assert_eq!(fs::read(cache.join("notes.txt")).unwrap(), b"keep");
+    assert!(project.join("CMakeLists.txt").is_file());
+    #[cfg(unix)]
+    assert!(
+        fs::symlink_metadata(&symlink)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(builder.clean_all_caches(&cancel).unwrap(), 0);
+}
+
+#[test]
+fn clean_all_caches_honors_cancellation_before_removing_cache_directories() {
+    let tmp = TempDir::new("cmake-clean-all-cancel");
+    let cache = tmp.0.join("cache");
+    let first = cache.join("a".repeat(64));
+    let second = cache.join("b".repeat(64));
+    fs::create_dir_all(&first).unwrap();
+    fs::create_dir_all(&second).unwrap();
+    let cancel = CancelToken::new();
+    cancel.cancel();
+
+    assert!(matches!(
+        CMakeBuild::new(&cache).clean_all_caches(&cancel),
+        Err(tekmor_core::error::TekmorError::Cancelled)
+    ));
+    assert!(first.is_dir());
+    assert!(second.is_dir());
+}
+
+#[test]
 #[ignore = "requires TEKMOR_CUBE, installed build bundles and Unix Makefiles support"]
 fn cmake_defaults_to_managed_ninja_and_preserves_preset_generators() {
     let tmp = TempDir::new("generators");
