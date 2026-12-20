@@ -716,6 +716,41 @@ impl Workspace {
         cx.notify();
     }
 
+    pub fn clean_all_build_caches(&mut self, cx: &mut Context<'_, Self>) {
+        if self.busy() {
+            return;
+        }
+        for project in &mut self.projects {
+            project.last_artifact = None;
+            project.firmware_usage = None;
+        }
+        let (task_id, cancel) = self.start_task(l10n::tr("settings.buildCache.title"), None, false);
+        self.spawn_thread(
+            move || CMakeBuild::default().clean_all_caches(&cancel),
+            move |w, result, cx| {
+                if w.active_task.as_ref().is_none_or(|t| t.id != task_id) {
+                    return;
+                }
+                w.active_task = None;
+                match result {
+                    Ok(0) => {
+                        w.set_banner(theme::CalloutKind::Neutral, l10n::tr("notice.noBuildCache"));
+                    }
+                    Ok(_) => w.set_banner(
+                        theme::CalloutKind::Success,
+                        l10n::tr("notice.clearedBuildCache"),
+                    ),
+                    Err(TekmorError::Cancelled) => {
+                        w.set_banner(theme::CalloutKind::Neutral, l10n::tr("status.cancelled"));
+                    }
+                    Err(err) => w.report_error(err, cx),
+                }
+                w.discover_if_ready(cx);
+            },
+        );
+        cx.notify();
+    }
+
     pub fn remove_project(&mut self, id: Uuid, cx: &mut Context<'_, Self>) {
         if self.busy() {
             return;

@@ -324,6 +324,13 @@ impl Render for SettingsView {
             .label(l10n::tr("settings.updates.check"))
             .on_click(ui::ws_click(&ws_entity, Workspace::check_for_updates));
 
+        let clean_build_caches_btn = Button::new("clean-all-build-caches-btn")
+            .danger()
+            .small()
+            .disabled(ws.busy())
+            .label(l10n::tr("settings.buildCache.clear"))
+            .on_click(ui::ws_click(&ws_entity, Workspace::clean_all_build_caches));
+
         let body = ui::page_scroll(
             "settings-scroll",
             Some("settings-container"),
@@ -380,6 +387,17 @@ impl Render for SettingsView {
                                 cx,
                             ),
                         ],
+                        cx,
+                    ))
+                    .child(ui::section_group(
+                        "settings-group-build-cache",
+                        l10n::tr("settings.section.buildCache"),
+                        vec![setting_row(
+                            l10n::tr("settings.buildCache.title"),
+                            Some(l10n::tr("settings.buildCache.description")),
+                            clean_build_caches_btn,
+                            cx,
+                        )],
                         cx,
                     ))
                     .child(ui::section_group(
