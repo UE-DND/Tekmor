@@ -68,6 +68,8 @@ pub fn render_toolbar(
     let ready = !busy && proj.corrupt_prefs_error.is_none();
     let can_flash = ws.can_program(project_id);
     let can_run = ws.can_build(project_id, true);
+    let port_occupied = ws.flash_conflict(project_id).is_some();
+    let conflict_clickable = port_occupied && !busy;
     actions = actions.child(
         Button::new("project-build-flash")
             .ghost()
@@ -79,8 +81,12 @@ pub fn render_toolbar(
                 cx.theme().primary.opacity(0.4)
             })
             .tooltip(l10n::tr("help.buildAndFlash"))
-            .disabled(!can_run)
+            .disabled(!can_run && !conflict_clickable)
+            .when(!can_run, |button| button.opacity(0.5).cursor_not_allowed())
             .on_click(ui::ws_click(ws_entity, move |w, cx| {
+                if w.report_flash_conflict(project_id, cx) {
+                    return;
+                }
                 w.run_workflow(project_id, WorkflowAction::Run, None, None, cx);
             })),
     );
@@ -96,7 +102,6 @@ pub fn render_toolbar(
                 w.run_workflow(project_id, WorkflowAction::Build, None, None, cx);
             })),
     );
-    let port_occupied = ws.flash_conflict(project_id).is_some();
     let menu_ws = ws_entity.clone();
     let last_artifact = project.last_artifact.clone();
     actions = actions.child(
@@ -106,38 +111,68 @@ pub fn render_toolbar(
             l10n::tr("action.more"),
         )
         .small()
-        .dropdown_menu(move |mut menu, _, _| {
+        .dropdown_menu(move |mut menu, _, _cx| {
             let owner = menu_ws.clone();
-            menu = menu.item(
-                PopupMenuItem::new(l10n::tr("action.flashFirmwareEllipsis"))
-                    .disabled(!ready || port_occupied)
+            let flash_label = l10n::tr("action.flashFirmwareEllipsis");
+            let flash_item = if port_occupied && ready {
+                let label = flash_label.clone();
+                PopupMenuItem::element(move |_, cx| {
+                    div()
+                        .text_color(cx.theme().muted_foreground)
+                        .cursor_not_allowed()
+                        .child(label.clone())
+                })
+                .accessibility_label(flash_label)
+                .on_click(move |_, _, cx| {
+                    owner.update(cx, |w, cx| {
+                        w.report_flash_conflict(project_id, cx);
+                    });
+                })
+            } else {
+                PopupMenuItem::new(flash_label)
+                    .disabled(!ready)
                     .on_click(move |_, _, cx| {
                         Workspace::choose_and_flash_firmware(&owner, project_id, cx);
-                    }),
-            );
+                    })
+            };
+            menu = menu.item(flash_item);
             if let Some(file) = last_artifact.clone() {
                 let path = file.clone();
                 let export = file.clone();
-                menu = menu
-                    .item(ui::menu_item(
-                        l10n::tr("action.flashLastBuild"),
-                        !can_flash,
-                        &menu_ws,
-                        move |w, cx| {
-                            w.request_confirmed_safety_action(
-                                project_id,
-                                PendingSafetyAction::FlashFile {
-                                    file: file.clone(),
-                                    standalone: false,
-                                },
-                                cx,
-                            );
-                        },
-                    ))
-                    .item(
-                        PopupMenuItem::new(l10n::tr("action.revealELFInFinder"))
-                            .on_click(move |_, _, cx| cx.reveal_path(&path)),
-                    );
+                let last_build_label = l10n::tr("action.flashLastBuild");
+                let last_build_item = if port_occupied && ready {
+                    let label = last_build_label.clone();
+                    PopupMenuItem::element(move |_, cx| {
+                        div()
+                            .text_color(cx.theme().muted_foreground)
+                            .cursor_not_allowed()
+                            .child(label.clone())
+                    })
+                    .accessibility_label(last_build_label)
+                    .on_click({
+                        let owner = menu_ws.clone();
+                        move |_, _, cx| {
+                            owner.update(cx, |w, cx| {
+                                w.report_flash_conflict(project_id, cx);
+                            });
+                        }
+                    })
+                } else {
+                    ui::menu_item(last_build_label, !can_flash, &menu_ws, move |w, cx| {
+                        w.request_confirmed_safety_action(
+                            project_id,
+                            PendingSafetyAction::FlashFile {
+                                file: file.clone(),
+                                standalone: false,
+                            },
+                            cx,
+                        );
+                    })
+                };
+                menu = menu.item(last_build_item).item(
+                    PopupMenuItem::new(l10n::tr("action.revealELFInFinder"))
+                        .on_click(move |_, _, cx| cx.reveal_path(&path)),
+                );
                 for (binary, label) in [(true, "action.exportBIN"), (false, "action.exportHEX")] {
                     let owner = menu_ws.clone();
                     let source = export.clone();

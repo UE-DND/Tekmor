@@ -132,9 +132,6 @@ impl Render for ProjectPage {
                 super::flash::drop_firmware(&ws_drop, Target::Project(pid), paths, cx);
             })
             .child(quick_bar)
-            .when_some(ws.flash_conflict(pid), |d, msg| {
-                d.child(div().px(px(12.)).child(crate::ui::caption(msg, cx)))
-            })
             .child(div().flex_1().overflow_hidden().child(main_area))
             .into_any_element()
     }

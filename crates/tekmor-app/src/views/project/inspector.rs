@@ -128,14 +128,23 @@ pub fn render_project_inspector(
                 ))
                 .child({
                     let ws_flash = ws_entity.clone();
+                    let flash_conflict = ws.flash_conflict(project_id).is_some();
                     Button::new("insp-flash-file-btn")
                         .outline()
                         .small()
                         .icon(icon(IconName::Upload))
                         .label(l10n::tr("action.flashFirmwareEllipsis"))
-                        .disabled(busy || ws.flash_conflict(project_id).is_some())
+                        .disabled(busy)
+                        .when(flash_conflict, |button| {
+                            button.opacity(0.5).cursor_not_allowed()
+                        })
                         .on_click(move |_, _, cx| {
-                            Workspace::choose_and_flash_firmware(&ws_flash, project_id, cx);
+                            ws_flash.update(cx, |w, cx| {
+                                if w.report_flash_conflict(project_id, cx) {
+                                    return;
+                                }
+                                Workspace::choose_and_flash_firmware(&ws_flash, project_id, cx);
+                            });
                         })
                 }),
         )
