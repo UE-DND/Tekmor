@@ -101,6 +101,18 @@ impl Workspace {
         }
         self.port_conflict(p.prefs.selected_flash_port.as_deref()?)
     }
+
+    /// Report a selected UART conflict and return whether the target is blocked.
+    pub fn report_flash_conflict(
+        &mut self,
+        id: impl Into<Target>,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        self.flash_conflict(id).is_some_and(|err| {
+            self.report_error(err, cx);
+            true
+        })
+    }
     /// An operation keeps its reservation while identification awaits confirmation.
     pub fn port_conflict(&self, port: &str) -> Option<String> {
         let owner = if let Some(id) = self.monitor_owner(port) {

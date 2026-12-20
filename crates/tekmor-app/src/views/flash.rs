@@ -76,9 +76,15 @@ pub fn render(
             Button::new("flash-file")
                 .small()
                 .primary()
-                .disabled(ws.busy() || has_conflict || file.is_none() || connection.is_err())
+                .disabled(ws.busy() || file.is_none() || connection.is_err())
+                .when(has_conflict, |button| {
+                    button.opacity(0.5).cursor_not_allowed()
+                })
                 .label(l10n::tr("action.flashFirmware"))
                 .on_click(ui::ws_click(ws_entity, move |w, cx| {
+                    if w.report_flash_conflict(Target::Flash, cx) {
+                        return;
+                    }
                     if let Some(file) = file.clone() {
                         w.request_confirmed_safety_action(
                             Target::Flash,
@@ -103,7 +109,25 @@ pub fn render(
                 let w = owner.read(cx);
                 let id = Target::Flash;
                 let conn = w.resolve_connection(id).map(|(c, _)| c);
-                let disabled = w.busy() || conn.is_err() || w.flash_conflict(id).is_some();
+                let conflict = w.flash_conflict(id).is_some();
+                let disabled = w.busy() || conn.is_err() || conflict;
+                let conflict_clickable = conflict && !w.busy() && conn.is_ok();
+                let conflict_item = |label: String| {
+                    let owner = owner.clone();
+                    let render_label = label.clone();
+                    PopupMenuItem::element(move |_, cx| {
+                        div()
+                            .text_color(cx.theme().muted_foreground)
+                            .cursor_not_allowed()
+                            .child(render_label.clone())
+                    })
+                    .accessibility_label(label)
+                    .on_click(move |_, _, cx| {
+                        owner.update(cx, |w, cx| {
+                            w.report_flash_conflict(id, cx);
+                        });
+                    })
+                };
 
                 let ob = if let Ok(c @ tekmor_core::cube_cli::ChipConnection::Swd(_)) = &conn {
                     Some(c.clone())
@@ -119,17 +143,23 @@ pub fn render(
                         w.run_workflow(id, WorkflowAction::ResetTarget, None, None, cx);
                     },
                 ))
-                .item(ui::menu_item(
-                    l10n::tr("action.optionBytesEllipsis"),
-                    disabled || ob.is_none(),
-                    &owner,
-                    move |w, cx| {
-                        if let Some(c) = &ob {
-                            w.read_option_bytes(c.clone(), cx);
-                        }
-                    },
-                ))
-                .item(
+                .item(if conflict_clickable {
+                    conflict_item(l10n::tr("action.optionBytesEllipsis"))
+                } else {
+                    ui::menu_item(
+                        l10n::tr("action.optionBytesEllipsis"),
+                        disabled || ob.is_none(),
+                        &owner,
+                        move |w, cx| {
+                            if let Some(c) = &ob {
+                                w.read_option_bytes(c.clone(), cx);
+                            }
+                        },
+                    )
+                })
+                .item(if conflict_clickable {
+                    conflict_item(l10n::tr("action.backupFlashEllipsis"))
+                } else {
                     PopupMenuItem::new(l10n::tr("action.backupFlashEllipsis"))
                         .disabled(disabled)
                         .on_click(move |_, _, cx| {
@@ -150,9 +180,11 @@ pub fn render(
                                     },
                                 );
                             }
-                        }),
-                )
-                .item(
+                        })
+                })
+                .item(if conflict_clickable {
+                    conflict_item(l10n::tr("action.eraseFlashEllipsis"))
+                } else {
                     ui::menu_item(
                         l10n::tr("action.eraseFlashEllipsis"),
                         disabled,
@@ -165,8 +197,8 @@ pub fn render(
                             );
                         },
                     )
-                    .danger(),
-                )
+                    .danger()
+                })
             }),
         );
     let content = v_flex()
