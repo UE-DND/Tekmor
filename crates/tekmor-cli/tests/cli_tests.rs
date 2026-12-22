@@ -135,6 +135,7 @@ fn version_and_tools_status_report_missing_toolchain_cleanly() {
     assert_eq!(ver_json["ok"], true);
     assert_eq!(ver_json["command"], "version");
     assert_eq!(ver_json["data"]["cubeInstalled"], false);
+    assert!(ver_json.get("error").is_none());
 
     let status = tekmor_bin()
         .args(["--toolchain-dir"])
@@ -145,6 +146,7 @@ fn version_and_tools_status_report_missing_toolchain_cleanly() {
     assert_eq!(status.status.code(), Some(0));
     let status_json = parse_single_json(&status.stdout);
     assert_eq!(status_json["data"]["cubeInstalled"], false);
+    assert!(status_json["data"].get("status").is_none());
 
     let missing = tekmor_bin()
         .args(["--toolchain-dir"])
@@ -156,6 +158,63 @@ fn version_and_tools_status_report_missing_toolchain_cleanly() {
     let missing_json = parse_single_json(&missing.stdout);
     assert_eq!(missing_json["command"], "flash.identify");
     assert_eq!(missing_json["error"]["code"], "tools_missing");
+    assert!(missing_json.get("data").is_none());
+    assert!(missing_json["error"].get("flashProgress").is_none());
+
+    let bad_freq = tekmor_bin()
+        .args(["--toolchain-dir"])
+        .arg(tc_dir.path())
+        .args([
+            "--json",
+            "flash",
+            "identify",
+            "--method",
+            "swd",
+            "--swd-freq-khz",
+            "123",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(bad_freq.status.code(), Some(2));
+    let bad_freq_json = parse_single_json(&bad_freq.stdout);
+    assert_eq!(bad_freq_json["error"]["code"], "invalid_args");
+}
+
+#[test]
+fn status_command_combines_version_toolchain_and_project_presets() {
+    let root = TempDir::new("status-proj");
+    let tc_dir = root.path().join("tc");
+    let project_dir = root.path().join("proj");
+    std::fs::create_dir_all(&project_dir).unwrap();
+    std::fs::write(
+        project_dir.join("CMakeLists.txt"),
+        "cmake_minimum_required(VERSION 3.22)\n",
+    )
+    .unwrap();
+    std::fs::write(
+        project_dir.join("CMakePresets.json"),
+        r#"{"version":3,"configurePresets":[{"name":"Debug"}]}"#,
+    )
+    .unwrap();
+
+    let out = tekmor_bin()
+        .args(["--toolchain-dir"])
+        .arg(&tc_dir)
+        .args(["status", "--project"])
+        .arg(&project_dir)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let json = parse_single_json(&out.stdout);
+    assert_eq!(json["schemaVersion"], 1);
+    assert_eq!(json["command"], "status");
+    assert_eq!(json["data"]["cubeInstalled"], false);
+    assert_eq!(
+        json["data"]["project"]["presets"],
+        serde_json::json!(["Debug"])
+    );
+    assert_eq!(std::fs::read_dir(&project_dir).unwrap().count(), 2);
 }
 
 #[test]
@@ -203,6 +262,26 @@ fn skill_install_respects_force_and_project_presets_stays_read_only() {
         .output()
         .unwrap();
     assert_eq!(forced.status.code(), Some(0));
+
+    let uninstalled = tekmor_bin()
+        .args(["skill", "uninstall", "--dir"])
+        .arg(&skill_dir)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(uninstalled.status.code(), Some(0));
+    let uninstalled_json = parse_single_json(&uninstalled.stdout);
+    assert_eq!(uninstalled_json["command"], "skill.uninstall");
+    assert_eq!(uninstalled_json["data"]["removed"], true);
+
+    let again = tekmor_bin()
+        .args(["skill", "uninstall", "--dir"])
+        .arg(&skill_dir)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(again.status.code(), Some(0));
+    assert_eq!(parse_single_json(&again.stdout)["data"]["removed"], false);
 
     let presets = tekmor_bin()
         .args(["project", "presets", "--project"])
@@ -291,4 +370,54 @@ fn cube_passthrough_preserves_streams_trailing_json_flag_and_exit_code() {
     assert_eq!(fail_json["command"], "cube");
     assert_eq!(fail_json["ok"], false);
     assert_eq!(fail_json["data"]["exitCode"], 42);
+    assert!(fail_json["data"].get("stdout").is_none());
+    assert!(
+        fail_json["data"]["stderr"]
+            .as_str()
+            .unwrap()
+            .contains("boom")
+    );
+
+    // `--jsonl` streams tagged log events without repeating `schemaVersion` or duplicating buffers.
+    let stream_out = tekmor_bin()
+        .args(["--toolchain-dir"])
+        .arg(tc_dir.path())
+        .args(["--jsonl", "cube", "--", "bad-cmd"])
+        .output()
+        .unwrap();
+    assert_eq!(stream_out.status.code(), Some(42));
+    let events: Vec<Value> = std::str::from_utf8(&stream_out.stdout)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert!(events.len() >= 2);
+    let logs: Vec<&Value> = events.iter().filter(|e| e["event"] == "log").collect();
+    assert_ne!(logs, [] as [&Value; 0]);
+    for log in logs {
+        assert!(log.get("schemaVersion").is_none());
+        assert_eq!(log["stream"], "stderr");
+    }
+    let terminal = events.last().unwrap();
+    assert_eq!(terminal["event"], "result");
+    assert_eq!(terminal["schemaVersion"], 1);
+    assert!(terminal["data"].get("stderr").is_none());
+
+    // `--jsonl --quiet` suppresses raw `log` events while keeping failure stderr in `result.data`.
+    let quiet_out = tekmor_bin()
+        .args(["--toolchain-dir"])
+        .arg(tc_dir.path())
+        .args(["--jsonl", "-q", "cube", "--", "bad-cmd"])
+        .output()
+        .unwrap();
+    assert_eq!(quiet_out.status.code(), Some(42));
+    let quiet_json = parse_single_json(&quiet_out.stdout);
+    assert_eq!(quiet_json["event"], "result");
+    assert_eq!(quiet_json["schemaVersion"], 1);
+    assert!(
+        quiet_json["data"]["stderr"]
+            .as_str()
+            .unwrap()
+            .contains("boom")
+    );
 }

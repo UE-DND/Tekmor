@@ -3,25 +3,28 @@ use crate::args::{
     SkillAction, SkillFile, TargetArgs, ToolsAction,
 };
 use crate::output::{
-    CommandFailure, DiagnosticJson, OutputMode, chip_json, connection_json, dfu_json, emit_event,
-    flash_progress_json, option_bytes_json, probe_json, serial_device_json, stage_name,
+    CommandFailure, DiagnosticJson, OutputMode, chip_json, connection_json, connection_probe_sn,
+    devices_json, emit_event, flash_progress_json, insert_opt, option_bytes_json, stage_name,
     tool_status_json,
 };
+use crate::serial::PendingSerialMonitor;
 use crate::target::{identify_and_confirm, resolve_flash_connection};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tekmor_core::cli_support::{
     SKILL_CONTRACT_MD, SKILL_MD, cli_executable_path, install_skill, skill_target_dir,
+    uninstall_skill,
 };
 use tekmor_core::cmake_build::CMakeBuild;
 use tekmor_core::command_runner::{CancelToken, CommandRunner, ToolLog};
 use tekmor_core::cube_cli::{ChipConnection, ChipInformation, CubeCLI, CubeProgrammer};
 use tekmor_core::cube_installation::CubeInstallation;
 use tekmor_core::error::{ErrorCode, FlashProgress, Result, TekmorError};
+use tekmor_core::firmware::FirmwareUsage;
 use tekmor_core::firmware_image::FirmwareImage;
 use tekmor_core::hardware::DeviceDiscovery;
 use tekmor_core::l10n;
@@ -31,6 +34,10 @@ use tekmor_core::stm32_workflow::{
     WorkflowOutcome,
 };
 use tekmor_workbench::BuildDiagnosticLocation;
+
+const MAX_DIAGNOSTICS: usize = 25;
+const MAX_LOG_TAIL_BYTES: usize = 4096;
+const MAX_LOG_TAIL_LINES: usize = 30;
 
 pub type CmdResult = std::result::Result<(&'static str, Value), CommandFailure>;
 
@@ -76,6 +83,103 @@ pub fn version(global: &GlobalArgs, mode: OutputMode) -> CmdResult {
     ))
 }
 
+pub fn status(
+    project: Option<&Path>,
+    kind: DeviceKind,
+    verbose: bool,
+    global: &GlobalArgs,
+    mode: OutputMode,
+    cancel: &CancelToken,
+) -> CmdResult {
+    let cmd = "status";
+    let exe = cli_executable_path().map_or_default(|p| p.display().to_string());
+    let ver = env!("CARGO_PKG_VERSION");
+    let inst = installation(global);
+    let cube = with_cmd(cmd, inst.cli())?;
+    let tool_status = cube
+        .as_ref()
+        .map(|cli| with_cmd(cmd, cli.tool_status(cancel)))
+        .transpose()?;
+
+    let serial = if matches!(kind, DeviceKind::All | DeviceKind::Serial) {
+        with_cmd(cmd, DeviceDiscovery::serial())?
+    } else {
+        Vec::new()
+    };
+    let probes = if matches!(kind, DeviceKind::All | DeviceKind::Swd) {
+        with_cmd(cmd, DeviceDiscovery::probes())?
+    } else {
+        Vec::new()
+    };
+    let dfu = if matches!(kind, DeviceKind::All | DeviceKind::Dfu) {
+        with_cmd(cmd, DeviceDiscovery::dfu_devices())?
+    } else {
+        Vec::new()
+    };
+
+    let project_info = if let Some(proj_arg) = project {
+        let dir = with_cmd(cmd, resolve_project_dir(Some(proj_arg)))?;
+        let presets = with_cmd(cmd, CMakeBuild::project_presets(&dir))?;
+        Some((dir, presets))
+    } else {
+        None
+    };
+
+    if mode == OutputMode::Human {
+        println!("Tekmor {ver} – {exe}");
+        println!("toolchainDir: {}", inst.directory.display());
+        if let Some(ref st) = tool_status {
+            println!(
+                "buildReady: {}\nprogrammerReady: {}",
+                st.build_issue.is_none(),
+                st.programmer_issue.is_none(),
+            );
+            if let Some(ref issue) = st.build_issue {
+                println!("buildIssue: {issue}");
+            }
+            if let Some(ref issue) = st.programmer_issue {
+                println!("programmerIssue: {issue}");
+            }
+        } else {
+            println!("cubeInstalled: false");
+        }
+        print_devices_human(&probes, &dfu, &serial);
+        if let Some((ref dir, ref presets)) = project_info {
+            println!("project: {}", dir.display());
+            if !presets.is_empty() {
+                println!("presets: {}", presets.join(", "));
+            }
+        }
+    }
+
+    let mut data = serde_json::Map::new();
+    data.insert("version".into(), json!(ver));
+    if !exe.is_empty() {
+        data.insert("executable".into(), json!(exe));
+    }
+    data.insert(
+        "toolchainDir".into(),
+        json!(inst.directory.display().to_string()),
+    );
+    data.insert("cubeInstalled".into(), json!(tool_status.is_some()));
+    if let Some(ref st) = tool_status {
+        data.insert("tools".into(), tool_status_json(st, verbose));
+    }
+    let devices = devices_json(&probes, &dfu, &serial);
+    if devices.as_object().is_some_and(|o| !o.is_empty()) {
+        data.insert("devices".into(), devices);
+    }
+    if let Some((dir, presets)) = project_info {
+        let mut proj = serde_json::Map::new();
+        proj.insert("path".into(), json!(dir.display().to_string()));
+        if !presets.is_empty() {
+            proj.insert("presets".into(), json!(presets));
+        }
+        data.insert("project".into(), Value::Object(proj));
+    }
+    Ok((cmd, Value::Object(data)))
+}
+
 pub fn devices(action: DevicesAction, mode: OutputMode) -> CmdResult {
     let DevicesAction::List { kind } = action;
     let serial = if matches!(kind, DeviceKind::All | DeviceKind::Serial) {
@@ -95,33 +199,34 @@ pub fn devices(action: DevicesAction, mode: OutputMode) -> CmdResult {
     };
 
     if mode == OutputMode::Human {
-        for p in &probes {
-            println!(
-                "swd\t{}\t{}",
-                p.serial_number.as_deref().unwrap_or("-"),
-                p.label
-            );
-        }
-        for d in &dfu {
-            println!(
-                "dfu\t{}\t{}",
-                d.serial_number.as_deref().unwrap_or("-"),
-                d.label
-            );
-        }
-        for s in &serial {
-            println!("serial\t{}\t{}", s.id, s.label);
-        }
+        print_devices_human(&probes, &dfu, &serial);
     }
 
-    Ok((
-        "devices.list",
-        json!({
-            "swd": probes.iter().map(probe_json).collect::<Vec<_>>(),
-            "dfu": dfu.iter().map(dfu_json).collect::<Vec<_>>(),
-            "serial": serial.iter().map(serial_device_json).collect::<Vec<_>>(),
-        }),
-    ))
+    Ok(("devices.list", devices_json(&probes, &dfu, &serial)))
+}
+
+fn print_devices_human(
+    probes: &[tekmor_core::hardware::STLinkProbe],
+    dfu: &[tekmor_core::hardware::DFUDevice],
+    serial: &[tekmor_core::hardware::SerialDevice],
+) {
+    for p in probes {
+        println!(
+            "swd\t{}\t{}",
+            p.serial_number.as_deref().unwrap_or("-"),
+            p.label
+        );
+    }
+    for d in dfu {
+        println!(
+            "dfu\t{}\t{}",
+            d.serial_number.as_deref().unwrap_or("-"),
+            d.label
+        );
+    }
+    for s in serial {
+        println!("serial\t{}\t{}", s.id, s.label);
+    }
 }
 
 pub fn tools(
@@ -132,7 +237,7 @@ pub fn tools(
 ) -> CmdResult {
     let inst = installation(global);
     match action {
-        ToolsAction::Status => {
+        ToolsAction::Status { verbose } => {
             let cli = with_cmd("tools.status", inst.cli())?;
             let Some(cli) = cli else {
                 if mode == OutputMode::Human {
@@ -143,7 +248,6 @@ pub fn tools(
                     json!({
                         "toolchainDir": inst.directory.display().to_string(),
                         "cubeInstalled": false,
-                        "status": Value::Null,
                     }),
                 ));
             };
@@ -167,16 +271,16 @@ pub fn tools(
                 json!({
                     "toolchainDir": inst.directory.display().to_string(),
                     "cubeInstalled": true,
-                    "status": tool_status_json(&status),
+                    "status": tool_status_json(&status, verbose),
                 }),
             ))
         }
-        ToolsAction::Install => {
-            let logs = StreamLogs::new(mode, global.quiet, None);
-            with_cmd(
-                "tools.install",
-                inst.prepare_all_tools(cancel, logs.stderr()),
-            )?;
+        ToolsAction::Install { verbose } => {
+            let logs = StreamLogs::new(mode, global.quiet, false, None);
+            let install_res = inst.prepare_all_tools(cancel, logs.stderr());
+            logs.flush();
+            with_cmd("tools.install", install_res)
+                .map_err(|f| attach_log_tail(f, mode, global.quiet, &logs))?;
             let cli = with_cmd("tools.install", inst_cube(global))?;
             let status = with_cmd("tools.install", cli.tool_status(cancel))?;
             if mode == OutputMode::Human && !global.quiet {
@@ -189,18 +293,19 @@ pub fn tools(
                 "tools.install",
                 json!({
                     "toolchainDir": inst.directory.display().to_string(),
-                    "status": tool_status_json(&status),
+                    "status": tool_status_json(&status, verbose),
                 }),
             ))
         }
         ToolsAction::Env { format } => {
             let cli = with_cmd("tools.env", inst_cube(global))?;
             let inherited: HashMap<String, String> = std::env::vars().collect();
-            let logs = StreamLogs::new(mode, true, None);
+            let logs = StreamLogs::new(mode, true, false, None);
             let additions = with_cmd(
                 "tools.env",
                 cli.terminal_environment(&inherited, cancel, logs.stderr()),
-            )?;
+            )
+            .map_err(|f| attach_log_tail(f, mode, true, &logs))?;
             match format {
                 EnvFormat::Json if mode == OutputMode::Human => {
                     let text = serde_json::to_string_pretty(&additions).map_err(|e| {
@@ -281,16 +386,10 @@ pub fn project(
                 println!("presets: {}", snap.presets.join(", "));
                 println!("targets: {}", snap.targets.join(", "));
             }
-            Ok((
-                cmd,
-                json!({
-                    "project": dir.display().to_string(),
-                    "presets": snap.presets,
-                    "selectedPreset": snap.selected_preset,
-                    "targets": snap.targets,
-                    "selectedTarget": snap.selected_target,
-                }),
-            ))
+            let mut data = serde_json::Map::new();
+            data.insert("project".into(), json!(dir.display().to_string()));
+            insert_project_selection(&mut data, &snap, mode);
+            Ok((cmd, Value::Object(data)))
         }
         ProjectAction::Configure { build, fresh } => {
             let cmd = "project.configure";
@@ -325,12 +424,12 @@ pub fn project(
                 true,
             );
             if let Err(err) = result {
+                let mut data = serde_json::Map::new();
+                data.insert("project".into(), json!(dir.display().to_string()));
+                insert_diagnostics(&mut data, &snap, mode);
                 return Err(CommandFailure::from_error(err)
                     .with_command(cmd)
-                    .with_data(json!({
-                        "project": dir.display().to_string(),
-                        "diagnostics": snap.diagnostics,
-                    })));
+                    .with_data(Value::Object(data)));
             }
             if mode == OutputMode::Human && !global.quiet {
                 println!(
@@ -338,17 +437,11 @@ pub fn project(
                     l10n::tr_args("cli.configured", &[&dir.display().to_string()])
                 );
             }
-            Ok((
-                cmd,
-                json!({
-                    "project": dir.display().to_string(),
-                    "presets": snap.presets,
-                    "selectedPreset": snap.selected_preset,
-                    "targets": snap.targets,
-                    "selectedTarget": snap.selected_target,
-                    "diagnostics": snap.diagnostics,
-                }),
-            ))
+            let mut data = serde_json::Map::new();
+            data.insert("project".into(), json!(dir.display().to_string()));
+            insert_project_selection(&mut data, &snap, mode);
+            insert_diagnostics(&mut data, &snap, mode);
+            Ok((cmd, Value::Object(data)))
         }
         ProjectAction::Build {
             build,
@@ -368,32 +461,42 @@ pub fn project(
                     if mode == OutputMode::Human && !global.quiet {
                         println!("{}", path.display());
                     }
-                    Ok((
-                        cmd,
-                        json!({
-                            "project": dir.display().to_string(),
-                            "target": snap.selected_target,
-                            "artifact": path.display().to_string(),
-                            "diagnostics": snap.diagnostics,
-                        }),
-                    ))
+                    let mut data = serde_json::Map::new();
+                    data.insert("project".into(), json!(dir.display().to_string()));
+                    insert_opt(
+                        &mut data,
+                        "target",
+                        snap.selected_target.as_ref().map(|t| json!(t)),
+                    );
+                    data.insert("artifact".into(), json!(path.display().to_string()));
+                    insert_diagnostics(&mut data, &snap, mode);
+                    Ok((cmd, Value::Object(data)))
                 }
-                Ok(WorkflowOutcome::AwaitingTarget) => Err(CommandFailure::from_error(
-                    TekmorError::coded(ErrorCode::InvalidConfig, "cli.noTarget"),
-                )
-                .with_command(cmd)
-                .with_data(json!({
-                    "targets": snap.targets,
-                    "diagnostics": snap.diagnostics,
-                }))),
-                Ok(_) => Ok((cmd, json!({ "diagnostics": snap.diagnostics }))),
+                Ok(WorkflowOutcome::AwaitingTarget) => {
+                    let mut data = serde_json::Map::new();
+                    if mode != OutputMode::Jsonl && !snap.targets.is_empty() {
+                        data.insert("targets".into(), json!(snap.targets));
+                    }
+                    insert_diagnostics(&mut data, &snap, mode);
+                    Err(CommandFailure::from_error(TekmorError::coded(
+                        ErrorCode::InvalidConfig,
+                        "cli.noTarget",
+                    ))
+                    .with_command(cmd)
+                    .with_data(Value::Object(data)))
+                }
+                Ok(_) => {
+                    let mut data = serde_json::Map::new();
+                    insert_diagnostics(&mut data, &snap, mode);
+                    Ok((cmd, Value::Object(data)))
+                }
                 Err(err) => {
+                    let mut data = serde_json::Map::new();
+                    data.insert("project".into(), json!(dir.display().to_string()));
+                    insert_diagnostics(&mut data, &snap, mode);
                     Err(CommandFailure::from_error(err)
                         .with_command(cmd)
-                        .with_data(json!({
-                            "project": dir.display().to_string(),
-                            "diagnostics": snap.diagnostics,
-                        })))
+                        .with_data(Value::Object(data)))
                 }
             }
         }
@@ -403,6 +506,7 @@ pub fn project(
             fresh,
             hw,
             confirm,
+            monitor,
         } => {
             let cmd = "project.run";
             let dir = with_cmd(cmd, resolve_project_dir(build.project.as_deref()))?;
@@ -417,26 +521,30 @@ pub fn project(
             let elf = match build_result {
                 Ok(WorkflowOutcome::Built(path)) => path,
                 Ok(WorkflowOutcome::AwaitingTarget) => {
+                    let mut data = serde_json::Map::new();
+                    if mode != OutputMode::Jsonl && !build_snap.targets.is_empty() {
+                        data.insert("targets".into(), json!(build_snap.targets));
+                    }
+                    insert_diagnostics(&mut data, &build_snap, mode);
                     return Err(CommandFailure::from_error(TekmorError::coded(
                         ErrorCode::InvalidConfig,
                         "cli.noTarget",
                     ))
                     .with_command(cmd)
-                    .with_data(json!({
-                        "targets": build_snap.targets,
-                        "diagnostics": build_snap.diagnostics,
-                    })));
+                    .with_data(Value::Object(data)));
                 }
                 Ok(_) => {
-                    return Ok((cmd, json!({ "diagnostics": build_snap.diagnostics })));
+                    let mut data = serde_json::Map::new();
+                    insert_diagnostics(&mut data, &build_snap, mode);
+                    return Ok((cmd, Value::Object(data)));
                 }
                 Err(err) => {
-                    return Err(CommandFailure::from_error(err).with_command(cmd).with_data(
-                        json!({
-                            "project": dir.display().to_string(),
-                            "diagnostics": build_snap.diagnostics,
-                        }),
-                    ));
+                    let mut data = serde_json::Map::new();
+                    data.insert("project".into(), json!(dir.display().to_string()));
+                    insert_diagnostics(&mut data, &build_snap, mode);
+                    return Err(CommandFailure::from_error(err)
+                        .with_command(cmd)
+                        .with_data(Value::Object(data)));
                 }
             };
 
@@ -444,7 +552,11 @@ pub fn project(
             cfg.flash = method;
             with_cmd(cmd, cfg.validate())?;
             let image = with_cmd(cmd, FirmwareImage::from_file(&elf, None))?;
-            let identify_logs = StreamLogs::new(mode, true, None);
+            let pending_monitor = with_cmd(
+                cmd,
+                PendingSerialMonitor::prepare(&monitor, matches!(method, FlashMethod::Swd)),
+            )?;
+            let identify_logs = StreamLogs::new(mode, true, false, None);
             let confirmed = with_cmd(
                 cmd,
                 identify_and_confirm(
@@ -457,9 +569,14 @@ pub fn project(
                     cancel,
                     identify_logs.stderr(),
                 ),
-            )?;
+            )
+            .map_err(|f| attach_log_tail(f, mode, true, &identify_logs))?;
 
-            let state = Arc::new(Mutex::new(WorkflowCapture::default()));
+            let mut initial_state = WorkflowCapture::default();
+            if mode == OutputMode::Jsonl {
+                initial_state.last_chip = Some((connection.clone(), confirmed.chip.clone()));
+            }
+            let state = Arc::new(Mutex::new(initial_state));
             let interaction = CliInteraction {
                 cli: cli.clone(),
                 mode,
@@ -474,7 +591,7 @@ pub fn project(
                 target_connection: Some(connection.clone()),
                 configure_fresh: false,
             };
-            let logs = StreamLogs::new(mode, global.quiet, Some(state.clone()));
+            let logs = StreamLogs::new(mode, global.quiet, false, Some(state.clone()));
             let flash_result = STM32Workflow::new().execute_flash_image(
                 &elf,
                 &image,
@@ -487,33 +604,52 @@ pub fn project(
             logs.flush();
             let flash_snap = state.lock().unwrap_or_else(PoisonError::into_inner).clone();
             with_cmd(cmd, flash_result).map_err(|failure| {
-                if failure.partial_data.is_some() {
+                let failure = if failure.partial_data.is_some() {
                     failure
                 } else {
-                    failure.with_data(json!({
-                        "project": dir.display().to_string(),
-                        "target": build_snap.selected_target,
-                        "artifact": elf.display().to_string(),
-                        "diagnostics": build_snap.diagnostics,
-                    }))
-                }
+                    let mut data = serde_json::Map::new();
+                    data.insert("project".into(), json!(dir.display().to_string()));
+                    insert_opt(
+                        &mut data,
+                        "target",
+                        build_snap.selected_target.as_ref().map(|t| json!(t)),
+                    );
+                    data.insert("artifact".into(), json!(elf.display().to_string()));
+                    insert_diagnostics(&mut data, &build_snap, mode);
+                    failure.with_data(Value::Object(data))
+                };
+                attach_log_tail(failure, mode, global.quiet, &logs)
             })?;
             if mode == OutputMode::Human && !global.quiet {
                 println!("Flashed {} to {}", elf.display(), confirmed.chip.id_label());
             }
-            Ok((
-                cmd,
-                json!({
-                    "project": dir.display().to_string(),
-                    "target": build_snap.selected_target,
-                    "artifact": elf.display().to_string(),
-                    "connection": connection_json(&connection),
-                    "chip": chip_json(&confirmed.chip),
-                    "flashProgress": flash_snap.progress.map(flash_progress_json),
-                    "applicationStarted": flash_snap.application_started,
-                    "diagnostics": build_snap.diagnostics,
-                }),
-            ))
+            let serial_data = if let Some(mon) = pending_monitor {
+                Some(with_cmd(cmd, mon.finish(mode, cancel)).map_err(|failure| {
+                    let mut data = failure
+                        .partial_data
+                        .as_deref()
+                        .and_then(Value::as_object)
+                        .cloned()
+                        .unwrap_or_default();
+                    data.insert("flashed".into(), json!(true));
+                    data.insert("artifact".into(), json!(elf.display().to_string()));
+                    failure.with_data(Value::Object(data))
+                })?)
+            } else {
+                None
+            };
+            let mut data = serde_json::Map::new();
+            data.insert("project".into(), json!(dir.display().to_string()));
+            insert_opt(
+                &mut data,
+                "target",
+                build_snap.selected_target.as_ref().map(|t| json!(t)),
+            );
+            data.insert("artifact".into(), json!(elf.display().to_string()));
+            insert_flash_summary(&mut data, &connection, &confirmed.chip, &flash_snap, mode);
+            insert_diagnostics(&mut data, &build_snap, mode);
+            insert_opt(&mut data, "serial", serial_data);
+            Ok((cmd, Value::Object(data)))
         }
     }
 }
@@ -527,11 +663,11 @@ pub fn flash(
     match action {
         FlashAction::Identify { hw } => {
             let cmd = "flash.identify";
+            let options = with_cmd(cmd, flash_options(&hw))?;
             let cli = with_cmd(cmd, inst_cube(global))?;
             with_cmd(cmd, ensure_tools(&cli, false, true, cancel))?;
             let (connection, _) = with_cmd(cmd, resolve_flash_connection(&hw))?;
-            let options = with_cmd(cmd, flash_options(&hw))?;
-            let logs = StreamLogs::new(mode, global.quiet, None);
+            let logs = StreamLogs::new(mode, global.quiet, false, None);
             let chip = with_cmd(
                 cmd,
                 CubeProgrammer::new(cli).identify_target(
@@ -540,7 +676,8 @@ pub fn flash(
                     cancel,
                     logs.stderr(),
                 ),
-            )?;
+            )
+            .map_err(|f| attach_log_tail(f, mode, global.quiet, &logs))?;
             if mode == OutputMode::Human {
                 println!("{} ({})", chip.title(), chip.details());
             }
@@ -548,7 +685,7 @@ pub fn flash(
                 cmd,
                 json!({
                     "connection": connection_json(&connection),
-                    "chip": chip_json(&chip),
+                    "chip": chip_json(&chip, connection_probe_sn(&connection)),
                 }),
             ))
         }
@@ -557,6 +694,7 @@ pub fn flash(
             addr,
             hw,
             confirm,
+            monitor,
         } => {
             let cmd = "flash.write";
             let options = with_cmd(cmd, flash_options(&hw))?;
@@ -571,7 +709,11 @@ pub fn flash(
                 ..Default::default()
             };
             with_cmd(cmd, cfg.validate())?;
-            let identify_logs = StreamLogs::new(mode, true, None);
+            let pending_monitor = with_cmd(
+                cmd,
+                PendingSerialMonitor::prepare(&monitor, matches!(method, FlashMethod::Swd)),
+            )?;
+            let identify_logs = StreamLogs::new(mode, true, false, None);
             let confirmed = with_cmd(
                 cmd,
                 identify_and_confirm(
@@ -584,8 +726,13 @@ pub fn flash(
                     cancel,
                     identify_logs.stderr(),
                 ),
-            )?;
-            let state = Arc::new(Mutex::new(WorkflowCapture::default()));
+            )
+            .map_err(|f| attach_log_tail(f, mode, true, &identify_logs))?;
+            let mut initial_state = WorkflowCapture::default();
+            if mode == OutputMode::Jsonl {
+                initial_state.last_chip = Some((connection.clone(), confirmed.chip.clone()));
+            }
+            let state = Arc::new(Mutex::new(initial_state));
             let interaction = CliInteraction {
                 cli: cli.clone(),
                 mode,
@@ -600,19 +747,18 @@ pub fn flash(
                 target_connection: Some(connection.clone()),
                 configure_fresh: false,
             };
-            let logs = StreamLogs::new(mode, global.quiet, Some(state.clone()));
-            with_cmd(
-                cmd,
-                STM32Workflow::new().execute_flash_image(
-                    &file,
-                    &image,
-                    true,
-                    &ctx,
-                    &interaction,
-                    cancel,
-                    logs.stderr(),
-                ),
-            )?;
+            let logs = StreamLogs::new(mode, global.quiet, false, Some(state.clone()));
+            let flash_res = STM32Workflow::new().execute_flash_image(
+                &file,
+                &image,
+                true,
+                &ctx,
+                &interaction,
+                cancel,
+                logs.stderr(),
+            );
+            logs.flush();
+            with_cmd(cmd, flash_res).map_err(|f| attach_log_tail(f, mode, global.quiet, &logs))?;
             let snap = state.lock().unwrap_or_else(PoisonError::into_inner).clone();
             if mode == OutputMode::Human && !global.quiet {
                 println!(
@@ -621,25 +767,36 @@ pub fn flash(
                     confirmed.chip.id_label()
                 );
             }
-            Ok((
-                cmd,
-                json!({
-                    "file": file.display().to_string(),
-                    "connection": connection_json(&connection),
-                    "chip": chip_json(&confirmed.chip),
-                    "flashProgress": snap.progress.map(flash_progress_json),
-                    "applicationStarted": snap.application_started,
-                }),
-            ))
+            let serial_data = if let Some(mon) = pending_monitor {
+                Some(with_cmd(cmd, mon.finish(mode, cancel)).map_err(|failure| {
+                    let mut data = failure
+                        .partial_data
+                        .as_deref()
+                        .and_then(Value::as_object)
+                        .cloned()
+                        .unwrap_or_default();
+                    data.insert("flashed".into(), json!(true));
+                    data.insert("file".into(), json!(file.display().to_string()));
+                    failure.with_data(Value::Object(data))
+                })?)
+            } else {
+                None
+            };
+            let mut data = serde_json::Map::new();
+            data.insert("file".into(), json!(file.display().to_string()));
+            insert_flash_summary(&mut data, &connection, &confirmed.chip, &snap, mode);
+            insert_opt(&mut data, "serial", serial_data);
+            Ok((cmd, Value::Object(data)))
         }
         FlashAction::Reset { hw } => {
             let cmd = "flash.reset";
+            let options = with_cmd(cmd, flash_options(&hw))?;
             let cli = with_cmd(cmd, inst_cube(global))?;
             with_cmd(cmd, ensure_tools(&cli, false, true, cancel))?;
             let (connection, method) = with_cmd(cmd, resolve_flash_connection(&hw))?;
             let cfg = ProjectConfiguration {
                 flash: method,
-                flash_options: with_cmd(cmd, flash_options(&hw))?,
+                flash_options: options,
                 ..Default::default()
             };
             let ctx = WorkflowContext {
@@ -650,7 +807,7 @@ pub fn flash(
                 target_connection: Some(connection.clone()),
                 configure_fresh: false,
             };
-            let (result, _) = run_workflow(
+            let (result, snap) = run_workflow(
                 global,
                 &cli,
                 Some(connection.clone()),
@@ -661,7 +818,7 @@ pub fn flash(
                 cancel,
                 false,
             );
-            with_cmd(cmd, result)?;
+            with_cmd(cmd, result).map_err(|f| attach_snap_tail(f, &snap))?;
             if mode == OutputMode::Human && !global.quiet {
                 println!("{}", l10n::tr("cli.targetReset"));
             }
@@ -669,15 +826,16 @@ pub fn flash(
         }
         FlashAction::Erase { hw, confirm } => {
             let cmd = "flash.erase";
+            let options = with_cmd(cmd, flash_options(&hw))?;
             let cli = with_cmd(cmd, inst_cube(global))?;
             with_cmd(cmd, ensure_tools(&cli, false, true, cancel))?;
             let (connection, method) = with_cmd(cmd, resolve_flash_connection(&hw))?;
             let cfg = ProjectConfiguration {
                 flash: method,
-                flash_options: with_cmd(cmd, flash_options(&hw))?,
+                flash_options: options,
                 ..Default::default()
             };
-            let identify_logs = StreamLogs::new(mode, true, None);
+            let identify_logs = StreamLogs::new(mode, true, false, None);
             let confirmed = with_cmd(
                 cmd,
                 identify_and_confirm(
@@ -690,7 +848,8 @@ pub fn flash(
                     cancel,
                     identify_logs.stderr(),
                 ),
-            )?;
+            )
+            .map_err(|f| attach_log_tail(f, mode, true, &identify_logs))?;
             let ctx = WorkflowContext {
                 project: None,
                 configuration: cfg,
@@ -699,7 +858,7 @@ pub fn flash(
                 target_connection: Some(connection.clone()),
                 configure_fresh: false,
             };
-            let (result, _) = run_workflow(
+            let (result, snap) = run_workflow(
                 global,
                 &cli,
                 Some(connection.clone()),
@@ -710,29 +869,32 @@ pub fn flash(
                 cancel,
                 false,
             );
-            with_cmd(cmd, result)?;
+            with_cmd(cmd, result).map_err(|f| attach_snap_tail(f, &snap))?;
             if mode == OutputMode::Human && !global.quiet {
                 println!(
                     "{}",
                     l10n::tr_args("cli.flashErased", &[&confirmed.chip.id_label()])
                 );
             }
-            Ok((
-                cmd,
-                json!({
-                    "connection": connection_json(&connection),
-                    "chip": chip_json(&confirmed.chip),
-                }),
-            ))
+            let mut data = serde_json::Map::new();
+            data.insert("connection".into(), connection_json(&connection));
+            if mode != OutputMode::Jsonl {
+                data.insert(
+                    "chip".into(),
+                    chip_json(&confirmed.chip, connection_probe_sn(&connection)),
+                );
+            }
+            Ok((cmd, Value::Object(data)))
         }
         FlashAction::Dump { output, hw } => {
             let cmd = "flash.dump";
+            let options = with_cmd(cmd, flash_options(&hw))?;
             let cli = with_cmd(cmd, inst_cube(global))?;
             with_cmd(cmd, ensure_tools(&cli, false, true, cancel))?;
             let (connection, method) = with_cmd(cmd, resolve_flash_connection(&hw))?;
             let cfg = ProjectConfiguration {
                 flash: method,
-                flash_options: with_cmd(cmd, flash_options(&hw))?,
+                flash_options: options,
                 ..Default::default()
             };
             let ctx = WorkflowContext {
@@ -743,7 +905,7 @@ pub fn flash(
                 target_connection: Some(connection.clone()),
                 configure_fresh: false,
             };
-            let (result, _) = run_workflow(
+            let (result, snap) = run_workflow(
                 global,
                 &cli,
                 Some(connection.clone()),
@@ -754,7 +916,7 @@ pub fn flash(
                 cancel,
                 false,
             );
-            let outcome = with_cmd(cmd, result)?;
+            let outcome = with_cmd(cmd, result).map_err(|f| attach_snap_tail(f, &snap))?;
             match outcome {
                 WorkflowOutcome::FlashDumped { path, bytes } => {
                     if mode == OutputMode::Human && !global.quiet {
@@ -778,13 +940,17 @@ pub fn flash(
                 _ => Ok((cmd, Value::Null)),
             }
         }
-        FlashAction::OptionBytes { hw } => {
+        FlashAction::OptionBytes {
+            hw,
+            rdp_only,
+            verbose,
+        } => {
             let cmd = "flash.optionBytes";
+            let options = with_cmd(cmd, flash_options(&hw))?;
             let cli = with_cmd(cmd, inst_cube(global))?;
             with_cmd(cmd, ensure_tools(&cli, false, true, cancel))?;
             let (connection, _) = with_cmd(cmd, resolve_flash_connection(&hw))?;
-            let options = with_cmd(cmd, flash_options(&hw))?;
-            let logs = StreamLogs::new(mode, global.quiet, None);
+            let logs = StreamLogs::new(mode, global.quiet, false, None);
             let info = with_cmd(
                 cmd,
                 CubeProgrammer::new(cli).read_option_bytes(
@@ -793,7 +959,8 @@ pub fn flash(
                     cancel,
                     logs.stderr(),
                 ),
-            )?;
+            )
+            .map_err(|f| attach_log_tail(f, mode, global.quiet, &logs))?;
             if mode == OutputMode::Human {
                 print!("{}", info.raw_output);
             }
@@ -801,7 +968,7 @@ pub fn flash(
                 cmd,
                 json!({
                     "connection": connection_json(&connection),
-                    "optionBytes": option_bytes_json(&info),
+                    "optionBytes": option_bytes_json(&info, rdp_only, verbose),
                 }),
             ))
         }
@@ -818,7 +985,7 @@ pub fn cube(
     let cli = with_cmd(cmd, inst_cube(global))?;
     let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
     let timeout = global.timeout.map(Duration::from_secs);
-    let logs = StreamLogs::new(mode, global.quiet, None);
+    let logs = StreamLogs::new(mode, global.quiet, true, None);
     let result = with_cmd(
         cmd,
         cli.run_split(
@@ -830,11 +997,14 @@ pub fn cube(
             logs.stderr(),
         ),
     )?;
-    let data = json!({
-        "exitCode": result.status,
-        "stdout": result.output,
-        "stderr": result.error_output,
-    });
+    let data = passthrough_data(
+        None,
+        result.status,
+        &result.output,
+        &result.error_output,
+        mode,
+        global.quiet,
+    );
     if result.succeeded() {
         Ok((cmd, data))
     } else {
@@ -865,15 +1035,18 @@ pub fn exec(
     };
     let cli = with_cmd(cmd, inst_cube(global))?;
     let inherited: HashMap<String, String> = std::env::vars().collect();
-    let env_logs = StreamLogs::new(mode, true, None);
+    let env_logs = StreamLogs::new(mode, true, false, None);
     let mut env = inherited.clone();
-    env.extend(with_cmd(
-        cmd,
-        cli.terminal_environment(&inherited, cancel, env_logs.stderr()),
-    )?);
+    env.extend(
+        with_cmd(
+            cmd,
+            cli.terminal_environment(&inherited, cancel, env_logs.stderr()),
+        )
+        .map_err(|f| attach_log_tail(f, mode, true, &env_logs))?,
+    );
     let arg_refs: Vec<&str> = rest.iter().map(String::as_str).collect();
     let timeout = global.timeout.map(Duration::from_secs);
-    let logs = StreamLogs::new(mode, global.quiet, None);
+    let logs = StreamLogs::new(mode, global.quiet, true, None);
     let result = with_cmd(
         cmd,
         CommandRunner::new().run_split(
@@ -887,12 +1060,14 @@ pub fn exec(
             logs.stderr(),
         ),
     )?;
-    let data = json!({
-        "program": program,
-        "exitCode": result.status,
-        "stdout": result.output,
-        "stderr": result.error_output,
-    });
+    let data = passthrough_data(
+        Some(program),
+        result.status,
+        &result.output,
+        &result.error_output,
+        mode,
+        global.quiet,
+    );
     if result.succeeded() {
         Ok((cmd, data))
     } else {
@@ -905,6 +1080,31 @@ pub fn exec(
         .with_data(data)
         .with_exit(if result.status > 0 { result.status } else { 1 }))
     }
+}
+
+fn passthrough_data(
+    program: Option<&str>,
+    exit_code: i32,
+    stdout: &str,
+    stderr: &str,
+    mode: OutputMode,
+    quiet: bool,
+) -> Value {
+    let mut data = serde_json::Map::new();
+    if let Some(prog) = program {
+        data.insert("program".into(), json!(prog));
+    }
+    data.insert("exitCode".into(), json!(exit_code));
+    let include_streams = mode != OutputMode::Jsonl || quiet;
+    if include_streams {
+        if !stdout.is_empty() {
+            data.insert("stdout".into(), json!(stdout));
+        }
+        if !stderr.is_empty() {
+            data.insert("stderr".into(), json!(stderr));
+        }
+    }
+    Value::Object(data)
 }
 
 pub fn skill(action: SkillAction, mode: OutputMode) -> CmdResult {
@@ -955,6 +1155,28 @@ pub fn skill(action: SkillAction, mode: OutputMode) -> CmdResult {
                 }),
             ))
         }
+        SkillAction::Uninstall { target, dir } => {
+            let dest = match dir {
+                Some(path) => path,
+                None => with_cmd("skill.uninstall", skill_target_dir(target.to_core()))?,
+            };
+            let removed = with_cmd("skill.uninstall", uninstall_skill(&dest))?;
+            if mode == OutputMode::Human {
+                let key = if removed {
+                    "cli.skillUninstalled"
+                } else {
+                    "cli.skillNotInstalled"
+                };
+                println!("{}", l10n::tr_args(key, &[&dest.display().to_string()]));
+            }
+            Ok((
+                "skill.uninstall",
+                json!({
+                    "dir": dest.display().to_string(),
+                    "removed": removed,
+                }),
+            ))
+        }
     }
 }
 
@@ -977,7 +1199,12 @@ fn run_workflow(
         connection,
         state: state.clone(),
     };
-    let logs = StreamLogs::new(mode, quiet, capture_diagnostics.then(|| state.clone()));
+    let logs = StreamLogs::new(
+        mode,
+        quiet,
+        false,
+        capture_diagnostics.then(|| state.clone()),
+    );
     let workflow = if capture_diagnostics {
         STM32Workflow::with_builder(builder(global), Box::new(CubeProgrammer::new))
     } else {
@@ -985,7 +1212,13 @@ fn run_workflow(
     };
     let result = workflow.execute(action, ctx, &interaction, cancel, logs.stderr());
     logs.flush();
-    let snap = state.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let mut snap = state.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    if result.is_err()
+        && snap.diagnostics.is_empty()
+        && (mode == OutputMode::Json || (mode == OutputMode::Jsonl && quiet))
+    {
+        snap.log_tail = logs.tail();
+    }
     (result, snap)
 }
 
@@ -1019,7 +1252,7 @@ fn run_project_build(
     )
 }
 
-fn inst_cube(global: &GlobalArgs) -> Result<CubeCLI> {
+pub fn inst_cube(global: &GlobalArgs) -> Result<CubeCLI> {
     installation(global)
         .cli()?
         .ok_or_else(|| TekmorError::coded(ErrorCode::ToolMissing, "core.workflow.requireCube"))
@@ -1033,14 +1266,17 @@ fn resolve_project_dir(explicit: Option<&Path>) -> Result<PathBuf> {
     Ok(dunce::canonicalize(path)?)
 }
 
-fn flash_options(hw: &TargetArgs) -> Result<FlashOptions> {
+pub fn flash_options(hw: &TargetArgs) -> Result<FlashOptions> {
     if let Some(freq) = hw.swd_freq_khz
         && !FlashOptions::SWD_FREQUENCIES_KHZ.contains(&freq)
     {
+        let valid = FlashOptions::SWD_FREQUENCIES_KHZ
+            .map(|f| f.to_string())
+            .join(", ");
         return Err(TekmorError::coded_args(
             ErrorCode::InvalidArgs,
             "cli.invalidSwdFreq",
-            &[&freq.to_string()],
+            &[&freq.to_string(), &valid],
         ));
     }
     let opts = FlashOptions {
@@ -1074,7 +1310,12 @@ fn build_project_config(
     Ok(cfg)
 }
 
-fn ensure_tools(cli: &CubeCLI, build: bool, programmer: bool, cancel: &CancelToken) -> Result<()> {
+pub fn ensure_tools(
+    cli: &CubeCLI,
+    build: bool,
+    programmer: bool,
+    cancel: &CancelToken,
+) -> Result<()> {
     let status = cli.tool_status(cancel)?;
     if build && let Some(issue) = status.build_issue {
         return Err(TekmorError::coded_msg(
@@ -1091,15 +1332,151 @@ fn ensure_tools(cli: &CubeCLI, build: bool, programmer: bool, cancel: &CancelTok
     Ok(())
 }
 
+fn insert_project_selection(
+    data: &mut serde_json::Map<String, Value>,
+    snap: &WorkflowCapture,
+    mode: OutputMode,
+) {
+    if mode == OutputMode::Jsonl {
+        return;
+    }
+    if !snap.presets.is_empty() {
+        data.insert("presets".into(), json!(snap.presets));
+    }
+    insert_opt(
+        data,
+        "selectedPreset",
+        snap.selected_preset.as_ref().map(|p| json!(p)),
+    );
+    if !snap.targets.is_empty() {
+        data.insert("targets".into(), json!(snap.targets));
+    }
+    insert_opt(
+        data,
+        "selectedTarget",
+        snap.selected_target.as_ref().map(|t| json!(t)),
+    );
+}
+
+fn insert_diagnostics(
+    data: &mut serde_json::Map<String, Value>,
+    snap: &WorkflowCapture,
+    mode: OutputMode,
+) {
+    if mode != OutputMode::Jsonl && !snap.diagnostics.is_empty() {
+        data.insert("diagnostics".into(), json!(snap.diagnostics));
+    }
+    if snap.omitted_diagnostics > 0 {
+        data.insert("omittedDiagnostics".into(), json!(snap.omitted_diagnostics));
+    }
+    if !snap.log_tail.is_empty() {
+        data.insert("logTail".into(), json!(snap.log_tail));
+    }
+}
+
+fn attach_snap_tail(failure: CommandFailure, snap: &WorkflowCapture) -> CommandFailure {
+    if snap.log_tail.is_empty() {
+        return failure;
+    }
+    let mut obj = failure
+        .partial_data
+        .as_deref()
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    obj.entry("logTail").or_insert_with(|| json!(snap.log_tail));
+    failure.with_data(Value::Object(obj))
+}
+
+fn insert_flash_summary(
+    data: &mut serde_json::Map<String, Value>,
+    connection: &ChipConnection,
+    chip: &ChipInformation,
+    snap: &WorkflowCapture,
+    mode: OutputMode,
+) {
+    if mode != OutputMode::Jsonl {
+        data.insert("connection".into(), connection_json(connection));
+        data.insert(
+            "chip".into(),
+            chip_json(chip, connection_probe_sn(connection)),
+        );
+        insert_opt(
+            data,
+            "flashProgress",
+            snap.progress.map(flash_progress_json),
+        );
+    }
+    if let Some(usage) = snap.firmware_usage {
+        data.insert(
+            "usage".into(),
+            json!({
+                "flashBytes": usage.flash_bytes,
+                "flashCapacity": usage.flash_capacity,
+            }),
+        );
+    }
+    if snap.application_started {
+        data.insert("applicationStarted".into(), json!(true));
+    }
+}
+
+fn attach_log_tail(
+    failure: CommandFailure,
+    mode: OutputMode,
+    quiet: bool,
+    logs: &StreamLogs,
+) -> CommandFailure {
+    if mode != OutputMode::Json && !(mode == OutputMode::Jsonl && quiet) {
+        return failure;
+    }
+    if !matches!(
+        failure.error.code(),
+        ErrorCode::ToolFailed
+            | ErrorCode::FlashUnverified
+            | ErrorCode::ResetUnconfirmed
+            | ErrorCode::Timeout
+            | ErrorCode::Io
+    ) {
+        return failure;
+    }
+    let tail = logs.tail();
+    if tail.is_empty() {
+        return failure;
+    }
+    let mut obj = failure
+        .partial_data
+        .as_deref()
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let has_diagnostics = obj
+        .get("diagnostics")
+        .and_then(Value::as_array)
+        .is_some_and(|arr| !arr.is_empty());
+    let has_output =
+        obj.contains_key("logTail") || obj.contains_key("stdout") || obj.contains_key("stderr");
+    if has_diagnostics || has_output {
+        return failure;
+    }
+    obj.insert("logTail".into(), json!(tail));
+    failure.with_data(Value::Object(obj))
+}
+
 #[derive(Clone, Default)]
 struct WorkflowCapture {
     presets: Vec<String>,
     selected_preset: Option<String>,
     targets: Vec<String>,
     selected_target: Option<String>,
+    last_chip: Option<(ChipConnection, ChipInformation)>,
     progress: Option<FlashProgress>,
+    firmware_usage: Option<FirmwareUsage>,
     application_started: bool,
     diagnostics: Vec<DiagnosticJson>,
+    seen_diagnostics: HashSet<(String, usize, Option<usize>, String)>,
+    omitted_diagnostics: usize,
+    log_tail: String,
 }
 
 struct CliInteraction {
@@ -1136,45 +1513,54 @@ impl WorkflowInteraction for CliInteraction {
             WorkflowEvent::Presets { names, selected } => {
                 snap.presets.clone_from(&names);
                 snap.selected_preset.clone_from(&selected);
-                emit_event(
-                    self.mode,
-                    "presets",
-                    json!({ "names": names, "selected": selected }),
-                );
+                let mut payload = serde_json::Map::new();
+                payload.insert("names".into(), json!(names));
+                insert_opt(&mut payload, "selected", selected.map(|s| json!(s)));
+                emit_event(self.mode, "presets", Value::Object(payload));
             }
             WorkflowEvent::Targets { names, selected } => {
                 snap.targets.clone_from(&names);
                 snap.selected_target.clone_from(&selected);
-                emit_event(
-                    self.mode,
-                    "targets",
-                    json!({ "names": names, "selected": selected }),
-                );
+                let mut payload = serde_json::Map::new();
+                payload.insert("names".into(), json!(names));
+                insert_opt(&mut payload, "selected", selected.map(|s| json!(s)));
+                emit_event(self.mode, "targets", Value::Object(payload));
             }
             WorkflowEvent::BuiltArtifact { path, usage } => {
-                emit_event(
-                    self.mode,
-                    "artifact",
-                    json!({
-                        "path": path.display().to_string(),
-                        "flashBytes": usage.as_ref().map(|u| u.flash_bytes),
-                        "flashCapacity": usage.as_ref().map(|u| u.flash_capacity),
-                    }),
-                );
+                let mut payload = serde_json::Map::new();
+                payload.insert("path".into(), json!(path.display().to_string()));
+                if let Some(u) = usage {
+                    payload.insert("flashBytes".into(), json!(u.flash_bytes));
+                    payload.insert("flashCapacity".into(), json!(u.flash_capacity));
+                }
+                emit_event(self.mode, "artifact", Value::Object(payload));
             }
             WorkflowEvent::ChipRead(conn, chip) => {
-                emit_event(
-                    self.mode,
-                    "chip",
-                    json!({
-                        "connection": connection_json(&conn),
-                        "chip": chip_json(&chip),
-                    }),
-                );
+                let chip_val = *chip;
+                let unchanged = snap
+                    .last_chip
+                    .as_ref()
+                    .is_some_and(|(prev_conn, prev_chip)| {
+                        prev_conn == &conn && prev_chip.same_target(&chip_val)
+                    });
+                if !unchanged {
+                    emit_event(
+                        self.mode,
+                        "chip",
+                        json!({
+                            "connection": connection_json(&conn),
+                            "chip": chip_json(&chip_val, connection_probe_sn(&conn)),
+                        }),
+                    );
+                    snap.last_chip = Some((conn, chip_val));
+                }
             }
             WorkflowEvent::FlashProgress(progress) => {
                 snap.progress = Some(progress);
                 emit_event(self.mode, "progress", flash_progress_json(progress));
+            }
+            WorkflowEvent::FirmwareUsage(usage) => {
+                snap.firmware_usage = Some(usage);
             }
             WorkflowEvent::ApplicationStarted => {
                 snap.application_started = true;
@@ -1182,7 +1568,6 @@ impl WorkflowInteraction for CliInteraction {
             WorkflowEvent::ClearArtifact
             | WorkflowEvent::ToolsReady
             | WorkflowEvent::SelectedImage { .. }
-            | WorkflowEvent::FirmwareUsage(_)
             | WorkflowEvent::WriteEnded => {}
         }
     }
@@ -1193,21 +1578,45 @@ struct StreamLogs {
     stderr: ToolLog,
     stdout_buf: Arc<Mutex<String>>,
     stderr_buf: Arc<Mutex<String>>,
+    tail_buf: Arc<Mutex<String>>,
     mode: OutputMode,
     capture: Option<Arc<Mutex<WorkflowCapture>>>,
 }
 
 impl StreamLogs {
-    fn new(mode: OutputMode, quiet: bool, capture: Option<Arc<Mutex<WorkflowCapture>>>) -> Self {
+    fn new(
+        mode: OutputMode,
+        quiet: bool,
+        emit_stream: bool,
+        capture: Option<Arc<Mutex<WorkflowCapture>>>,
+    ) -> Self {
         let stdout_buf = Arc::new(Mutex::new(String::new()));
         let stderr_buf = Arc::new(Mutex::new(String::new()));
-        let stdout = make_stream_sink(mode, quiet, true, stdout_buf.clone(), capture.clone());
-        let stderr = make_stream_sink(mode, quiet, false, stderr_buf.clone(), capture.clone());
+        let tail_buf = Arc::new(Mutex::new(String::new()));
+        let stdout = make_stream_sink(
+            mode,
+            quiet,
+            true,
+            emit_stream,
+            stdout_buf.clone(),
+            tail_buf.clone(),
+            capture.clone(),
+        );
+        let stderr = make_stream_sink(
+            mode,
+            quiet,
+            false,
+            emit_stream,
+            stderr_buf.clone(),
+            tail_buf.clone(),
+            capture.clone(),
+        );
         Self {
             stdout,
             stderr,
             stdout_buf,
             stderr_buf,
+            tail_buf,
             mode,
             capture,
         }
@@ -1219,6 +1628,14 @@ impl StreamLogs {
 
     const fn stderr(&self) -> &ToolLog {
         &self.stderr
+    }
+
+    fn tail(&self) -> String {
+        self.tail_buf
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .trim()
+            .to_string()
     }
 
     fn flush(&self) {
@@ -1234,16 +1651,45 @@ impl StreamLogs {
     }
 }
 
+fn append_log_tail(tail: &mut String, chunk: &str) {
+    let plain = ChipInformation::plain_text(chunk);
+    if plain.is_empty() {
+        return;
+    }
+    tail.push_str(&plain);
+    if tail.len() > MAX_LOG_TAIL_BYTES {
+        let cut = tail.ceil_char_boundary(tail.len() - MAX_LOG_TAIL_BYTES);
+        tail.drain(..cut);
+    }
+    let line_count = tail.lines().count();
+    if line_count > MAX_LOG_TAIL_LINES {
+        let skip = line_count - MAX_LOG_TAIL_LINES;
+        if let Some((idx, _)) = tail.match_indices('\n').nth(skip - 1) {
+            tail.drain(..=idx);
+        }
+    }
+}
+
 fn make_stream_sink(
     mode: OutputMode,
     quiet: bool,
     is_stdout: bool,
+    emit_stream: bool,
     line_buf: Arc<Mutex<String>>,
+    tail_buf: Arc<Mutex<String>>,
     capture: Option<Arc<Mutex<WorkflowCapture>>>,
 ) -> ToolLog {
     Arc::new(move |chunk: &str| {
-        if mode == OutputMode::Jsonl {
-            emit_event(mode, "log", json!({ "text": chunk }));
+        if mode == OutputMode::Jsonl && !quiet {
+            let mut payload = serde_json::Map::new();
+            if emit_stream {
+                payload.insert(
+                    "stream".into(),
+                    json!(if is_stdout { "stdout" } else { "stderr" }),
+                );
+            }
+            payload.insert("text".into(), json!(chunk));
+            emit_event(mode, "log", Value::Object(payload));
         } else if mode == OutputMode::Human && (!quiet || is_stdout) {
             if is_stdout {
                 let mut out = std::io::stdout().lock();
@@ -1254,6 +1700,10 @@ fn make_stream_sink(
                 let _ = write!(err, "{chunk}");
                 let _ = err.flush();
             }
+        }
+        if mode == OutputMode::Json || (mode == OutputMode::Jsonl && quiet) {
+            let mut tail = tail_buf.lock().unwrap_or_else(PoisonError::into_inner);
+            append_log_tail(&mut tail, chunk);
         }
         if let Some(ref state) = capture {
             let completed_lines = {
@@ -1273,30 +1723,141 @@ fn make_stream_sink(
     })
 }
 
+fn is_secondary_diagnostic(plain: &str) -> bool {
+    let trimmed = plain.trim();
+    trimmed.starts_with("In file included from ")
+        || trimmed.starts_with("from ")
+        || trimmed.starts_with("note:")
+        || trimmed.contains(": note:")
+}
+
 fn emit_diagnostic_line(mode: OutputMode, raw_line: &str, state: &Arc<Mutex<WorkflowCapture>>) {
     let plain = ChipInformation::plain_text(raw_line);
-    if let Some(loc) = BuildDiagnosticLocation::parse(&plain) {
-        let diag = DiagnosticJson::from_location(loc, &plain);
-        emit_event(
-            mode,
-            "diagnostic",
-            json!({
-                "path": diag.path,
-                "line": diag.line,
-                "column": diag.column,
-                "raw": diag.raw,
-            }),
-        );
-        state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .diagnostics
-            .push(diag);
+    if is_secondary_diagnostic(&plain) {
+        return;
     }
+    let Some(loc) = BuildDiagnosticLocation::parse(&plain) else {
+        return;
+    };
+    let diag = DiagnosticJson::from_location(loc, &plain);
+    let key = (
+        diag.path.clone(),
+        diag.line,
+        diag.column,
+        diag.message.clone(),
+    );
+    let mut snap = state.lock().unwrap_or_else(PoisonError::into_inner);
+    if !snap.seen_diagnostics.insert(key) {
+        return;
+    }
+    if snap.diagnostics.len() >= MAX_DIAGNOSTICS {
+        snap.omitted_diagnostics += 1;
+        return;
+    }
+    let mut payload = serde_json::Map::new();
+    payload.insert("path".into(), json!(diag.path));
+    payload.insert("line".into(), json!(diag.line));
+    insert_opt(&mut payload, "column", diag.column.map(|c| json!(c)));
+    payload.insert("message".into(), json!(diag.message));
+    emit_event(mode, "diagnostic", Value::Object(payload));
+    snap.diagnostics.push(diag);
 }
 
 fn sorted_entries(map: &HashMap<String, String>) -> Vec<(&String, &String)> {
     let mut entries: Vec<_> = map.iter().collect();
     entries.sort_by_key(|(k, _)| *k);
     entries
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tekmor_core::cube_cli::{OptionByteEntry, OptionBytesInfo, RdpLevel};
+
+    #[test]
+    fn diagnostics_filter_secondary_strip_prefix_dedup_and_cap() {
+        let state = Arc::new(Mutex::new(WorkflowCapture::default()));
+        emit_diagnostic_line(
+            OutputMode::Json,
+            "In file included from main.c:1:\n",
+            &state,
+        );
+        emit_diagnostic_line(
+            OutputMode::Json,
+            "src/app.c:12:5: note: declared here\n",
+            &state,
+        );
+        emit_diagnostic_line(OutputMode::Json, "src/app.c:20:3: error: boom\n", &state);
+        emit_diagnostic_line(OutputMode::Json, "src/app.c:20:3: error: boom\n", &state);
+        for i in 1..=30 {
+            emit_diagnostic_line(
+                OutputMode::Json,
+                &format!("src/f{i}.c:{i}:1: warning: w{i}\n"),
+                &state,
+            );
+        }
+        let snap = state.lock().unwrap();
+        assert_eq!(snap.diagnostics.len(), MAX_DIAGNOSTICS);
+        assert_eq!(snap.omitted_diagnostics, 6);
+        assert_eq!(snap.diagnostics[0].path, "src/app.c");
+        assert_eq!(snap.diagnostics[0].line, 20);
+        assert_eq!(snap.diagnostics[0].column, Some(3));
+        assert_eq!(snap.diagnostics[0].message, "error: boom");
+    }
+
+    #[test]
+    fn log_tail_bounds_lines_and_strips_ansi() {
+        let mut tail = String::new();
+        for i in 0..50 {
+            append_log_tail(&mut tail, &format!("\x1b[31mline-{i}\x1b[0m\n"));
+        }
+        assert!(tail.lines().count() <= MAX_LOG_TAIL_LINES);
+        assert!(!tail.contains("\x1b["));
+        assert!(tail.contains("line-49"));
+        assert!(!tail.contains("line-0\n"));
+
+        let big = format!("{}\n", "x".repeat(MAX_LOG_TAIL_BYTES * 2));
+        append_log_tail(&mut tail, &big);
+        assert!(tail.len() <= MAX_LOG_TAIL_BYTES);
+    }
+
+    #[test]
+    fn compact_chip_and_option_bytes_omit_redundant_fields() {
+        let chip = ChipInformation {
+            id: 0x410,
+            name: Some("STM32F103".into()),
+            flash_bytes: Some(64 * 1024),
+            revision: None,
+            bootloader: None,
+            voltage: None,
+            probe_serial_number: Some("SN1".into()),
+        };
+        let compact = chip_json(&chip, Some("SN1"));
+        assert_eq!(compact["id"], "0x410");
+        assert_eq!(compact["flashKiB"], 64);
+        assert!(compact.get("idValue").is_none());
+        assert!(compact.get("flashBytes").is_none());
+        assert!(compact.get("revision").is_none());
+        assert!(compact.get("probeSerialNumber").is_none());
+
+        let ob = OptionBytesInfo {
+            rdp_level: RdpLevel::Level1,
+            rdp_value: Some("0xBB".into()),
+            raw_output: String::new(),
+            entries: vec![OptionByteEntry {
+                name: "RDP".into(),
+                value: "0xBB".into(),
+                description: Some("Read protection".into()),
+            }],
+        };
+        let rdp_only = option_bytes_json(&ob, true, false);
+        assert_eq!(rdp_only["rdpLevel"], "level1");
+        assert!(rdp_only.get("isReadProtected").is_none());
+        assert!(rdp_only.get("entries").is_none());
+
+        let normal = option_bytes_json(&ob, false, false);
+        assert!(normal["entries"][0].get("description").is_none());
+        let verbose = option_bytes_json(&ob, false, true);
+        assert_eq!(verbose["entries"][0]["description"], "Read protection");
+    }
 }

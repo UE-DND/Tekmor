@@ -96,29 +96,80 @@ pub const fn exit_code_for(code: ErrorCode) -> i32 {
 pub struct DiagnosticJson {
     pub path: String,
     pub line: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub column: Option<usize>,
-    pub raw: String,
+    pub message: String,
 }
 
 impl DiagnosticJson {
     #[must_use]
     pub fn from_location(loc: BuildDiagnosticLocation, raw: &str) -> Self {
+        let trimmed = raw.trim();
+        let message = strip_diagnostic_prefix(trimmed, &loc);
         Self {
             path: loc.path,
             line: loc.line,
             column: loc.column,
-            raw: raw.trim().to_string(),
+            message,
         }
     }
 }
 
-/// Emits one schema v1 JSON line to stdout in `--jsonl` mode.
+fn strip_diagnostic_prefix(trimmed: &str, loc: &BuildDiagnosticLocation) -> String {
+    let Some(rest) = trimmed.strip_prefix(&loc.path) else {
+        return trimmed.to_string();
+    };
+    let Some(rest) = rest.strip_prefix(':') else {
+        return trimmed.to_string();
+    };
+    let line_str = loc.line.to_string();
+    let Some(rest) = rest.strip_prefix(&line_str) else {
+        return trimmed.to_string();
+    };
+    let rest = loc.column.map_or(rest, |col| {
+        rest.strip_prefix(':')
+            .and_then(|s| s.strip_prefix(&col.to_string()))
+            .unwrap_or(rest)
+    });
+    let stripped = rest
+        .strip_prefix(':')
+        .map_or(rest, str::trim_start)
+        .trim_start();
+    if stripped.is_empty() {
+        trimmed.to_string()
+    } else {
+        stripped.to_string()
+    }
+}
+
+/// Inserts `value` into `map` only when `Some`.
+pub fn insert_opt(map: &mut serde_json::Map<String, Value>, key: &str, value: Option<Value>) {
+    if let Some(v) = value {
+        map.insert(key.into(), v);
+    }
+}
+
+/// Inserts `value` into `map` only when it is a non-empty string.
+pub fn insert_non_empty_str(
+    map: &mut serde_json::Map<String, Value>,
+    key: &str,
+    value: Option<&str>,
+) {
+    if let Some(v) = value
+        && !v.is_empty()
+    {
+        map.insert(key.into(), json!(v));
+    }
+}
+
+/// Emits one schema v1 JSON event line to stdout in `--jsonl` mode.
+///
+/// Intermediate events omit `schemaVersion`; the terminal `result` event carries it.
 pub fn emit_event(mode: OutputMode, event: &str, payload: Value) {
     if mode != OutputMode::Jsonl {
         return;
     }
     let mut obj = serde_json::Map::new();
-    obj.insert("schemaVersion".into(), json!(SCHEMA_VERSION));
     obj.insert("event".into(), json!(event));
     if let Value::Object(extra) = payload {
         obj.extend(extra);
@@ -136,7 +187,6 @@ pub fn emit_success(mode: OutputMode, command: &str, data: &Value) {
                 "ok": true,
                 "command": command,
                 "data": data,
-                "error": Value::Null,
             }));
         }
         OutputMode::Human => {}
@@ -145,31 +195,21 @@ pub fn emit_success(mode: OutputMode, command: &str, data: &Value) {
 
 pub fn emit_failure(mode: OutputMode, failure: &CommandFailure) {
     let err_json = error_json(&failure.error);
-    let data = failure
-        .partial_data
-        .as_deref()
-        .cloned()
-        .unwrap_or(Value::Null);
+    let mut obj = serde_json::Map::new();
+    obj.insert("schemaVersion".into(), json!(SCHEMA_VERSION));
+    if mode == OutputMode::Jsonl {
+        obj.insert("event".into(), json!("result"));
+    }
+    obj.insert("ok".into(), json!(false));
+    obj.insert("command".into(), json!(failure.command));
+    if let Some(ref data) = failure.partial_data
+        && !data.is_null()
+    {
+        obj.insert("data".into(), (**data).clone());
+    }
+    obj.insert("error".into(), err_json);
     match mode {
-        OutputMode::Json => {
-            write_json_line(&json!({
-                "schemaVersion": SCHEMA_VERSION,
-                "ok": false,
-                "command": failure.command,
-                "data": data,
-                "error": err_json,
-            }));
-        }
-        OutputMode::Jsonl => {
-            write_json_line(&json!({
-                "schemaVersion": SCHEMA_VERSION,
-                "event": "result",
-                "ok": false,
-                "command": failure.command,
-                "data": data,
-                "error": err_json,
-            }));
-        }
+        OutputMode::Json | OutputMode::Jsonl => write_json_line(&Value::Object(obj)),
         OutputMode::Human => {
             let _ = writeln!(std::io::stderr(), "{}", failure.error);
         }
@@ -183,17 +223,20 @@ pub fn success_envelope(command: &str, data: &Value) -> Value {
         "ok": true,
         "command": command,
         "data": data,
-        "error": Value::Null,
     })
 }
 
 #[must_use]
 pub fn error_json(err: &TekmorError) -> Value {
-    json!({
-        "code": err.code().as_str(),
-        "message": err.to_string(),
-        "flashProgress": err.flash_progress().map(flash_progress_json),
-    })
+    let mut obj = serde_json::Map::new();
+    obj.insert("code".into(), json!(err.code().as_str()));
+    obj.insert("message".into(), json!(err.to_string()));
+    insert_opt(
+        &mut obj,
+        "flashProgress",
+        err.flash_progress().map(flash_progress_json),
+    );
+    Value::Object(obj)
 }
 
 fn write_json_line(value: &Value) {
@@ -239,36 +282,76 @@ pub fn stage_name(stage: &WorkflowStage) -> String {
 
 #[must_use]
 pub fn serial_device_json(dev: &SerialDevice) -> Value {
-    json!({
-        "id": dev.id,
-        "label": dev.label,
-        "isUsb": dev.is_usb,
-        "productName": dev.product_name,
-        "usbIdentity": dev.usb_identity.as_ref().map(|u| json!({
-            "vendorId": format!("0x{:04X}", u.vendor_id),
-            "productId": format!("0x{:04X}", u.product_id),
-            "serialNumber": u.serial_number,
-            "interfaceNumber": u.interface_number,
-        })),
-    })
+    let mut obj = serde_json::Map::new();
+    obj.insert("id".into(), json!(dev.id));
+    if dev.label != dev.id {
+        obj.insert("label".into(), json!(dev.label));
+    }
+    if dev.is_usb {
+        obj.insert("isUsb".into(), json!(true));
+    }
+    insert_non_empty_str(&mut obj, "productName", dev.product_name.as_deref());
+    if let Some(ref u) = dev.usb_identity {
+        let mut usb = serde_json::Map::new();
+        usb.insert("vendorId".into(), json!(format!("0x{:04X}", u.vendor_id)));
+        usb.insert("productId".into(), json!(format!("0x{:04X}", u.product_id)));
+        usb.insert("serialNumber".into(), json!(u.serial_number));
+        insert_opt(
+            &mut usb,
+            "interfaceNumber",
+            u.interface_number.map(|n| json!(n)),
+        );
+        obj.insert("usbIdentity".into(), Value::Object(usb));
+    }
+    Value::Object(obj)
 }
 
 #[must_use]
 pub fn probe_json(probe: &STLinkProbe) -> Value {
-    json!({
-        "id": probe.id,
-        "label": probe.label,
-        "serialNumber": probe.serial_number,
-    })
+    let mut obj = serde_json::Map::new();
+    obj.insert("label".into(), json!(probe.label));
+    insert_non_empty_str(&mut obj, "serialNumber", probe.serial_number.as_deref());
+    Value::Object(obj)
 }
 
 #[must_use]
 pub fn dfu_json(dev: &DFUDevice) -> Value {
-    json!({
-        "id": dev.id,
-        "label": dev.label,
-        "serialNumber": dev.serial_number,
-    })
+    let mut obj = serde_json::Map::new();
+    obj.insert("label".into(), json!(dev.label));
+    insert_non_empty_str(&mut obj, "serialNumber", dev.serial_number.as_deref());
+    Value::Object(obj)
+}
+
+#[must_use]
+pub fn devices_json(probes: &[STLinkProbe], dfu: &[DFUDevice], serial: &[SerialDevice]) -> Value {
+    let mut obj = serde_json::Map::new();
+    if !probes.is_empty() {
+        obj.insert(
+            "swd".into(),
+            json!(probes.iter().map(probe_json).collect::<Vec<_>>()),
+        );
+    }
+    if !dfu.is_empty() {
+        obj.insert(
+            "dfu".into(),
+            json!(dfu.iter().map(dfu_json).collect::<Vec<_>>()),
+        );
+    }
+    if !serial.is_empty() {
+        obj.insert(
+            "serial".into(),
+            json!(serial.iter().map(serial_device_json).collect::<Vec<_>>()),
+        );
+    }
+    Value::Object(obj)
+}
+
+#[must_use]
+pub fn connection_probe_sn(conn: &ChipConnection) -> Option<&str> {
+    match conn {
+        ChipConnection::Swd(probe) => probe.serial_number.as_deref(),
+        ChipConnection::Dfu(_) | ChipConnection::Uart(_) => None,
+    }
 }
 
 #[must_use]
@@ -290,22 +373,30 @@ pub fn connection_json(conn: &ChipConnection) -> Value {
 }
 
 #[must_use]
-pub fn chip_json(chip: &ChipInformation) -> Value {
-    json!({
-        "id": chip.id_label(),
-        "idValue": chip.id,
-        "name": chip.name,
-        "flashBytes": chip.flash_bytes,
-        "flashKiB": chip.flash_bytes.map(|b| b / 1024),
-        "revision": chip.revision,
-        "bootloader": chip.bootloader,
-        "voltage": chip.voltage,
-        "probeSerialNumber": chip.probe_serial_number,
-    })
+pub fn chip_json(chip: &ChipInformation, omit_probe_sn: Option<&str>) -> Value {
+    let mut obj = serde_json::Map::new();
+    obj.insert("id".into(), json!(chip.id_label()));
+    insert_non_empty_str(&mut obj, "name", chip.name.as_deref());
+    if let Some(bytes) = chip.flash_bytes {
+        if bytes.is_multiple_of(1024) {
+            obj.insert("flashKiB".into(), json!(bytes / 1024));
+        } else {
+            obj.insert("flashBytes".into(), json!(bytes));
+        }
+    }
+    insert_non_empty_str(&mut obj, "revision", chip.revision.as_deref());
+    insert_non_empty_str(&mut obj, "bootloader", chip.bootloader.as_deref());
+    insert_non_empty_str(&mut obj, "voltage", chip.voltage.as_deref());
+    if let Some(ref sn) = chip.probe_serial_number
+        && omit_probe_sn != Some(sn.as_str())
+    {
+        obj.insert("probeSerialNumber".into(), json!(sn));
+    }
+    Value::Object(obj)
 }
 
 #[must_use]
-pub fn option_bytes_json(info: &OptionBytesInfo) -> Value {
+pub fn option_bytes_json(info: &OptionBytesInfo, rdp_only: bool, verbose: bool) -> Value {
     let rdp_level = match info.rdp_level {
         RdpLevel::Level0 => "level0",
         RdpLevel::LevelHalf => "level0.5",
@@ -313,46 +404,110 @@ pub fn option_bytes_json(info: &OptionBytesInfo) -> Value {
         RdpLevel::Level2 => "level2",
         RdpLevel::Unknown => "unknown",
     };
-    let entries: Vec<Value> = info
-        .entries
-        .iter()
-        .map(|e| {
-            json!({
-                "name": e.name,
-                "value": e.value,
-                "description": e.description,
+    let mut obj = serde_json::Map::new();
+    obj.insert("rdpLevel".into(), json!(rdp_level));
+    insert_non_empty_str(&mut obj, "rdpValue", info.rdp_value.as_deref());
+    if !rdp_only && !info.entries.is_empty() {
+        let entries: Vec<Value> = info
+            .entries
+            .iter()
+            .map(|e| {
+                let mut entry = serde_json::Map::new();
+                entry.insert("name".into(), json!(e.name));
+                entry.insert("value".into(), json!(e.value));
+                if verbose {
+                    insert_non_empty_str(&mut entry, "description", e.description.as_deref());
+                }
+                Value::Object(entry)
             })
-        })
-        .collect();
-    json!({
-        "rdpLevel": rdp_level,
-        "rdpValue": info.rdp_value,
-        "isReadProtected": info.is_read_protected(),
-        "entries": entries,
-    })
+            .collect();
+        obj.insert("entries".into(), Value::Array(entries));
+    }
+    Value::Object(obj)
 }
 
 #[must_use]
 pub fn bundle_json(bundle: &CubeBundle) -> Value {
-    json!({
-        "name": bundle.name,
-        "version": bundle.version,
-        "platform": bundle.platform,
-        "path": bundle.path.as_ref().map(|p| p.display().to_string()),
-        "installed": bundle.installed,
-    })
+    let mut obj = serde_json::Map::new();
+    obj.insert("name".into(), json!(bundle.name));
+    if !bundle.version.is_empty() {
+        obj.insert("version".into(), json!(bundle.version));
+    }
+    obj.insert("platform".into(), json!(bundle.platform));
+    insert_opt(
+        &mut obj,
+        "path",
+        bundle.path.as_ref().map(|p| json!(p.display().to_string())),
+    );
+    obj.insert("installed".into(), json!(bundle.installed));
+    Value::Object(obj)
 }
 
 #[must_use]
-pub fn tool_status_json(status: &CubeToolStatus) -> Value {
-    json!({
-        "buildReady": status.build_issue.is_none(),
-        "programmerReady": status.programmer_issue.is_none(),
-        "buildIssue": status.build_issue,
-        "programmerIssue": status.programmer_issue,
-        "buildBundles": status.build_bundles.iter().map(bundle_json).collect::<Vec<_>>(),
-        "programmerBundles": status.programmer_bundles.iter().map(bundle_json).collect::<Vec<_>>(),
-        "previousBundles": status.previous_bundles.iter().map(bundle_json).collect::<Vec<_>>(),
-        "obsoleteBundles": status.obsolete_bundles.iter().map(bundle_json).collect::<Vec<_>>(),
-    })
+pub fn tool_status_json(status: &CubeToolStatus, verbose: bool) -> Value {
+    let mut obj = serde_json::Map::new();
+    obj.insert("buildReady".into(), json!(status.build_issue.is_none()));
+    obj.insert(
+        "programmerReady".into(),
+        json!(status.programmer_issue.is_none()),
+    );
+    insert_non_empty_str(&mut obj, "buildIssue", status.build_issue.as_deref());
+    insert_non_empty_str(
+        &mut obj,
+        "programmerIssue",
+        status.programmer_issue.as_deref(),
+    );
+    if verbose {
+        if !status.build_bundles.is_empty() {
+            obj.insert(
+                "buildBundles".into(),
+                json!(
+                    status
+                        .build_bundles
+                        .iter()
+                        .map(bundle_json)
+                        .collect::<Vec<_>>()
+                ),
+            );
+        }
+        if !status.programmer_bundles.is_empty() {
+            obj.insert(
+                "programmerBundles".into(),
+                json!(
+                    status
+                        .programmer_bundles
+                        .iter()
+                        .map(bundle_json)
+                        .collect::<Vec<_>>()
+                ),
+            );
+        }
+        if !status.previous_bundles.is_empty() {
+            obj.insert(
+                "previousBundles".into(),
+                json!(
+                    status
+                        .previous_bundles
+                        .iter()
+                        .map(bundle_json)
+                        .collect::<Vec<_>>()
+                ),
+            );
+        }
+        if !status.obsolete_bundles.is_empty() {
+            obj.insert(
+                "obsoleteBundles".into(),
+                json!(
+                    status
+                        .obsolete_bundles
+                        .iter()
+                        .map(bundle_json)
+                        .collect::<Vec<_>>()
+                ),
+            );
+        }
+    } else if !status.obsolete_bundles.is_empty() {
+        obj.insert("obsoleteCount".into(), json!(status.obsolete_bundles.len()));
+    }
+    Value::Object(obj)
 }

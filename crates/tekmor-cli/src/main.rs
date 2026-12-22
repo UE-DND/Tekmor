@@ -123,7 +123,8 @@ fn main() -> ExitCode {
         && matches!(
             cli.command,
             Some(
-                Command::Tools { .. }
+                Command::Status { .. }
+                    | Command::Tools { .. }
                     | Command::Project { .. }
                     | Command::Flash { .. }
                     | Command::Serial { .. }
@@ -150,15 +151,25 @@ fn main() -> ExitCode {
     } else {
         match cli.command {
             None => commands::version(&cli.global, mode),
+            Some(Command::Status {
+                project,
+                kind,
+                verbose,
+            }) => commands::status(
+                project.as_deref(),
+                kind,
+                verbose,
+                &cli.global,
+                mode,
+                &cancel,
+            ),
             Some(Command::Devices { action }) => commands::devices(action, mode),
             Some(Command::Tools { action }) => commands::tools(action, &cli.global, mode, &cancel),
             Some(Command::Project { action }) => {
                 commands::project(action, &cli.global, mode, &cancel)
             }
             Some(Command::Flash { action }) => commands::flash(action, &cli.global, mode, &cancel),
-            Some(Command::Serial { action }) => {
-                serial::run(action, mode, cli.global.quiet, &cancel)
-            }
+            Some(Command::Serial { action }) => serial::run(action, &cli.global, mode, &cancel),
             Some(Command::Cube { args }) => commands::cube(&args, &cli.global, mode, &cancel),
             Some(Command::Exec { args }) => commands::exec(&args, &cli.global, mode, &cancel),
             Some(Command::Skill { action }) => commands::skill(action, mode),

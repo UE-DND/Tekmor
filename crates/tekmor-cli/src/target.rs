@@ -1,12 +1,15 @@
 use crate::args::{ConfirmArgs, TargetArgs};
-use crate::output::{CommandFailure, OutputMode, chip_json, connection_json, emit_event};
+use crate::output::{
+    CommandFailure, OutputMode, chip_json, connection_json, connection_probe_sn, dfu_json,
+    emit_event, probe_json,
+};
 use crate::serial::select_serial_from_list;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::io::{IsTerminal, Write};
 use tekmor_core::cli_support::read_line_cancellable;
 use tekmor_core::command_runner::{CancelToken, ToolLog};
 use tekmor_core::cube_cli::{ChipConnection, ChipInformation, CubeCLI, CubeProgrammer};
-use tekmor_core::error::{ErrorCode, Result, TekmorError};
+use tekmor_core::error::{ErrorCode, TekmorError};
 use tekmor_core::hardware::{DFUDevice, DeviceDiscovery, STLinkProbe, SerialDevice};
 use tekmor_core::l10n;
 use tekmor_core::project::{FlashMethod, FlashOptions};
@@ -55,7 +58,9 @@ pub fn evaluate_confirmation(
     }
 }
 
-pub fn resolve_flash_connection(hw: &TargetArgs) -> Result<(ChipConnection, FlashMethod)> {
+pub fn resolve_flash_connection(
+    hw: &TargetArgs,
+) -> std::result::Result<(ChipConnection, FlashMethod), CommandFailure> {
     let probes = DeviceDiscovery::probes()?;
     let dfu = DeviceDiscovery::dfu_devices()?;
     let serial = DeviceDiscovery::serial()?;
@@ -67,7 +72,7 @@ pub fn select_flash_connection_from_inventory(
     serial: &[SerialDevice],
     probes: &[STLinkProbe],
     dfu: &[DFUDevice],
-) -> Result<(ChipConnection, FlashMethod)> {
+) -> std::result::Result<(ChipConnection, FlashMethod), CommandFailure> {
     let method = hw.method.map_or_else(
         || {
             if hw.probe_sn.is_some() {
@@ -92,6 +97,7 @@ pub fn select_flash_connection_from_inventory(
             hw.probe_sn.as_deref(),
             probes,
             |p| p.serial_number.as_deref(),
+            probe_json,
             "cli.kind.swd",
             "--probe-sn",
         )?),
@@ -99,6 +105,7 @@ pub fn select_flash_connection_from_inventory(
             hw.dfu_sn.as_deref(),
             dfu,
             |d| d.serial_number.as_deref(),
+            dfu_json,
             "cli.kind.dfu",
             "--dfu-sn",
         )?),
@@ -115,10 +122,16 @@ fn select_by_serial<T: Clone>(
     sn: Option<&str>,
     items: &[T],
     serial_of: impl Fn(&T) -> Option<&str>,
+    to_json: impl Fn(&T) -> Value,
     kind_key: &str,
     hint_flag: &str,
-) -> Result<T> {
+) -> std::result::Result<T, CommandFailure> {
     let kind = l10n::tr(kind_key);
+    let candidates = |matches: &[&T]| {
+        json!({
+            "candidates": matches.iter().map(|item| to_json(item)).collect::<Vec<_>>()
+        })
+    };
     if let Some(expected) = sn {
         let matched: Vec<&T> = items
             .iter()
@@ -126,30 +139,34 @@ fn select_by_serial<T: Clone>(
             .collect();
         return match matched.as_slice() {
             [one] => Ok((*one).clone()),
-            [] => Err(TekmorError::coded_args(
+            [] => Err(CommandFailure::from_error(TekmorError::coded_args(
                 ErrorCode::DeviceNotFound,
                 "cli.deviceNotFound",
                 &[&kind],
-            )),
-            _ => Err(TekmorError::coded_args(
+            ))),
+            many => Err(CommandFailure::from_error(TekmorError::coded_args(
                 ErrorCode::DeviceAmbiguous,
                 "cli.deviceAmbiguous",
                 &[&kind, hint_flag],
-            )),
+            ))
+            .with_data(candidates(many))),
         };
     }
     match items {
         [one] => Ok(one.clone()),
-        [] => Err(TekmorError::coded_args(
+        [] => Err(CommandFailure::from_error(TekmorError::coded_args(
             ErrorCode::DeviceNotFound,
             "cli.deviceNotFound",
             &[&kind],
-        )),
-        _ => Err(TekmorError::coded_args(
+        ))),
+        many => Err(CommandFailure::from_error(TekmorError::coded_args(
             ErrorCode::DeviceAmbiguous,
             "cli.deviceAmbiguous",
             &[&kind, hint_flag],
-        )),
+        ))
+        .with_data(json!({
+            "candidates": many.iter().map(to_json).collect::<Vec<_>>()
+        }))),
     }
 }
 
@@ -171,26 +188,35 @@ pub fn identify_and_confirm(
         "chip",
         json!({
             "connection": connection_json(connection),
-            "chip": chip_json(&chip),
+            "chip": chip_json(&chip, connection_probe_sn(connection)),
         }),
     );
 
     let can_prompt = mode == OutputMode::Human
         && std::io::stdin().is_terminal()
         && std::io::stderr().is_terminal();
+    let chip_payload = || {
+        json!({
+            "connection": connection_json(connection),
+            "chip": chip_json(&chip, connection_probe_sn(connection)),
+        })
+    };
     match evaluate_confirmation(&chip, confirm, can_prompt) {
         ConfirmationDecision::Confirmed => Ok(ConfirmedTarget {
             connection: connection.clone(),
             chip,
         }),
-        ConfirmationDecision::Mismatch => Err(CommandFailure::from_error(TekmorError::coded(
-            ErrorCode::TargetChanged,
-            "cli.chipMismatch",
-        ))
-        .with_data(json!({
-            "connection": connection_json(connection),
-            "chip": chip_json(&chip),
-        }))),
+        ConfirmationDecision::Mismatch => {
+            let failure = CommandFailure::from_error(TekmorError::coded(
+                ErrorCode::TargetChanged,
+                "cli.chipMismatch",
+            ));
+            Err(if mode == OutputMode::Jsonl {
+                failure
+            } else {
+                failure.with_data(chip_payload())
+            })
+        }
         ConfirmationDecision::NeedsPrompt => {
             let prompt = l10n::tr_args(
                 "cli.confirmPrompt",
@@ -212,15 +238,16 @@ pub fn identify_and_confirm(
             }
         }
         ConfirmationDecision::NeedsFlag => {
-            Err(CommandFailure::from_error(TekmorError::coded_args(
+            let failure = CommandFailure::from_error(TekmorError::coded_args(
                 ErrorCode::ConfirmRequired,
                 "cli.confirmRequired",
                 &[op_label, chip.title(), &chip.details(), &chip.id_label()],
-            ))
-            .with_data(json!({
-                "connection": connection_json(connection),
-                "chip": chip_json(&chip),
-            })))
+            ));
+            Err(if mode == OutputMode::Jsonl {
+                failure
+            } else {
+                failure.with_data(chip_payload())
+            })
         }
     }
 }
@@ -277,7 +304,14 @@ mod tests {
             &[],
         )
         .unwrap_err();
-        assert_eq!(err.code(), ErrorCode::DeviceAmbiguous);
+        assert_eq!(err.error.code(), ErrorCode::DeviceAmbiguous);
+        assert_eq!(
+            err.partial_data.unwrap()["candidates"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
 
         let args = TargetArgs {
             probe_sn: Some("BBB".into()),
@@ -309,7 +343,14 @@ mod tests {
 
         let amb =
             select_serial_from_list(None, None, &[builtin, u1.clone(), u2.clone()]).unwrap_err();
-        assert_eq!(amb.code(), ErrorCode::DeviceAmbiguous);
+        assert_eq!(amb.error.code(), ErrorCode::DeviceAmbiguous);
+        assert_eq!(
+            amb.partial_data.unwrap()["candidates"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
 
         let by_sn = select_serial_from_list(None, Some("SN2"), &[u1, u2]).unwrap();
         assert_eq!(by_sn.id, "/dev/cu.usb2");

@@ -89,6 +89,18 @@ impl LangArg {
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
+    /// Report version, toolchain readiness, connected devices, and optional project presets.
+    Status {
+        /// Optional project directory for reading configure presets without running `CMake`.
+        #[arg(long, value_name = "DIR")]
+        project: Option<PathBuf>,
+        /// Device categories to include.
+        #[arg(long, value_enum, default_value_t = DeviceKind::All)]
+        kind: DeviceKind,
+        /// Include full managed toolchain bundle entries.
+        #[arg(long)]
+        verbose: bool,
+    },
     /// List connected serial ports, ST-LINK probes, and USB DFU devices.
     Devices {
         #[command(subcommand)]
@@ -154,9 +166,17 @@ pub enum DeviceKind {
 #[derive(Subcommand, Copy, Clone, Debug)]
 pub enum ToolsAction {
     /// Report installed `CubeCLI`, build bundles, programmer bundle, and any issues.
-    Status,
+    Status {
+        /// Include full bundle entries (version, platform, path).
+        #[arg(long)]
+        verbose: bool,
+    },
     /// Download/verify `STM32CubeCLI` and install missing managed toolchain bundles.
-    Install,
+    Install {
+        /// Include full bundle entries (version, platform, path).
+        #[arg(long)]
+        verbose: bool,
+    },
     /// Export environment variables (PATH and CUBE_*) for external scripts.
     Env {
         #[arg(long, value_enum, default_value_t = EnvFormat::Shell)]
@@ -208,9 +228,11 @@ pub enum ProjectAction {
         #[arg(long)]
         fresh: bool,
         #[command(flatten)]
-        hw: TargetArgs,
+        hw: Box<TargetArgs>,
         #[command(flatten)]
         confirm: ConfirmArgs,
+        #[command(flatten)]
+        monitor: Box<MonitorAfterFlashArgs>,
     },
 }
 
@@ -267,9 +289,11 @@ pub enum FlashAction {
         #[arg(long, value_name = "HEX_ADDR", value_parser = parse_hex_addr)]
         addr: Option<u64>,
         #[command(flatten)]
-        hw: TargetArgs,
+        hw: Box<TargetArgs>,
         #[command(flatten)]
         confirm: ConfirmArgs,
+        #[command(flatten)]
+        monitor: Box<MonitorAfterFlashArgs>,
     },
     /// Perform a hardware/system reset over SWD.
     Reset {
@@ -294,6 +318,12 @@ pub enum FlashAction {
     OptionBytes {
         #[command(flatten)]
         hw: TargetArgs,
+        /// Return only RDP level and raw RDP value without individual entries.
+        #[arg(long, conflicts_with = "verbose")]
+        rdp_only: bool,
+        /// Include verbose per-entry descriptions from `STM32_Programmer_CLI`.
+        #[arg(long, conflicts_with = "rdp_only")]
+        verbose: bool,
     },
 }
 
@@ -351,6 +381,37 @@ impl SwdModeArg {
             Self::UnderReset => SwdConnectMode::UnderReset,
         }
     }
+}
+
+#[derive(Args, Debug, Clone, Default)]
+pub struct MonitorAfterFlashArgs {
+    /// Capture serial output after flashing for this duration (e.g. 500ms, 3s).
+    #[arg(id = "monitor_duration", long = "monitor-duration", value_name = "DUR", value_parser = parse_duration, group = "monitor_stop")]
+    pub duration: Option<Duration>,
+    /// Capture serial output after flashing until this substring appears.
+    #[arg(
+        id = "monitor_until",
+        long = "monitor-until",
+        value_name = "TEXT",
+        group = "monitor_stop"
+    )]
+    pub until: Option<String>,
+    /// Serial port for post-flash monitoring (defaults to the unique USB serial port).
+    #[arg(
+        id = "monitor_port",
+        long = "monitor-port",
+        value_name = "PORT",
+        requires = "monitor_stop"
+    )]
+    pub port: Option<String>,
+    /// Baud rate for post-flash serial monitoring (defaults to 115200).
+    #[arg(
+        id = "monitor_baud",
+        long = "monitor-baud",
+        value_name = "BAUD",
+        requires = "monitor_stop"
+    )]
+    pub baud: Option<u32>,
 }
 
 #[derive(Args, Debug, Clone, Default)]
@@ -417,6 +478,21 @@ pub enum SerialAction {
         /// Stop once this regular expression matches the decoded text stream.
         #[arg(long, conflicts_with = "until")]
         until_regex: Option<String>,
+        /// Maximum bytes included in `--json` `output` (defaults to 65536).
+        #[arg(long, value_name = "BYTES")]
+        max_bytes: Option<NonZeroUsize>,
+        /// Trigger an SWD reset immediately after opening the serial port to capture boot logs.
+        #[arg(long)]
+        reset: bool,
+        /// ST-LINK probe serial number used with --reset.
+        #[arg(long, value_name = "SN", requires = "reset")]
+        probe_sn: Option<String>,
+        /// SWD connect mode used with --reset.
+        #[arg(long, value_enum, requires = "reset")]
+        swd_mode: Option<SwdModeArg>,
+        /// SWD clock frequency in kHz used with --reset.
+        #[arg(long, value_name = "KHZ", requires = "reset")]
+        swd_freq_khz: Option<u32>,
         /// Bridge stdin/stdout interactively (requires a TTY).
         #[arg(long)]
         interactive: bool,
@@ -526,6 +602,13 @@ pub enum SkillAction {
         dir: Option<PathBuf>,
         #[arg(long)]
         force: bool,
+    },
+    /// Remove the managed Agent Skill files from a standard directory or custom path.
+    Uninstall {
+        #[arg(long, value_enum, default_value_t = SkillTargetArg::Agents)]
+        target: SkillTargetArg,
+        #[arg(long, value_name = "DIR")]
+        dir: Option<PathBuf>,
     },
 }
 

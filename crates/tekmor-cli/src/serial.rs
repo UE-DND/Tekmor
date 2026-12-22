@@ -1,27 +1,163 @@
 use crate::args::{
-    LineEndingArg, SerialAction, SerialConfigArgs, SerialPortArgs, SerialSendPayloadArgs,
+    FlashMethodArg, GlobalArgs, LineEndingArg, MonitorAfterFlashArgs, SerialAction,
+    SerialConfigArgs, SerialPortArgs, SerialSendPayloadArgs, SwdModeArg, TargetArgs,
 };
-use crate::output::{CommandFailure, OutputMode, emit_event, serial_device_json};
+use crate::commands::{ensure_tools, flash_options, inst_cube};
+use crate::output::{CommandFailure, OutputMode, emit_event, insert_opt, serial_device_json};
+use crate::target::resolve_flash_connection;
 use regex::Regex;
 use serde_json::{Value, json};
 use std::io::{IsTerminal, Write};
 use std::num::NonZeroUsize;
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use tekmor_core::cli_support::read_line_cancellable;
-use tekmor_core::command_runner::CancelToken;
+use tekmor_core::command_runner::{CancelToken, ToolLog};
+use tekmor_core::cube_cli::ChipConnection;
 use tekmor_core::error::{ErrorCode, Result, TekmorError};
 use tekmor_core::hardware::{DeviceDiscovery, SerialConnection, SerialDecoder, SerialDevice};
 use tekmor_core::l10n;
-use tekmor_core::project::SerialSettings;
+use tekmor_core::project::{FlashMethod, Parity, ProjectConfiguration, SerialSettings};
 use tekmor_core::serial_traffic::{SerialCommand, SerialFormat, SerialHexView};
+use tekmor_core::stm32_workflow::{
+    STM32Workflow, WorkflowAction, WorkflowContext, WorkflowEvent, WorkflowInteraction,
+};
 
-const MAX_JSON_OUTPUT_BYTES: usize = 1024 * 1024;
+const DEFAULT_JSON_OUTPUT_BYTES: usize = 64 * 1024;
+const RX_COALESCE_BYTES: usize = 1024;
 
 enum RxEvent {
     Bytes(Vec<u8>),
     Disconnected(String),
+}
+
+struct OpenSerial {
+    device: SerialDevice,
+    conn: Arc<SerialConnection>,
+    rx: mpsc::Receiver<RxEvent>,
+}
+
+impl OpenSerial {
+    fn open(device: SerialDevice, settings: &SerialSettings) -> Result<Self> {
+        let (rx_tx, rx_rx) = mpsc::channel::<RxEvent>();
+        let rx_data_tx = rx_tx.clone();
+        let conn = SerialConnection::open(
+            device.clone(),
+            settings,
+            move |chunk| {
+                let _ = rx_data_tx.send(RxEvent::Bytes(chunk.to_vec()));
+            },
+            move |msg| {
+                let _ = rx_tx.send(RxEvent::Disconnected(msg.to_string()));
+            },
+        )?;
+        Ok(Self {
+            device,
+            conn: Arc::new(conn),
+            rx: rx_rx,
+        })
+    }
+
+    fn close(&self) {
+        self.conn.close();
+    }
+}
+
+/// Prepared post-flash serial monitor handle (opened early on SWD to avoid missing boot logs).
+pub struct PendingSerialMonitor {
+    device: SerialDevice,
+    settings: SerialSettings,
+    stop: StopSpec,
+    open: Option<OpenSerial>,
+}
+
+impl PendingSerialMonitor {
+    pub fn prepare(
+        args: &MonitorAfterFlashArgs,
+        open_before_flash: bool,
+    ) -> std::result::Result<Option<Self>, CommandFailure> {
+        if args.duration.is_none() && args.until.is_none() {
+            return Ok(None);
+        }
+        let port_args = SerialPortArgs {
+            port: args.port.clone(),
+            usb_sn: None,
+        };
+        let device = resolve_serial_port(&port_args)?;
+        let settings = SerialSettings {
+            baud: args.baud.unwrap_or(115_200),
+            parity: Parity::None,
+            stop_bits: 1,
+        };
+        settings.validate()?;
+        let stop = StopSpec {
+            duration: args.duration,
+            lines: None,
+            bytes: None,
+            until: args.until.clone(),
+            until_regex: None,
+        };
+        let open = if open_before_flash {
+            Some(OpenSerial::open(device.clone(), &settings)?)
+        } else {
+            None
+        };
+        Ok(Some(Self {
+            device,
+            settings,
+            stop,
+            open,
+        }))
+    }
+
+    pub fn finish(
+        mut self,
+        mode: OutputMode,
+        cancel: &CancelToken,
+    ) -> std::result::Result<Value, CommandFailure> {
+        let open = match self.open.take() {
+            Some(already) => already,
+            None => OpenSerial::open(self.device.clone(), &self.settings)?,
+        };
+        monitor_open(
+            open,
+            SerialFormat::Text,
+            false,
+            None,
+            &self.stop,
+            false,
+            DEFAULT_JSON_OUTPUT_BYTES,
+            mode,
+            cancel,
+        )
+        .map_err(CommandFailure::from_error)
+    }
+}
+
+impl Drop for PendingSerialMonitor {
+    fn drop(&mut self) {
+        if let Some(ref open) = self.open {
+            open.close();
+        }
+    }
+}
+
+struct ResetInteraction {
+    connection: ChipConnection,
+}
+
+impl WorkflowInteraction for ResetInteraction {
+    fn select_flash_connection(&self, _method: FlashMethod) -> Result<(ChipConnection, usize)> {
+        Ok((self.connection.clone(), 1))
+    }
+
+    fn check_tools(&self, _build: bool, _programmer: bool, _cancel: &CancelToken) -> Result<()> {
+        Ok(())
+    }
+
+    fn receive(&self, _event: WorkflowEvent) {}
 }
 
 struct StopSpec {
@@ -48,10 +184,11 @@ impl StopSpec {
 
 pub fn run(
     action: SerialAction,
+    global: &GlobalArgs,
     mode: OutputMode,
-    quiet: bool,
     cancel: &CancelToken,
 ) -> std::result::Result<(&'static str, Value), CommandFailure> {
+    let quiet = global.quiet;
     match action {
         SerialAction::List => {
             let ports = DeviceDiscovery::serial()
@@ -61,12 +198,12 @@ pub fn run(
                     println!("{}\t{}", p.id, p.label);
                 }
             }
-            Ok((
-                "serial.list",
-                json!({
-                    "serial": ports.iter().map(serial_device_json).collect::<Vec<_>>()
-                }),
-            ))
+            let serial = ports.iter().map(serial_device_json).collect::<Vec<_>>();
+            let mut data = serde_json::Map::new();
+            if !serial.is_empty() {
+                data.insert("serial".into(), Value::Array(serial));
+            }
+            Ok(("serial.list", Value::Object(data)))
         }
         SerialAction::Send {
             port,
@@ -78,8 +215,7 @@ pub fn run(
                 .map_err(|e| CommandFailure::from_error(e).with_command("serial.send"))?;
             let bytes = encode_send_payload(&payload, line_ending)
                 .map_err(|e| CommandFailure::from_error(e).with_command("serial.send"))?;
-            let device = resolve_serial_port(&port)
-                .map_err(|e| CommandFailure::from_error(e).with_command("serial.send"))?;
+            let device = resolve_serial_port(&port).map_err(|f| f.with_command("serial.send"))?;
             let conn = SerialConnection::open(device.clone(), &settings, |_| {}, |_| {})
                 .map_err(|e| CommandFailure::from_error(e).with_command("serial.send"))?;
             let send_res = conn.send(&bytes);
@@ -110,9 +246,15 @@ pub fn run(
             bytes,
             until,
             until_regex,
+            max_bytes,
+            reset,
+            probe_sn,
+            swd_mode,
+            swd_freq_khz,
             interactive,
         } => {
-            let res = (|| -> Result<Value> {
+            let cmd = "serial.monitor";
+            let res = (|| -> std::result::Result<Value, CommandFailure> {
                 let regex = until_regex
                     .as_deref()
                     .map(|pat| {
@@ -136,13 +278,15 @@ pub fn run(
                     return Err(TekmorError::coded(
                         ErrorCode::InvalidArgs,
                         "cli.missingMonitorStop",
-                    ));
+                    )
+                    .into());
                 }
                 if interactive && !std::io::stdin().is_terminal() {
                     return Err(TekmorError::coded(
                         ErrorCode::InvalidArgs,
                         "cli.interactiveRequiresTty",
-                    ));
+                    )
+                    .into());
                 }
 
                 let settings = build_settings(&config)?;
@@ -152,58 +296,106 @@ pub fn run(
                     send_file.as_deref(),
                     line_ending,
                 )?;
+                let reset_plan = if reset {
+                    let hw = TargetArgs {
+                        method: Some(FlashMethodArg::Swd),
+                        probe_sn,
+                        swd_mode: swd_mode.unwrap_or(SwdModeArg::Normal),
+                        swd_freq_khz,
+                        ..Default::default()
+                    };
+                    let cli = inst_cube(global)?;
+                    ensure_tools(&cli, false, true, cancel)?;
+                    let (conn, method) = resolve_flash_connection(&hw)?;
+                    let opts = flash_options(&hw)?;
+                    Some((cli, conn, method, opts))
+                } else {
+                    None
+                };
+
                 let device = resolve_serial_port(&port)?;
-                monitor_port(
-                    &device,
-                    &settings,
+                let open = OpenSerial::open(device, &settings)?;
+
+                if let Some((cli, connection, method, options)) = reset_plan {
+                    let cfg = ProjectConfiguration {
+                        flash: method,
+                        flash_options: options,
+                        ..Default::default()
+                    };
+                    let ctx = WorkflowContext {
+                        project: None,
+                        configuration: cfg,
+                        cube: Some(cli),
+                        confirmed_target: None,
+                        target_connection: Some(connection.clone()),
+                        configure_fresh: false,
+                    };
+                    let interaction = ResetInteraction { connection };
+                    let log: ToolLog = Arc::new(move |chunk: &str| {
+                        if mode == OutputMode::Human && !quiet {
+                            let mut err = std::io::stderr().lock();
+                            let _ = write!(err, "{chunk}");
+                            let _ = err.flush();
+                        }
+                    });
+                    if let Err(err) = STM32Workflow::new().execute(
+                        WorkflowAction::ResetTarget,
+                        &ctx,
+                        &interaction,
+                        cancel,
+                        &log,
+                    ) {
+                        open.close();
+                        return Err(err.into());
+                    }
+                }
+
+                let max_json_bytes = max_bytes.map_or(DEFAULT_JSON_OUTPUT_BYTES, NonZeroUsize::get);
+                monitor_open(
+                    open,
                     format.to_core(),
                     timestamp,
                     initial_tx.as_deref(),
                     &stop,
                     interactive,
+                    max_json_bytes,
                     mode,
                     cancel,
                 )
+                .map_err(CommandFailure::from_error)
             })();
-            match res {
-                Ok(data) => Ok(("serial.monitor", data)),
-                Err(err) => Err(CommandFailure::from_error(err).with_command("serial.monitor")),
-            }
+            res.map(|data| (cmd, data))
+                .map_err(|failure| failure.with_command(cmd))
         }
     }
 }
 
 #[expect(clippy::too_many_arguments)]
-fn monitor_port(
-    device: &SerialDevice,
-    settings: &SerialSettings,
+fn monitor_open(
+    open: OpenSerial,
     format: SerialFormat,
     timestamp: bool,
     initial_tx: Option<&[u8]>,
     stop: &StopSpec,
     interactive: bool,
+    max_json_bytes: usize,
     mode: OutputMode,
     cancel: &CancelToken,
 ) -> Result<Value> {
-    let (rx_tx, rx_rx) = mpsc::channel::<RxEvent>();
-    let rx_data_tx = rx_tx.clone();
-    let conn = SerialConnection::open(
-        device.clone(),
-        settings,
-        move |chunk| {
-            let _ = rx_data_tx.send(RxEvent::Bytes(chunk.to_vec()));
-        },
-        move |msg| {
-            let _ = rx_tx.send(RxEvent::Disconnected(msg.to_string()));
-        },
-    )?;
+    let OpenSerial {
+        device,
+        conn,
+        rx: rx_rx,
+    } = open;
 
     let start = Instant::now();
     let mut tx_bytes = 0usize;
-    let conn = std::sync::Arc::new(conn);
 
     if let Some(payload) = initial_tx {
-        conn.send(payload)?;
+        if let Err(err) = conn.send(payload) {
+            conn.close();
+            return Err(err);
+        }
         tx_bytes = payload.len();
         let ts_ms = start.elapsed().as_millis() as u64;
         let tx_data = match format {
@@ -215,10 +407,6 @@ fn monitor_port(
             "tx",
             json!({
                 "tsMs": ts_ms,
-                "format": match format {
-                    SerialFormat::Text => "text",
-                    SerialFormat::Hex => "hex",
-                },
                 "data": tx_data,
                 "bytes": payload.len(),
             }),
@@ -252,15 +440,19 @@ fn monitor_port(
     let mut matched_window = String::new();
     let mut json_output = String::new();
     let mut json_truncated = false;
+    let mut pending_rx = String::new();
+    let mut pending_ts = 0u64;
 
     let stop_reason = loop {
         if cancel.is_cancelled() {
+            flush_rx_batch(mode, format, &mut pending_rx, pending_ts, true);
             conn.close();
             return Err(TekmorError::Cancelled);
         }
         if let Some(limit) = stop.duration
             && start.elapsed() >= limit
         {
+            flush_rx_batch(mode, format, &mut pending_rx, pending_ts, true);
             if stop.waits_for_match() {
                 conn.close();
                 return Err(TekmorError::Timeout {
@@ -296,23 +488,15 @@ fn monitor_port(
                     let ts_ms = start.elapsed().as_millis() as u64;
                     match mode {
                         OutputMode::Jsonl => {
-                            emit_event(
-                                mode,
-                                "rx",
-                                json!({
-                                    "tsMs": ts_ms,
-                                    "format": match format {
-                                        SerialFormat::Text => "text",
-                                        SerialFormat::Hex => "hex",
-                                    },
-                                    "data": display,
-                                }),
-                            );
+                            if pending_rx.is_empty() {
+                                pending_ts = ts_ms;
+                            }
+                            pending_rx.push_str(&display);
+                            flush_rx_batch(mode, format, &mut pending_rx, pending_ts, false);
                         }
                         OutputMode::Json => {
                             if !json_truncated {
-                                let remaining =
-                                    MAX_JSON_OUTPUT_BYTES.saturating_sub(json_output.len());
+                                let remaining = max_json_bytes.saturating_sub(json_output.len());
                                 if display.len() <= remaining {
                                     json_output.push_str(&display);
                                 } else {
@@ -364,32 +548,71 @@ fn monitor_port(
                 }
             }
             Ok(RxEvent::Disconnected(msg)) => {
+                flush_rx_batch(mode, format, &mut pending_rx, pending_ts, true);
                 conn.close();
                 return Err(TekmorError::coded_msg(ErrorCode::DeviceNotFound, msg));
             }
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                flush_rx_batch(mode, format, &mut pending_rx, pending_ts, true);
+            }
             Err(mpsc::RecvTimeoutError::Disconnected) => break "closed",
         }
     };
 
+    flush_rx_batch(mode, format, &mut pending_rx, pending_ts, true);
     conn.close();
-    let mut payload = json!({
-        "port": device.id,
-        "rxBytes": rx_bytes,
-        "txBytes": tx_bytes,
-        "lines": rx_lines,
-        "stopReason": stop_reason,
-    });
-    if mode == OutputMode::Json
-        && let Some(obj) = payload.as_object_mut()
-    {
-        obj.insert("output".into(), json!(json_output));
-        obj.insert("truncated".into(), json!(json_truncated));
+    let mut payload = serde_json::Map::new();
+    payload.insert("port".into(), json!(device.id));
+    payload.insert("rxBytes".into(), json!(rx_bytes));
+    if tx_bytes > 0 {
+        payload.insert("txBytes".into(), json!(tx_bytes));
     }
-    Ok(payload)
+    payload.insert("lines".into(), json!(rx_lines));
+    payload.insert("stopReason".into(), json!(stop_reason));
+    if mode == OutputMode::Json {
+        if !json_output.is_empty() {
+            insert_opt(&mut payload, "output", Some(json!(json_output)));
+        }
+        if json_truncated {
+            payload.insert("truncated".into(), json!(true));
+        }
+    }
+    Ok(Value::Object(payload))
 }
 
-pub fn resolve_serial_port(args: &SerialPortArgs) -> Result<SerialDevice> {
+fn flush_rx_batch(
+    mode: OutputMode,
+    format: SerialFormat,
+    pending: &mut String,
+    ts_ms: u64,
+    force: bool,
+) {
+    if mode != OutputMode::Jsonl || pending.is_empty() {
+        return;
+    }
+    let emit_len = if force || pending.len() >= RX_COALESCE_BYTES {
+        pending.len()
+    } else if matches!(format, SerialFormat::Text)
+        && let Some(pos) = pending.rfind('\n')
+    {
+        pos + 1
+    } else {
+        return;
+    };
+    let chunk: String = pending.drain(..emit_len).collect();
+    emit_event(
+        mode,
+        "rx",
+        json!({
+            "tsMs": ts_ms,
+            "data": chunk,
+        }),
+    );
+}
+
+pub fn resolve_serial_port(
+    args: &SerialPortArgs,
+) -> std::result::Result<SerialDevice, CommandFailure> {
     let devices = DeviceDiscovery::serial()?;
     select_serial_from_list(args.port.as_deref(), args.usb_sn.as_deref(), &devices)
 }
@@ -398,9 +621,22 @@ pub fn select_serial_from_list(
     port: Option<&str>,
     usb_sn: Option<&str>,
     devices: &[SerialDevice],
-) -> Result<SerialDevice> {
+) -> std::result::Result<SerialDevice, CommandFailure> {
     let kind = l10n::tr("cli.kind.serial");
     let hint = "--port / --usb-sn";
+    let ambiguous = |matches: &[&SerialDevice]| {
+        CommandFailure::from_error(TekmorError::coded_args(
+            ErrorCode::DeviceAmbiguous,
+            "cli.deviceAmbiguous",
+            &[&kind, hint],
+        ))
+        .with_data(json!({
+            "candidates": matches
+                .iter()
+                .map(|d| serial_device_json(d))
+                .collect::<Vec<_>>()
+        }))
+    };
     if let Some(port_id) = port {
         let matched = devices.iter().find(|d| {
             if cfg!(target_os = "windows") {
@@ -410,7 +646,11 @@ pub fn select_serial_from_list(
             }
         });
         return matched.cloned().ok_or_else(|| {
-            TekmorError::coded_args(ErrorCode::DeviceNotFound, "cli.deviceNotFound", &[&kind])
+            CommandFailure::from_error(TekmorError::coded_args(
+                ErrorCode::DeviceNotFound,
+                "cli.deviceNotFound",
+                &[&kind],
+            ))
         });
     }
     if let Some(sn) = usb_sn {
@@ -424,32 +664,28 @@ pub fn select_serial_from_list(
             .collect();
         return match matched.as_slice() {
             [one] => Ok((*one).clone()),
-            [] => Err(TekmorError::coded_args(
+            [] => Err(CommandFailure::from_error(TekmorError::coded_args(
                 ErrorCode::DeviceNotFound,
                 "cli.deviceNotFound",
                 &[&kind],
-            )),
-            _ => Err(TekmorError::coded_args(
-                ErrorCode::DeviceAmbiguous,
-                "cli.deviceAmbiguous",
-                &[&kind, hint],
-            )),
+            ))),
+            many => Err(ambiguous(many)),
         };
     }
     let usb: Vec<&SerialDevice> = devices.iter().filter(|d| d.is_usb).collect();
     match (usb.as_slice(), devices) {
         ([one], _) => Ok((*one).clone()),
         ([], [one]) => Ok(one.clone()),
-        ([], []) => Err(TekmorError::coded_args(
+        ([], []) => Err(CommandFailure::from_error(TekmorError::coded_args(
             ErrorCode::DeviceNotFound,
             "cli.deviceNotFound",
             &[&kind],
-        )),
-        _ => Err(TekmorError::coded_args(
-            ErrorCode::DeviceAmbiguous,
-            "cli.deviceAmbiguous",
-            &[&kind, hint],
-        )),
+        ))),
+        (many, _) if many.len() > 1 => Err(ambiguous(many)),
+        (_, all) => {
+            let refs: Vec<&SerialDevice> = all.iter().collect();
+            Err(ambiguous(&refs))
+        }
     }
 }
 
