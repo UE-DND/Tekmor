@@ -75,6 +75,8 @@ Name: "{autoprograms}\Tekmor"; Filename: "{app}\tekmor-app.exe"
 Name: "{autodesktop}\Tekmor"; Filename: "{app}\tekmor-app.exe"; Tasks: desktopicon
 
 [Run]
+; Install the embedded Agent Skill as the real user (not the elevated installer account) whenever CLI PATH setup runs.
+Filename: "{app}\bin\tekmor.exe"; Parameters: "skill install --force"; Tasks: addtopath; Flags: runhidden runasoriginaluser waituntilterminated
 Filename: "{app}\tekmor-app.exe"; Description: "{cm:LaunchProgram,Tekmor}"; Flags: postinstall nowait skipifsilent runasoriginaluser
 ; Only the in-app update opts into a silent relaunch.
 Filename: "{app}\tekmor-app.exe"; Flags: nowait runasoriginaluser skipifnotsilent; Check: RelaunchAfterUpdate
@@ -194,6 +196,39 @@ begin
   Result := ExpandConstant('{param:TEKMORRELAUNCH|0}') = '1';
 end;
 
+function HasReparsePoint(Path: String): Boolean;
+begin
+  Result := (GetFileAttributes(Path) and ReparsePoint) <> 0;
+end;
+
+procedure RemoveManagedSkill;
+var
+  ProfileDir, AgentsDir, SkillsDir, SkillDir, RefsDir: String;
+begin
+  ProfileDir := GetEnv('USERPROFILE');
+  if Length(ProfileDir) = 0 then
+    Exit;
+  AgentsDir := ProfileDir + '\.agents';
+  SkillsDir := AgentsDir + '\skills';
+  SkillDir := SkillsDir + '\tekmor';
+  RefsDir := SkillDir + '\references';
+  if not DirExists(SkillDir) then
+    Exit;
+  if HasReparsePoint(AgentsDir) or HasReparsePoint(SkillsDir) or
+     HasReparsePoint(SkillDir) or (DirExists(RefsDir) and HasReparsePoint(RefsDir)) then
+  begin
+    Log('Skipping redirected Agent Skill directory: ' + SkillDir);
+    Exit;
+  end;
+  if FileExists(SkillDir + '\SKILL.md') then
+    DeleteFile(SkillDir + '\SKILL.md');
+  if FileExists(RefsDir + '\cli-contract.md') then
+    DeleteFile(RefsDir + '\cli-contract.md');
+  if DirExists(RefsDir) then
+    RemoveDir(RefsDir);
+  RemoveDir(SkillDir);
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   DataDir, Toolchains: String;
@@ -202,14 +237,14 @@ begin
     Exit;
 
   RemoveFromSystemPath(ExpandConstant('{app}\bin'));
+  RemoveManagedSkill;
 
   { Resolve the uninstalling account's profile at uninstall time. }
   DataDir := ExpandConstant('{localappdata}\Tekmor');
   Toolchains := DataDir + '\Toolchains';
   if DirExists(Toolchains) then
   begin
-    if ((GetFileAttributes(DataDir) or GetFileAttributes(Toolchains)) and
-        ReparsePoint) <> 0 then
+    if HasReparsePoint(DataDir) or HasReparsePoint(Toolchains) then
       Log('Skipping redirected toolchain directory: ' + Toolchains)
     else if not DelTree(Toolchains, True, True, True) then
       Log('Failed to remove toolchain directory: ' + Toolchains);
