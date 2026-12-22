@@ -1,8 +1,8 @@
 use crate::command_runner::{CancelToken, CommandRunner, ToolLog};
 use crate::cube_installation::atomic_write_bytes;
 use crate::error::{
-    CommandResult, FlashProgress, ResetState, Result, TekmorError, WriteState, ok_if_found,
-    programming_deadline,
+    CommandResult, ErrorCode, FlashProgress, ResetState, Result, TekmorError, WriteState,
+    ok_if_found, programming_deadline,
 };
 use crate::firmware_image::FirmwareImage;
 use crate::hardware::{DFUDevice, DeviceDiscovery, STLinkProbe, SerialDevice};
@@ -97,6 +97,15 @@ impl CubeCLI {
         next
     }
 
+    fn working_dir<'a>(&'a self, directory: Option<&'a Path>) -> Option<&'a Path> {
+        let fallback_dir = self
+            .directory
+            .as_deref()
+            .filter(|d| d.exists())
+            .or_else(|| self.executable.parent());
+        directory.or(fallback_dir)
+    }
+
     pub fn run(
         &self,
         arguments: &[&str],
@@ -105,20 +114,28 @@ impl CubeCLI {
         cancel: &CancelToken,
         log: &ToolLog,
     ) -> Result<CommandResult> {
-        let fallback_dir = self
-            .directory
-            .as_deref()
-            .filter(|d| d.exists())
-            .or_else(|| self.executable.parent());
-        let working_dir = directory.or(fallback_dir);
-        self.runner.run(
+        self.run_split(arguments, directory, timeout, cancel, log, log)
+    }
+
+    /// Runs `CubeCLI` with separate streaming callbacks for `stdout` and `stderr`.
+    pub fn run_split(
+        &self,
+        arguments: &[&str],
+        directory: Option<&Path>,
+        timeout: Option<Duration>,
+        cancel: &CancelToken,
+        stdout_log: &ToolLog,
+        stderr_log: &ToolLog,
+    ) -> Result<CommandResult> {
+        self.runner.run_split(
             &self.executable,
             arguments,
-            working_dir,
+            self.working_dir(directory),
             Some(&self.process_environment),
             timeout,
             cancel,
-            log,
+            stdout_log,
+            stderr_log,
         )
     }
 
@@ -608,7 +625,10 @@ impl ChipConnection {
         if devices.len() == 1 && &devices[0] == selected {
             return Ok(base);
         }
-        Err(TekmorError::tr(ambiguous_key))
+        Err(TekmorError::coded(
+            ErrorCode::DeviceAmbiguous,
+            ambiguous_key,
+        ))
     }
 }
 
@@ -712,7 +732,10 @@ impl CubeProgrammer {
             log,
         )?;
         if !observed.same_target(prev) {
-            return Err(TekmorError::tr("core.cube.targetChanged"));
+            return Err(TekmorError::coded(
+                ErrorCode::TargetChanged,
+                "core.cube.targetChanged",
+            ));
         }
         Ok(observed)
     }
@@ -939,7 +962,10 @@ impl CubeProgrammer {
         log: &ToolLog,
     ) -> Result<()> {
         if !matches!(connection, ChipConnection::Swd(_)) {
-            return Err(TekmorError::tr("core.cube.requiresSWD"));
+            return Err(TekmorError::coded(
+                ErrorCode::InvalidConfig,
+                "core.cube.requiresSWD",
+            ));
         }
         let result = self.execute(
             connection,
@@ -1129,7 +1155,10 @@ impl CubeProgrammer {
     ) -> Result<CommandResult> {
         cancel.check()?;
         if !(self.is_present)(connection)? {
-            return Err(TekmorError::tr("core.cube.connectionLostBefore"));
+            return Err(TekmorError::coded(
+                ErrorCode::DeviceNotFound,
+                "core.cube.connectionLostBefore",
+            ));
         }
         let (probes, dfu_devices) = match connection {
             ChipConnection::Swd(_) => ((self.probes)()?, Vec::new()),
@@ -1158,7 +1187,10 @@ impl CubeProgrammer {
             .run(&args, None, flags.timeout, cancel, &wrapped_log)?;
 
         if !flags.allow_disconnect && !(self.is_present)(connection)? {
-            return Err(TekmorError::tr("core.cube.connectionLostDuring"));
+            return Err(TekmorError::coded(
+                ErrorCode::DeviceNotFound,
+                "core.cube.connectionLostDuring",
+            ));
         }
         Ok(CommandResult {
             status: result.status,

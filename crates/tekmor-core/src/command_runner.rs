@@ -110,6 +110,31 @@ impl CommandRunner {
         cancel: &CancelToken,
         log: &ToolLog,
     ) -> Result<CommandResult> {
+        self.run_split(
+            executable,
+            arguments,
+            directory,
+            environment,
+            timeout,
+            cancel,
+            log,
+            log,
+        )
+    }
+
+    /// Executes `executable` with distinct streaming callbacks for `stdout` and `stderr`.
+    #[expect(clippy::too_many_arguments)]
+    pub fn run_split(
+        &self,
+        executable: &Path,
+        arguments: &[&str],
+        directory: Option<&Path>,
+        environment: Option<&HashMap<String, String>>,
+        timeout: Option<Duration>,
+        cancel: &CancelToken,
+        stdout_log: &ToolLog,
+        stderr_log: &ToolLog,
+    ) -> Result<CommandResult> {
         cancel.check()?;
 
         let mut cmd = Command::new(executable);
@@ -198,11 +223,11 @@ impl CommandRunner {
         }
 
         let stdout_thread = std::thread::spawn({
-            let log = log.clone();
+            let log = stdout_log.clone();
             move || drain_pipe(stdout, &log)
         });
         let stderr_thread = std::thread::spawn({
-            let log = log.clone();
+            let log = stderr_log.clone();
             move || drain_pipe(stderr, &log)
         });
 

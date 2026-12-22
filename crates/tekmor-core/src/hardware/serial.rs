@@ -1,5 +1,5 @@
 use super::{DeviceDiscovery, SerialDevice};
-use crate::error::{Result, TekmorError};
+use crate::error::{ErrorCode, Result, TekmorError};
 use crate::l10n;
 use crate::project::{Parity, SerialSettings};
 use serial2::{CharSize, FlowControl, SerialPort, StopBits};
@@ -29,7 +29,10 @@ impl SerialConnection {
     ) -> Result<Self> {
         settings.validate()?;
         if !DeviceDiscovery::serial()?.iter().any(|d| d == &device) {
-            return Err(TekmorError::tr("core.hardware.serialDisconnected"));
+            return Err(TekmorError::coded(
+                ErrorCode::DeviceNotFound,
+                "core.hardware.serialDisconnected",
+            ));
         }
 
         let port = SerialPort::open(&device.id, |mut cfg: serial2::Settings| {
@@ -199,10 +202,15 @@ impl Drop for SerialConnection {
 
 fn map_serial_open_error(err: &std::io::Error, device: &SerialDevice) -> TekmorError {
     match err.kind() {
-        ErrorKind::PermissionDenied | ErrorKind::ResourceBusy => {
-            TekmorError::tr_args("core.hardware.serialOpenFailed", &[&device.label])
-        }
-        ErrorKind::NotFound => TekmorError::tr("core.hardware.serialDisconnected"),
+        ErrorKind::PermissionDenied | ErrorKind::ResourceBusy => TekmorError::coded_args(
+            ErrorCode::PortBusy,
+            "core.hardware.serialOpenFailed",
+            &[&device.label],
+        ),
+        ErrorKind::NotFound => TekmorError::coded(
+            ErrorCode::DeviceNotFound,
+            "core.hardware.serialDisconnected",
+        ),
         _ => TekmorError::tr_args(
             "core.hardware.serialConfigFailed",
             &[&device.label, &err.to_string()],

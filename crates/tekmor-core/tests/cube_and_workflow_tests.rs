@@ -315,6 +315,7 @@ fn stm32_workflow_builds_flashes_and_enforces_confirmation_for_standalone_bin_an
         cube: Some(cli.clone()),
         confirmed_target: None,
         target_connection: None,
+        configure_fresh: false,
     };
 
     let outcome = workflow
@@ -347,6 +348,7 @@ fn stm32_workflow_builds_flashes_and_enforces_confirmation_for_standalone_bin_an
         cube: Some(cli.clone()),
         confirmed_target: Some(wrong_target),
         target_connection: None,
+        configure_fresh: false,
     };
     let erase_mismatch = workflow.execute(
         WorkflowAction::EraseFlash,
@@ -394,6 +396,7 @@ fn stm32_workflow_builds_flashes_and_enforces_confirmation_for_standalone_bin_an
         cube: Some(cli),
         confirmed_target: Some(confirmed),
         target_connection: None,
+        configure_fresh: false,
     };
     // Confirmation alone must never supply a default address for raw bytes.
     for address in [None, Some(0x1_0000_0000)] {

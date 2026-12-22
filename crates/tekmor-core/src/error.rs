@@ -2,12 +2,61 @@ use crate::l10n;
 use crate::project::FlashMethod;
 use std::time::Duration;
 
+/// Language-independent error category used by CLI exit codes and structured envelopes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ErrorCode {
+    ToolFailed,
+    Io,
+    InvalidArgs,
+    InvalidConfig,
+    MissingBinaryAddress,
+    DeviceNotFound,
+    DeviceAmbiguous,
+    ToolMissing,
+    ConfirmRequired,
+    PortBusy,
+    ToolchainBusy,
+    TargetChanged,
+    FlashUnverified,
+    ResetUnconfirmed,
+    Timeout,
+    Cancelled,
+}
+
+impl ErrorCode {
+    /// Returns the stable schema v1 string identifier for this error code.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ToolFailed => "tool_failed",
+            Self::Io => "io",
+            Self::InvalidArgs => "invalid_args",
+            Self::InvalidConfig => "invalid_config",
+            Self::MissingBinaryAddress => "missing_bin_address",
+            Self::DeviceNotFound => "device_not_found",
+            Self::DeviceAmbiguous => "device_ambiguous",
+            Self::ToolMissing => "tools_missing",
+            Self::ConfirmRequired => "confirm_required",
+            Self::PortBusy => "port_busy",
+            Self::ToolchainBusy => "toolchain_busy",
+            Self::TargetChanged => "target_changed",
+            Self::FlashUnverified => "flash_unknown",
+            Self::ResetUnconfirmed => "reset_unconfirmed",
+            Self::Timeout => "timeout",
+            Self::Cancelled => "cancelled",
+        }
+    }
+}
+
 /// Unified error type returned by `tekmor-core` operations.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TekmorError {
     /// Localized or descriptive user-facing error message.
     #[error("{0}")]
     Message(String),
+    /// Localized or descriptive error carrying a stable [`ErrorCode`].
+    #[error("{message}")]
+    Coded { code: ErrorCode, message: String },
     /// Operation was cancelled cleanly before completion.
     #[error("Operation cancelled.")]
     Cancelled,
@@ -41,6 +90,51 @@ impl TekmorError {
     #[must_use]
     pub fn tr_args(key: &str, args: &[&str]) -> Self {
         Self::Message(l10n::tr_args(key, args))
+    }
+
+    pub fn coded_msg(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self::Coded {
+            code,
+            message: message.into(),
+        }
+    }
+
+    #[must_use]
+    pub fn coded(code: ErrorCode, key: &str) -> Self {
+        Self::Coded {
+            code,
+            message: l10n::tr(key),
+        }
+    }
+
+    #[must_use]
+    pub fn coded_args(code: ErrorCode, key: &str, args: &[&str]) -> Self {
+        Self::Coded {
+            code,
+            message: l10n::tr_args(key, args),
+        }
+    }
+
+    /// Returns the stable machine-readable error code for this error.
+    #[must_use]
+    pub const fn code(&self) -> ErrorCode {
+        match self {
+            Self::Coded { code, .. } => *code,
+            Self::Message(_) => ErrorCode::ToolFailed,
+            Self::Cancelled => ErrorCode::Cancelled,
+            Self::Timeout { .. } => ErrorCode::Timeout,
+            Self::Flash { progress, .. } => {
+                if matches!(
+                    (progress.write, progress.reset),
+                    (WriteState::Verified, ResetState::Unconfirmed)
+                ) {
+                    ErrorCode::ResetUnconfirmed
+                } else {
+                    ErrorCode::FlashUnverified
+                }
+            }
+            Self::Io(_) => ErrorCode::Io,
+        }
     }
 
     #[must_use]

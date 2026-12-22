@@ -4,7 +4,7 @@ use crate::cube_cli::CubeCLI;
 use crate::cube_installation::{
     atomic_write_bytes, is_strict_subpath, path_is_contained, sha256_file,
 };
-use crate::error::{Result, TekmorError, ok_if_found};
+use crate::error::{ErrorCode, Result, TekmorError, ok_if_found};
 use crate::l10n;
 use crate::project::{CMakeSettings, ProjectConfiguration};
 use serde::Deserialize;
@@ -247,7 +247,10 @@ impl CMakeBuild {
             None
         } else {
             let Some(ref rel) = options.toolchain_file else {
-                return Err(TekmorError::tr("core.cmake.missingPresetAndToolchain"));
+                return Err(TekmorError::coded(
+                    ErrorCode::InvalidConfig,
+                    "core.cmake.missingPresetAndToolchain",
+                ));
             };
             if !ProjectConfiguration::is_relative(rel) {
                 return Err(TekmorError::tr("core.cmake.missingPresetAndToolchain"));

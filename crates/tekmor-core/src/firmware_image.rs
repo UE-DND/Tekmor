@@ -1,5 +1,5 @@
 use crate::arm_elf32;
-use crate::error::{Result, TekmorError};
+use crate::error::{ErrorCode, Result, TekmorError};
 use crate::firmware::FirmwareSection;
 use std::ops::Range;
 use std::path::Path;
@@ -34,14 +34,33 @@ impl Segment {
 impl FirmwareImage {
     pub const STANDARD_FLASH_START: u64 = 0x0800_0000;
 
+    /// Parses a `0x`-prefixed 32-bit hexadecimal load address.
+    #[must_use]
+    pub fn parse_load_address(input: &str) -> Option<u64> {
+        let trimmed = input.trim();
+        let hex_digits = trimmed
+            .strip_prefix("0x")
+            .or_else(|| trimmed.strip_prefix("0X"))?;
+        if hex_digits.is_empty()
+            || hex_digits.len() > 8
+            || !hex_digits.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return None;
+        }
+        u32::from_str_radix(hex_digits, 16).ok().map(u64::from)
+    }
+
     /// Loads and parses a firmware file (`.elf`, `.axf`, `.out`, `.hex`, or `.bin`).
     pub fn from_file(path: &Path, binary_address: Option<u64>) -> Result<Self> {
-        let canonical =
-            std::fs::canonicalize(path).map_err(|_| TekmorError::tr("core.image.invalidFile"))?;
-        let meta =
-            std::fs::metadata(&canonical).map_err(|_| TekmorError::tr("core.image.invalidFile"))?;
+        let canonical = std::fs::canonicalize(path)
+            .map_err(|_| TekmorError::coded(ErrorCode::InvalidConfig, "core.image.invalidFile"))?;
+        let meta = std::fs::metadata(&canonical)
+            .map_err(|_| TekmorError::coded(ErrorCode::InvalidConfig, "core.image.invalidFile"))?;
         if !meta.is_file() || !(1..=MAX_FIRMWARE_FILE_BYTES).contains(&meta.len()) {
-            return Err(TekmorError::tr("core.image.invalidFile"));
+            return Err(TekmorError::coded(
+                ErrorCode::InvalidConfig,
+                "core.image.invalidFile",
+            ));
         }
         let data = std::fs::read(&canonical)?;
         let ext = path
@@ -54,7 +73,10 @@ impl FirmwareImage {
     /// Parses firmware bytes for the given `format` extension.
     pub fn from_bytes(data: &[u8], format: &str, binary_address: Option<u64>) -> Result<Self> {
         if data.is_empty() || data.len() as u64 > MAX_FIRMWARE_FILE_BYTES {
-            return Err(TekmorError::tr("core.image.invalidFile"));
+            return Err(TekmorError::coded(
+                ErrorCode::InvalidConfig,
+                "core.image.invalidFile",
+            ));
         }
         let fmt = format.to_ascii_lowercase();
         let stored_binary_address = if fmt == "bin" { binary_address } else { None };
@@ -80,7 +102,10 @@ impl FirmwareImage {
             "hex" => (Self::hex_segments(data)?, None, None),
             "bin" => {
                 let Some(addr) = binary_address.filter(|&a| a < ADDRESS_LIMIT) else {
-                    return Err(TekmorError::tr("core.image.missingBinaryAddress"));
+                    return Err(TekmorError::coded(
+                        ErrorCode::MissingBinaryAddress,
+                        "core.image.missingBinaryAddress",
+                    ));
                 };
                 (
                     vec![Segment {
@@ -91,18 +116,29 @@ impl FirmwareImage {
                     None,
                 )
             }
-            _ => return Err(TekmorError::tr("core.image.unsupportedFormat")),
+            _ => {
+                return Err(TekmorError::coded(
+                    ErrorCode::InvalidConfig,
+                    "core.image.unsupportedFormat",
+                ));
+            }
         };
 
         if raw_segments.is_empty() {
-            return Err(TekmorError::tr("core.image.noWritableData"));
+            return Err(TekmorError::coded(
+                ErrorCode::InvalidConfig,
+                "core.image.noWritableData",
+            ));
         }
 
         raw_segments.sort_by_key(|s| s.address);
         let mut prev_end = 0u64;
         for seg in &raw_segments {
             if seg.bytes.is_empty() || seg.address < prev_end || seg.range().end > ADDRESS_LIMIT {
-                return Err(TekmorError::tr("core.image.invalidSegments"));
+                return Err(TekmorError::coded(
+                    ErrorCode::InvalidConfig,
+                    "core.image.invalidSegments",
+                ));
             }
             prev_end = seg.range().end;
         }

@@ -2,6 +2,7 @@
 //! cross-platform subprocess execution, hardware discovery, serial I/O, localization, and updates.
 
 pub mod arm_elf32;
+pub mod cli_support;
 pub mod cmake_build;
 pub mod command_runner;
 pub mod cube_bundles;

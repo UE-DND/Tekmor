@@ -1,4 +1,4 @@
-use crate::error::{Result, TekmorError};
+use crate::error::{ErrorCode, Result, TekmorError};
 use crate::firmware_image::hex_digit;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -100,11 +100,17 @@ impl SerialCommand {
                 for group in self.input.split_whitespace() {
                     let digits = group.as_bytes();
                     if !digits.len().is_multiple_of(2) {
-                        return Err(TekmorError::tr("core.serial.invalidHEX"));
+                        return Err(TekmorError::coded(
+                            ErrorCode::InvalidArgs,
+                            "core.serial.invalidHEX",
+                        ));
                     }
                     for pair in digits.as_chunks::<2>().0 {
                         let (Some(hi), Some(lo)) = (hex_digit(pair[0]), hex_digit(pair[1])) else {
-                            return Err(TekmorError::tr("core.serial.invalidHEX"));
+                            return Err(TekmorError::coded(
+                                ErrorCode::InvalidArgs,
+                                "core.serial.invalidHEX",
+                            ));
                         };
                         parsed.push((hi << 4) | lo);
                     }
@@ -114,7 +120,10 @@ impl SerialCommand {
         };
         bytes.extend_from_slice(self.line_ending.bytes());
         if !(1..=64 * 1024).contains(&bytes.len()) {
-            return Err(TekmorError::tr("core.serial.invalidPayloadSize"));
+            return Err(TekmorError::coded(
+                ErrorCode::InvalidArgs,
+                "core.serial.invalidPayloadSize",
+            ));
         }
         Ok(bytes)
     }

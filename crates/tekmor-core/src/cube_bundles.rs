@@ -1,6 +1,6 @@
 use crate::command_runner::{CancelToken, CommandRunner, ToolLog};
 use crate::cube_cli::{CubeCLI, ResolvedCommand};
-use crate::cube_installation::{exe_name, is_executable_file, path_is_contained};
+use crate::cube_installation::{ToolchainLock, exe_name, is_executable_file, path_is_contained};
 use crate::error::{Result, TekmorError, ok_if_found};
 use crate::l10n;
 use serde::Deserialize;
@@ -237,6 +237,15 @@ impl CubeCLI {
     }
 
     pub fn prepare_all_tools(&self, cancel: &CancelToken, log: &ToolLog) -> Result<()> {
+        let _lock = self.acquire_toolchain_lock()?;
+        self.prepare_all_tools_unlocked(cancel, log)
+    }
+
+    pub(crate) fn prepare_all_tools_unlocked(
+        &self,
+        cancel: &CancelToken,
+        log: &ToolLog,
+    ) -> Result<()> {
         self.install_missing_bundles(
             &MANAGED_BUNDLE_NAMES,
             &l10n::tr("core.cube.opPrepareAll"),
@@ -249,6 +258,13 @@ impl CubeCLI {
         }
         let _ = self.build_runtime_using(&status.build_bundles)?;
         Ok(())
+    }
+
+    fn acquire_toolchain_lock(&self) -> Result<Option<ToolchainLock>> {
+        self.directory
+            .as_deref()
+            .map(ToolchainLock::acquire)
+            .transpose()
     }
 
     fn install_missing_bundles(
@@ -292,6 +308,7 @@ impl CubeCLI {
         cancel: &CancelToken,
         log: &ToolLog,
     ) -> Result<()> {
+        let _lock = self.acquire_toolchain_lock()?;
         Self::require_supported_bundle(name)?;
         let Some(registry_str) = self.process_environment.get("CUBE_BUNDLE_PATH") else {
             return Err(TekmorError::tr("core.cube.invalidBundleInfo"));
@@ -386,6 +403,7 @@ impl CubeCLI {
         cancel: &CancelToken,
         log: &ToolLog,
     ) -> Result<()> {
+        let _lock = self.acquire_toolchain_lock()?;
         Self::require_supported_bundle(&replacing_current.name)?;
         if previous.name != replacing_current.name
             || !Self::is_newer_version(&replacing_current.version, &previous.version)
@@ -434,6 +452,7 @@ impl CubeCLI {
         if bundles.is_empty() {
             return Ok(());
         }
+        let _lock = self.acquire_toolchain_lock()?;
         let requested: HashSet<String> = bundles.iter().map(CubeBundle::id).collect();
         let targets: Vec<CubeBundle> = self
             .tool_status(cancel)?

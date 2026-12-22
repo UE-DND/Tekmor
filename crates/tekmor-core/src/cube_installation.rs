@@ -1,6 +1,6 @@
 use crate::command_runner::{CancelToken, CommandRunner, ToolLog};
 use crate::cube_cli::CubeCLI;
-use crate::error::{Result, TekmorError, ok_if_found};
+use crate::error::{ErrorCode, Result, TekmorError, ok_if_found};
 use crate::l10n;
 use sha2::{Digest, Sha256};
 use std::fs::File;
@@ -106,21 +106,38 @@ impl CubeInstallation {
         self.cli()?.ok_or_else(invalid_install)
     }
 
+    fn ensure_cli_unlocked(&self, cancel: &CancelToken, log: &ToolLog) -> Result<CubeCLI> {
+        if let Some(cli) = self.cli()? {
+            return Ok(cli);
+        }
+        self.install_unlocked(cancel, log)?;
+        self.cli()?.ok_or_else(invalid_install)
+    }
+
     /// Bootstraps `CubeCLI` if needed and installs all missing managed toolchain components.
     pub fn prepare_all_tools(&self, cancel: &CancelToken, log: &ToolLog) -> Result<()> {
-        let cli = self.ensure_cli(cancel, log)?;
-        cli.prepare_all_tools(cancel, log)
+        let _lock = ToolchainLock::acquire(&self.directory)?;
+        let cli = self.ensure_cli_unlocked(cancel, log)?;
+        cli.prepare_all_tools_unlocked(cancel, log)
     }
 
     /// Downloads (if remote), SHA-256 verifies, unpacks, probes `--version`, and swaps atomically.
     pub fn install(&self, cancel: &CancelToken, log: &ToolLog) -> Result<()> {
+        let _lock = ToolchainLock::acquire(&self.directory)?;
+        self.install_unlocked(cancel, log)
+    }
+
+    fn install_unlocked(&self, cancel: &CancelToken, log: &ToolLog) -> Result<()> {
         {
             let mut active = self
                 .installing
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if *active {
-                return Err(TekmorError::tr("core.cube.installInProgress"));
+                return Err(TekmorError::coded(
+                    ErrorCode::ToolchainBusy,
+                    "core.cube.installInProgress",
+                ));
             }
             *active = true;
         }
@@ -132,7 +149,10 @@ impl CubeInstallation {
 
         // On macOS, colon breaks PATH; on Windows drive-letter `C:` is valid, so disallow PATH separator `;` / extra colons.
         if !Self::is_valid_install_dir(&self.directory) {
-            return Err(TekmorError::tr("core.cube.invalidDirectory"));
+            return Err(TekmorError::coded(
+                ErrorCode::InvalidConfig,
+                "core.cube.invalidDirectory",
+            ));
         }
 
         let destination = self.version_dir();
@@ -257,6 +277,42 @@ impl CubeInstallation {
 
 pub(crate) fn exe_name(stem: &str) -> String {
     format!("{stem}{}", std::env::consts::EXE_SUFFIX)
+}
+
+/// Cross-process exclusive lock stored at `<toolchains>/.tekmor-install.lock`
+/// (outside `bundles/` so `CubeCLI` never scans it).
+pub(crate) struct ToolchainLock {
+    file: File,
+}
+
+impl ToolchainLock {
+    pub(crate) fn acquire(directory: &Path) -> Result<Self> {
+        std::fs::create_dir_all(directory)?;
+        let lock_path = directory.join(".tekmor-install.lock");
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)?;
+
+        match file.try_lock() {
+            Ok(()) => Ok(Self { file }),
+            Err(std::fs::TryLockError::WouldBlock) => Err(TekmorError::coded(
+                ErrorCode::ToolchainBusy,
+                "core.cube.installInProgress",
+            )),
+            Err(std::fs::TryLockError::Error(err)) => Err(TekmorError::Io(err.to_string())),
+        }
+    }
+}
+
+impl Drop for ToolchainLock {
+    fn drop(&mut self) {
+        // Explicitly unlock before closing so a sibling thread's transient fork->exec
+        // window on macOS cannot keep the `flock` open file description locked.
+        let _ = self.file.unlock();
+    }
 }
 
 pub(crate) fn is_executable_file(path: &Path) -> bool {
@@ -551,6 +607,17 @@ mod tests {
             assert!(lines.lock().unwrap().is_empty());
         }
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn toolchain_lock_rejects_concurrent_acquisition_and_releases_on_drop() {
+        let dir = std::env::temp_dir().join(format!("tekmor-lock-test-{}", Uuid::new_v4()));
+        let first = ToolchainLock::acquire(&dir).unwrap();
+        let err = ToolchainLock::acquire(&dir).err().unwrap();
+        assert_eq!(err.code(), ErrorCode::ToolchainBusy);
+        drop(first);
+        let _reacquired = ToolchainLock::acquire(&dir).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

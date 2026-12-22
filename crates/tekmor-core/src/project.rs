@@ -1,4 +1,4 @@
-use crate::error::{Result, TekmorError};
+use crate::error::{ErrorCode, Result, TekmorError};
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path};
 
@@ -44,7 +44,10 @@ impl FlashOptions {
         if valid_freq && Self::UART_BAUD_RATES.contains(&self.uart_baud_rate) {
             Ok(())
         } else {
-            Err(TekmorError::tr("core.flash.invalidOptions"))
+            Err(TekmorError::coded(
+                ErrorCode::InvalidConfig,
+                "core.flash.invalidOptions",
+            ))
         }
     }
 }
@@ -120,7 +123,10 @@ impl SerialSettings {
         if Self::BAUD_RATES.contains(&self.baud) && matches!(self.stop_bits, 1 | 2) {
             Ok(())
         } else {
-            Err(TekmorError::tr("core.serial.invalidSettings"))
+            Err(TekmorError::coded(
+                ErrorCode::InvalidConfig,
+                "core.serial.invalidSettings",
+            ))
         }
     }
 }
@@ -151,7 +157,8 @@ impl CMakeSettings {
         if let Some(ref preset) = self.configure_preset
             && !presets.contains(preset)
         {
-            return Err(TekmorError::tr_args(
+            return Err(TekmorError::coded_args(
+                ErrorCode::InvalidConfig,
                 "core.cmake.unavailablePreset",
                 &[preset],
             ));
@@ -175,12 +182,18 @@ impl ProjectConfiguration {
         if let Some(ref file) = self.cmake.toolchain_file
             && (!Self::is_relative(file) || self.cmake.configure_preset.is_some())
         {
-            return Err(TekmorError::tr("core.project.invalidToolchainPath"));
+            return Err(TekmorError::coded(
+                ErrorCode::InvalidConfig,
+                "core.project.invalidToolchainPath",
+            ));
         }
         if let Some(ref preset) = self.cmake.configure_preset
             && (preset.is_empty() || preset.contains(['\n', '\r', '\0']))
         {
-            return Err(TekmorError::tr("core.project.invalidPresetName"));
+            return Err(TekmorError::coded(
+                ErrorCode::InvalidConfig,
+                "core.project.invalidPresetName",
+            ));
         }
         if let Some(ref target) = self.cmake.target {
             let valid = !target.is_empty()
@@ -189,7 +202,10 @@ impl ProjectConfiguration {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'+' | b'-'));
             if !valid {
-                return Err(TekmorError::tr("core.project.invalidTargetName"));
+                return Err(TekmorError::coded(
+                    ErrorCode::InvalidConfig,
+                    "core.project.invalidTargetName",
+                ));
             }
         }
         self.flash_options.validate()?;

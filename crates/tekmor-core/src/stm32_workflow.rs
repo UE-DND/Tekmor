@@ -1,7 +1,7 @@
 use crate::cmake_build::{CMakeBuild, ConfigureMode};
 use crate::command_runner::{CancelToken, ToolLog};
 use crate::cube_cli::{ChipConnection, ChipInformation, CubeCLI, CubeProgrammer};
-use crate::error::{FlashProgress, ResetState, Result, TekmorError, WriteState};
+use crate::error::{ErrorCode, FlashProgress, ResetState, Result, TekmorError, WriteState};
 use crate::firmware::FirmwareUsage;
 use crate::firmware_image::FirmwareImage;
 use crate::project::{FlashMethod, FlashOptions, ProjectConfiguration};
@@ -39,6 +39,8 @@ pub struct WorkflowContext {
     pub cube: Option<CubeCLI>,
     pub confirmed_target: Option<ConfirmedTarget>,
     pub target_connection: Option<ChipConnection>,
+    /// Forces a fresh `CMake` configure pass for [`WorkflowAction::Build`] and [`WorkflowAction::Run`].
+    pub configure_fresh: bool,
 }
 
 /// Active granular execution stage emitted to the UI.
@@ -113,7 +115,10 @@ pub trait WorkflowInteraction {
         if &selected == connection {
             Ok(())
         } else {
-            Err(TekmorError::tr("core.cube.targetChanged"))
+            Err(TekmorError::coded(
+                ErrorCode::TargetChanged,
+                "core.cube.targetChanged",
+            ))
         }
     }
 
@@ -184,7 +189,10 @@ impl STM32Workflow {
                 }
         ) && context.confirmed_target.is_none()
         {
-            return Err(TekmorError::tr("error.confirmRequired"));
+            return Err(TekmorError::coded(
+                ErrorCode::ConfirmRequired,
+                "error.confirmRequired",
+            ));
         }
         let outcome = match action {
             WorkflowAction::Flash {
@@ -225,6 +233,49 @@ impl STM32Workflow {
         outcome
     }
 
+    /// Programs a pre-loaded [`FirmwareImage`] without re-reading the file from disk.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors execute() parameters plus pre-loaded image"
+    )]
+    pub fn execute_flash_image(
+        &self,
+        path: &Path,
+        image: &FirmwareImage,
+        standalone: bool,
+        context: &WorkflowContext,
+        interaction: &dyn WorkflowInteraction,
+        cancel: &CancelToken,
+        log: &ToolLog,
+    ) -> Result<WorkflowOutcome> {
+        cancel.check()?;
+        context.configuration.validate()?;
+        if standalone && context.confirmed_target.is_none() {
+            return Err(TekmorError::coded(
+                ErrorCode::ConfirmRequired,
+                "error.confirmRequired",
+            ));
+        }
+        interaction.check_tools(false, true, cancel)?;
+        let target = Self::flash_target(context, interaction)?;
+        cancel.check()?;
+        interaction.receive(WorkflowEvent::ToolsReady);
+        interaction.receive(WorkflowEvent::SelectedImage {
+            path: path.to_path_buf(),
+            address: image.binary_address,
+            standalone,
+        });
+        let outcome = self
+            .flash_image(image, &target, interaction, cancel, log)
+            .map(|()| WorkflowOutcome::Flashed);
+        if let Err(ref err) = outcome
+            && let Some(progress) = err.flash_progress()
+        {
+            interaction.receive(WorkflowEvent::FlashProgress(progress));
+        }
+        outcome
+    }
+
     fn configure_and_build(
         &self,
         action: &WorkflowAction,
@@ -234,7 +285,10 @@ impl STM32Workflow {
         log: &ToolLog,
     ) -> Result<WorkflowOutcome> {
         let Some(ref project) = context.project else {
-            return Err(TekmorError::tr("core.workflow.openProjectFirst"));
+            return Err(TekmorError::coded(
+                ErrorCode::InvalidConfig,
+                "core.workflow.openProjectFirst",
+            ));
         };
         let needs_programmer = matches!(action, WorkflowAction::Run);
         interaction.check_tools(true, needs_programmer, cancel)?;
@@ -253,6 +307,7 @@ impl STM32Workflow {
         let mode = match action {
             WorkflowAction::Reconfigure => ConfigureMode::Fresh,
             WorkflowAction::Inspect => ConfigureMode::PreferCached,
+            _ if context.configure_fresh => ConfigureMode::Fresh,
             _ => ConfigureMode::Normal,
         };
         let selection = self
@@ -273,7 +328,12 @@ impl STM32Workflow {
                 },
                 || interaction.receive(WorkflowEvent::Stage(WorkflowStage::Configuring)),
             )?
-            .ok_or_else(|| TekmorError::tr("core.cmake.missingPresetAndToolchain"))?;
+            .ok_or_else(|| {
+                TekmorError::coded(
+                    ErrorCode::InvalidConfig,
+                    "core.cmake.missingPresetAndToolchain",
+                )
+            })?;
 
         let inspecting = matches!(
             action,
@@ -313,7 +373,7 @@ impl STM32Workflow {
         context
             .cube
             .as_ref()
-            .ok_or_else(|| TekmorError::tr("core.workflow.requireCube"))
+            .ok_or_else(|| TekmorError::coded(ErrorCode::ToolMissing, "core.workflow.requireCube"))
     }
 
     fn flash_target(
@@ -329,7 +389,10 @@ impl STM32Workflow {
             if let Some(ref confirmed) = context.confirmed_target
                 && &confirmed.connection != target
             {
-                return Err(TekmorError::tr("core.cube.targetChanged"));
+                return Err(TekmorError::coded(
+                    ErrorCode::TargetChanged,
+                    "core.cube.targetChanged",
+                ));
             }
             interaction.validate_flash_connection(target, method)?;
             target.clone()
@@ -381,6 +444,17 @@ impl STM32Workflow {
         cancel.check()?;
         interaction.receive(WorkflowEvent::Stage(WorkflowStage::CheckingFirmware));
         let image = FirmwareImage::from_file(file, address)?;
+        self.flash_image(&image, target, interaction, cancel, log)
+    }
+
+    fn flash_image(
+        &self,
+        image: &FirmwareImage,
+        target: &FlashTarget,
+        interaction: &dyn WorkflowInteraction,
+        cancel: &CancelToken,
+        log: &ToolLog,
+    ) -> Result<()> {
         cancel.check()?;
         let (cube, info) = self.connect_and_read_chip(target, interaction, cancel, log)?;
         image.validate_internal_flash(info.flash_bytes)?;
@@ -392,7 +466,7 @@ impl STM32Workflow {
                 host.receive(WorkflowEvent::WriteEnded);
             });
             cube.write(
-                &image,
+                image,
                 &target.connection,
                 &info,
                 &target.options,
@@ -463,7 +537,10 @@ impl STM32Workflow {
         if matches!(action, WorkflowAction::ResetTarget)
             && !matches!(target.connection, ChipConnection::Swd(_))
         {
-            return Err(TekmorError::tr("core.cube.requiresSWD"));
+            return Err(TekmorError::coded(
+                ErrorCode::InvalidConfig,
+                "core.cube.requiresSWD",
+            ));
         }
         let (cube, info) = self.connect_and_read_chip(&target, interaction, cancel, log)?;
         match action {
