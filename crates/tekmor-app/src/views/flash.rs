@@ -103,8 +103,6 @@ pub fn render(
                 IconName::Ellipsis,
                 l10n::tr("action.more"),
             )
-            .w(px(44.))
-            .dropdown_caret(true)
             .dropdown_menu(move |menu, _, cx| {
                 let w = owner.read(cx);
                 let id = Target::Flash;

@@ -8,6 +8,7 @@ use crate::workspace::Target;
 use crate::workspace::Workspace;
 use crate::workspace::output::ConsoleKind;
 use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::separator::Separator;
 use gpui_kit::component::{
@@ -77,6 +78,15 @@ fn pane_tool_button(
     label: String,
 ) -> gpui_kit::component::button::Button {
     ui::icon_button(id, icon_name, label).small()
+}
+
+fn pane_menu_button(id: impl Into<gpui_kit::ElementId>, label: String) -> Button {
+    Button::new(id)
+        .ghost()
+        .small()
+        .dropdown_caret(true)
+        .accessibility_label(label.clone())
+        .tooltip(label)
 }
 
 fn pane_tool_separator() -> Div {
@@ -445,9 +455,8 @@ impl WorkbenchView {
                         }),
                     )
                     .child(
-                        pane_tool_button(
+                        pane_menu_button(
                             ("wb-more", gid),
-                            IconName::Ellipsis,
                             l10n::tr(if selected == ConsolePane::Serial {
                                 "serial.viewOptions"
                             } else {
