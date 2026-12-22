@@ -222,6 +222,92 @@ pub fn install_skill(dir: &Path, force: bool) -> Result<Vec<PathBuf>> {
     Ok(vec![skill_file, contract_file])
 }
 
+/// Removes the embedded Agent Skill files (`SKILL.md` and `references/cli-contract.md`) from
+/// `dir`, pruning empty `references` and `dir` directories while preserving unrelated files.
+///
+/// Returns `Ok(true)` if any managed file was removed, or `Ok(false)` if none existed.
+pub fn uninstall_skill(dir: &Path) -> Result<bool> {
+    let dir_meta = match std::fs::symlink_metadata(dir) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(TekmorError::Io(err.to_string())),
+    };
+    if dir_meta.file_type().is_symlink() {
+        return Err(TekmorError::coded_args(
+            ErrorCode::InvalidConfig,
+            "core.skill.targetIsSymlink",
+            &[&dir.display().to_string()],
+        ));
+    }
+    if !dir_meta.is_dir() {
+        return Err(TekmorError::coded_args(
+            ErrorCode::InvalidConfig,
+            "core.cli.targetOccupied",
+            &[&dir.display().to_string()],
+        ));
+    }
+
+    let mut removed = remove_managed_file(&dir.join("SKILL.md"))?;
+    let refs_dir = dir.join("references");
+    match std::fs::symlink_metadata(&refs_dir) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            return Err(TekmorError::coded_args(
+                ErrorCode::InvalidConfig,
+                "core.skill.targetIsSymlink",
+                &[&refs_dir.display().to_string()],
+            ));
+        }
+        Ok(meta) if meta.is_dir() => {
+            removed |= remove_managed_file(&refs_dir.join("cli-contract.md"))?;
+            remove_dir_if_empty(&refs_dir)?;
+        }
+        Ok(_) => {
+            return Err(TekmorError::coded_args(
+                ErrorCode::InvalidConfig,
+                "core.cli.targetOccupied",
+                &[&refs_dir.display().to_string()],
+            ));
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(TekmorError::Io(err.to_string())),
+    }
+
+    remove_dir_if_empty(dir)?;
+    Ok(removed)
+}
+
+fn remove_managed_file(path: &Path) -> Result<bool> {
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(TekmorError::Io(err.to_string())),
+    };
+    if meta.is_dir() {
+        return Err(TekmorError::coded_args(
+            ErrorCode::InvalidConfig,
+            "core.cli.targetIsDirectory",
+            &[&path.display().to_string()],
+        ));
+    }
+    std::fs::remove_file(path)?;
+    Ok(true)
+}
+
+fn remove_dir_if_empty(dir: &Path) -> Result<()> {
+    match std::fs::remove_dir(dir) {
+        Ok(()) => Ok(()),
+        Err(err)
+            if matches!(
+                err.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::DirectoryNotEmpty
+            ) =>
+        {
+            Ok(())
+        }
+        Err(err) => Err(TekmorError::Io(err.to_string())),
+    }
+}
+
 /// Creates or updates the macOS CLI symlink, trying unprivileged atomic swap first and falling
 /// back to `osascript` administrator privileges. Returns `Ok(None)` when the user cancels.
 #[cfg(target_os = "macos")]
@@ -291,6 +377,72 @@ pub fn install_cli_symlink(cli_path: &Path, link_path: &Path) -> Result<Option<P
     Err(TekmorError::coded_args(
         ErrorCode::ToolFailed,
         "core.cli.installFailed",
+        &[&clean_osascript_error(&stderr)],
+    ))
+}
+
+/// Removes the macOS CLI symlink if present, refusing to delete non-symlink files or directories.
+///
+/// Tries unprivileged removal first and falls back to `osascript` administrator privileges.
+/// Returns `Ok(None)` when the user cancels authorization.
+#[cfg(target_os = "macos")]
+pub fn uninstall_cli_symlink(link_path: &Path) -> Result<Option<PathBuf>> {
+    let link_str = link_path
+        .to_str()
+        .ok_or_else(|| TekmorError::coded(ErrorCode::InvalidArgs, "core.cli.invalidInstallPath"))?;
+    if !is_safe_install_path(link_str) {
+        return Err(TekmorError::coded(
+            ErrorCode::InvalidArgs,
+            "core.cli.invalidInstallPath",
+        ));
+    }
+    match std::fs::symlink_metadata(link_path) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Some(link_path.to_path_buf()));
+        }
+        Err(err) => return Err(TekmorError::Io(err.to_string())),
+        Ok(meta) if !meta.file_type().is_symlink() => {
+            let key = if meta.file_type().is_dir() {
+                "core.cli.targetIsDirectory"
+            } else {
+                "core.cli.targetOccupied"
+            };
+            return Err(TekmorError::coded_args(
+                ErrorCode::InvalidConfig,
+                key,
+                &[&link_path.display().to_string()],
+            ));
+        }
+        Ok(_) => {}
+    }
+
+    match std::fs::remove_file(link_path) {
+        Ok(()) => return Ok(Some(link_path.to_path_buf())),
+        Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {}
+        Err(err) => return Err(TekmorError::Io(err.to_string())),
+    }
+
+    let quoted_link = shell_single_quote(link_str);
+    let shell_cmd = format!(
+        "if [ -L {quoted_link} ]; then rm -f {quoted_link}; elif [ -e {quoted_link} ]; then exit 1; fi"
+    );
+    let script = format!(
+        "do shell script {} with administrator privileges",
+        applescript_quote(&shell_cmd)
+    );
+    let output = std::process::Command::new("/usr/bin/osascript")
+        .args(["-e", &script])
+        .output()?;
+    if output.status.success() {
+        return Ok(Some(link_path.to_path_buf()));
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if stderr.contains("User canceled") || stderr.contains("(-128)") {
+        return Ok(None);
+    }
+    Err(TekmorError::coded_args(
+        ErrorCode::ToolFailed,
+        "core.cli.uninstallFailed",
         &[&clean_osascript_error(&stderr)],
     ))
 }
@@ -775,5 +927,66 @@ mod tests {
             skill_install_status(&root),
             SkillInstallStatus::Outdated { dir: root }
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn uninstall_cli_symlink_removes_links_and_preserves_regular_files() {
+        let root = std::env::temp_dir().join(format!("tekmor-cli-unlink-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let _cleanup = std::mem::DropGuard::new(root.clone(), |dir| {
+            let _ = std::fs::remove_dir_all(dir);
+        });
+        let link = root.join("tekmor");
+        std::os::unix::fs::symlink("/nonexistent/tekmor", &link).unwrap();
+        assert_eq!(
+            uninstall_cli_symlink(&link).unwrap().as_deref(),
+            Some(link.as_path())
+        );
+        assert!(std::fs::symlink_metadata(&link).is_err());
+
+        // Idempotent when already removed.
+        assert_eq!(
+            uninstall_cli_symlink(&link).unwrap().as_deref(),
+            Some(link.as_path())
+        );
+
+        let file = root.join("regular");
+        std::fs::write(&file, b"keep").unwrap();
+        let err = uninstall_cli_symlink(&file).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::InvalidConfig);
+        assert_eq!(std::fs::read(&file).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn uninstall_skill_removes_managed_files_prunes_empty_dirs_and_keeps_custom_files() {
+        let root = std::env::temp_dir().join(format!("tekmor-skill-rm-{}", Uuid::new_v4()));
+        let _cleanup = std::mem::DropGuard::new(root.clone(), |dir| {
+            let _ = std::fs::remove_dir_all(dir);
+        });
+        assert!(!uninstall_skill(&root).unwrap());
+
+        install_skill(&root, false).unwrap();
+        assert!(uninstall_skill(&root).unwrap());
+        assert!(!root.exists());
+
+        install_skill(&root, false).unwrap();
+        let custom = root.join("notes.md");
+        std::fs::write(&custom, b"user").unwrap();
+        assert!(uninstall_skill(&root).unwrap());
+        assert!(!root.join("SKILL.md").exists());
+        assert!(!root.join("references").exists());
+        assert_eq!(std::fs::read(&custom).unwrap(), b"user");
+
+        #[cfg(target_os = "macos")]
+        {
+            let link_dir = root.join("linked-skill");
+            let real_dir = root.join("real-skill");
+            install_skill(&real_dir, false).unwrap();
+            std::os::unix::fs::symlink(&real_dir, &link_dir).unwrap();
+            let err = uninstall_skill(&link_dir).unwrap_err();
+            assert_eq!(err.code(), ErrorCode::InvalidConfig);
+            assert!(real_dir.join("SKILL.md").is_file());
+        }
     }
 }
