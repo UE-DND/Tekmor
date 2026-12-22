@@ -262,6 +262,15 @@ pub struct SerialState {
     pub state: TargetState,
     pub monitor: MonitorState,
 }
+/// Tracks an in-flight CLI / Agent Skill install or uninstall operation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CliActionState {
+    #[default]
+    Idle,
+    Installing,
+    Uninstalling,
+}
+
 /// Coordinates navigation, open projects and ongoing work on the `GPUI` thread.
 pub struct Workspace {
     pub store: PreferencesStore,
@@ -280,9 +289,8 @@ pub struct Workspace {
     pub tool_status: Option<CubeToolStatus>,
     pub online_bundles: HashMap<String, CubeOnlineBundle>,
     pub cli_status: Option<tekmor_core::cli_support::CliInstallStatus>,
-    pub cli_installing: bool,
+    pub cli_action: CliActionState,
     pub skill_status: Option<Result<tekmor_core::cli_support::SkillInstallStatus>>,
-    pub skill_installing: bool,
     pub updater: AppUpdaterState,
     pub active_task: Option<ActiveTask>,
     pub terminal_sessions: ProjectTerminalSessions,
@@ -386,9 +394,8 @@ impl Workspace {
             tool_status: None,
             online_bundles: HashMap::new(),
             cli_status: None,
-            cli_installing: false,
+            cli_action: CliActionState::Idle,
             skill_status: None,
-            skill_installing: false,
             updater: AppUpdaterState::new(
                 env!("CARGO_PKG_VERSION"),
                 option_env!("TEKMOR_UPDATE_MANIFEST_URL").map(str::to_string),

@@ -338,9 +338,28 @@ impl Render for SettingsView {
             .on_click(ui::ws_click(&ws_entity, Workspace::clean_all_build_caches));
 
         let cli_status = ws.cli_status.as_ref();
+        let skill_status = ws.skill_status.as_ref();
         #[cfg(target_os = "macos")]
-        let cli_installing = ws.cli_installing;
-        let cli_subtitle = match cli_status {
+        let cli_action = ws.cli_action;
+        #[cfg(target_os = "macos")]
+        let cli_busy = cli_action != crate::workspace::CliActionState::Idle;
+        let skill_note = match skill_status {
+            None => None,
+            Some(Err(err)) => Some(err.to_string()),
+            Some(Ok(SkillInstallStatus::Installed { dir })) => Some(l10n::tr_args(
+                "settings.cli.skillSuffixInstalled",
+                &[&dir.display().to_string()],
+            )),
+            Some(Ok(SkillInstallStatus::NotInstalled { dir })) => Some(l10n::tr_args(
+                "settings.cli.skillSuffixMissing",
+                &[&dir.display().to_string()],
+            )),
+            Some(Ok(SkillInstallStatus::Outdated { dir })) => Some(l10n::tr_args(
+                "settings.cli.skillSuffixOutdated",
+                &[&dir.display().to_string()],
+            )),
+        };
+        let mut cli_subtitle = match cli_status {
             None => l10n::tr("settings.cli.checking"),
             Some(CliInstallStatus::Installed { path, .. }) => {
                 l10n::tr_args("settings.cli.installedAt", &[&path.display().to_string()])
@@ -363,33 +382,130 @@ impl Render for SettingsView {
             }
             Some(CliInstallStatus::BundledNotFound) => l10n::tr("settings.cli.bundledMissing"),
         };
+        if let Some(note) = skill_note
+            && matches!(
+                cli_status,
+                Some(
+                    CliInstallStatus::Installed { .. }
+                        | CliInstallStatus::Outdated { .. }
+                        | CliInstallStatus::NotInstalled { .. }
+                )
+            )
+            && !(matches!(cli_status, Some(CliInstallStatus::NotInstalled { .. }))
+                && matches!(
+                    skill_status,
+                    Some(Ok(SkillInstallStatus::NotInstalled { .. }))
+                ))
+        {
+            cli_subtitle.push('\n');
+            cli_subtitle.push_str(&note);
+        }
         #[cfg(target_os = "macos")]
-        let cli_btn_label = |idle_key| {
-            if cli_installing {
+        let outdated_skill_dir = match skill_status {
+            Some(Ok(SkillInstallStatus::Outdated { dir })) => Some(dir.clone()),
+            _ => None,
+        };
+        #[cfg(target_os = "macos")]
+        let skill_needs_sync = matches!(
+            skill_status,
+            Some(Ok(
+                SkillInstallStatus::NotInstalled { .. } | SkillInstallStatus::Outdated { .. }
+            ))
+        );
+        #[cfg(target_os = "macos")]
+        let skill_is_present = matches!(
+            skill_status,
+            Some(Ok(
+                SkillInstallStatus::Installed { .. } | SkillInstallStatus::Outdated { .. }
+            ))
+        );
+        #[cfg(target_os = "macos")]
+        let make_cli_btn = |btn_id: &'static str, label_key: &'static str| {
+            let is_installing = cli_action == crate::workspace::CliActionState::Installing;
+            let label = if is_installing {
                 l10n::tr("settings.cli.installing")
             } else {
-                l10n::tr(idle_key)
-            }
+                l10n::tr(label_key)
+            };
+            let confirm_dir = outdated_skill_dir.clone();
+            let owner = ws_entity.clone();
+            Button::new(btn_id)
+                .outline()
+                .small()
+                .loading(is_installing)
+                .disabled(cli_busy)
+                .label(label)
+                .on_click(move |_, window, cx| {
+                    if let Some(ref dir) = confirm_dir {
+                        open_skill_overwrite_dialog(dir, &owner, window, cx);
+                    } else {
+                        owner.update(cx, Workspace::install_cli_command);
+                    }
+                })
+                .into_any_element()
+        };
+        #[cfg(target_os = "macos")]
+        let skill_dir_display = match skill_status {
+            Some(Ok(
+                SkillInstallStatus::Installed { dir }
+                | SkillInstallStatus::NotInstalled { dir }
+                | SkillInstallStatus::Outdated { dir },
+            )) => dir.display().to_string(),
+            _ => tekmor_core::cli_support::skill_target_dir(
+                tekmor_core::cli_support::SkillTarget::Agents,
+            )
+            .map_or_else(|_| String::new(), |dir| dir.display().to_string()),
+        };
+        #[cfg(target_os = "macos")]
+        let make_uninstall_btn = |link_path: std::path::PathBuf| {
+            let is_uninstalling = cli_action == crate::workspace::CliActionState::Uninstalling;
+            let label = if is_uninstalling {
+                l10n::tr("settings.cli.uninstalling")
+            } else {
+                l10n::tr("settings.cli.uninstall")
+            };
+            let skill_dir = skill_dir_display.clone();
+            let owner = ws_entity.clone();
+            Button::new("uninstall-cli-btn")
+                .outline()
+                .small()
+                .loading(is_uninstalling)
+                .disabled(cli_busy)
+                .label(label)
+                .on_click(move |_, window, cx| {
+                    open_cli_uninstall_dialog(&link_path, &skill_dir, &owner, window, cx);
+                })
         };
         let cli_control: Option<AnyElement> = match cli_status {
+            #[cfg(target_os = "macos")]
+            Some(CliInstallStatus::Installed { path, .. }) if skill_needs_sync => Some(
+                h_flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(make_cli_btn("update-cli-btn", "settings.cli.reinstall"))
+                    .child(make_uninstall_btn(path.clone()))
+                    .into_any_element(),
+            ),
             Some(CliInstallStatus::Installed { path, .. }) => {
                 let reveal_path = path.clone();
-                Some(
-                    h_flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .child(ui::caption(l10n::tr("settings.cli.installedBadge"), cx))
-                        .child(
-                            ui::icon_button(
-                                "reveal-cli-btn",
-                                IconName::ExternalLink,
-                                l10n::tr("settings.cli.reveal"),
-                            )
-                            .small()
-                            .on_click(move |_, _, cx| cx.reveal_path(&reveal_path)),
+                let mut row = h_flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(ui::caption(l10n::tr("settings.cli.installedBadge"), cx))
+                    .child(
+                        ui::icon_button(
+                            "reveal-cli-btn",
+                            IconName::ExternalLink,
+                            l10n::tr("settings.cli.reveal"),
                         )
-                        .into_any_element(),
-                )
+                        .small()
+                        .on_click(move |_, _, cx| cx.reveal_path(&reveal_path)),
+                    );
+                #[cfg(target_os = "macos")]
+                {
+                    row = row.child(make_uninstall_btn(path.clone()));
+                }
+                Some(row.into_any_element())
             }
             Some(CliInstallStatus::Occupied { path, .. }) => {
                 let reveal_path = path.clone();
@@ -405,92 +521,25 @@ impl Render for SettingsView {
                 )
             }
             #[cfg(target_os = "macos")]
-            Some(CliInstallStatus::NotInstalled { .. } | CliInstallStatus::Outdated { .. }) => {
-                let (btn_id, label_key) = match cli_status {
-                    Some(CliInstallStatus::NotInstalled { .. }) => {
-                        ("install-cli-btn", "settings.cli.install")
-                    }
-                    _ => ("update-cli-btn", "settings.cli.reinstall"),
-                };
-                Some(
-                    Button::new(btn_id)
-                        .outline()
-                        .small()
-                        .loading(cli_installing)
-                        .disabled(cli_installing)
-                        .label(cli_btn_label(label_key))
-                        .on_click(ui::ws_click(&ws_entity, Workspace::install_cli_command))
-                        .into_any_element(),
-                )
+            Some(CliInstallStatus::NotInstalled { .. }) if skill_is_present => Some(
+                h_flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(make_cli_btn("install-cli-btn", "settings.cli.install"))
+                    .child(make_uninstall_btn(std::path::PathBuf::from(
+                        tekmor_core::cli_support::MACOS_CLI_LINK_PATH,
+                    )))
+                    .into_any_element(),
+            ),
+            #[cfg(target_os = "macos")]
+            Some(CliInstallStatus::NotInstalled { .. }) => {
+                Some(make_cli_btn("install-cli-btn", "settings.cli.install"))
+            }
+            #[cfg(target_os = "macos")]
+            Some(CliInstallStatus::Outdated { .. }) => {
+                Some(make_cli_btn("update-cli-btn", "settings.cli.reinstall"))
             }
             _ => None,
-        };
-
-        let skill_installing = ws.skill_installing;
-        let skill_btn_label = |idle_key| {
-            if skill_installing {
-                l10n::tr("settings.cli.installing")
-            } else {
-                l10n::tr(idle_key)
-            }
-        };
-        let (skill_subtitle, skill_control): (String, Option<AnyElement>) = match &ws.skill_status {
-            None => (l10n::tr("settings.cli.checking"), None),
-            Some(Err(err)) => (err.to_string(), None),
-            Some(Ok(SkillInstallStatus::NotInstalled { dir })) => (
-                l10n::tr_args("settings.skill.description", &[&dir.display().to_string()]),
-                Some(
-                    Button::new("install-skill-btn")
-                        .outline()
-                        .small()
-                        .loading(skill_installing)
-                        .disabled(skill_installing)
-                        .label(skill_btn_label("settings.skill.install"))
-                        .on_click(ui::ws_click(&ws_entity, Workspace::install_agent_skill))
-                        .into_any_element(),
-                ),
-            ),
-            Some(Ok(SkillInstallStatus::Installed { dir })) => {
-                let reveal_dir = dir.clone();
-                (
-                    l10n::tr_args("settings.skill.installedAt", &[&dir.display().to_string()]),
-                    Some(
-                        h_flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(ui::caption(l10n::tr("settings.cli.installedBadge"), cx))
-                            .child(
-                                ui::icon_button(
-                                    "reveal-skill-btn",
-                                    IconName::ExternalLink,
-                                    l10n::tr("settings.cli.reveal"),
-                                )
-                                .small()
-                                .on_click(move |_, _, cx| cx.reveal_path(&reveal_dir)),
-                            )
-                            .into_any_element(),
-                    ),
-                )
-            }
-            Some(Ok(SkillInstallStatus::Outdated { dir })) => {
-                let confirm_dir = dir.clone();
-                let confirm_ws = ws_entity.clone();
-                (
-                    l10n::tr_args("settings.skill.outdated", &[&dir.display().to_string()]),
-                    Some(
-                        Button::new("update-skill-btn")
-                            .outline()
-                            .small()
-                            .loading(skill_installing)
-                            .disabled(skill_installing)
-                            .label(skill_btn_label("settings.skill.update"))
-                            .on_click(move |_, window, cx| {
-                                open_skill_overwrite_dialog(&confirm_dir, &confirm_ws, window, cx);
-                            })
-                            .into_any_element(),
-                    ),
-                )
-            }
         };
 
         let body = ui::page_scroll("settings-scroll", SETTINGS_MAX_WIDTH, 22., cx, |d| {
@@ -531,15 +580,15 @@ impl Render for SettingsView {
                             cx,
                         ),
                         setting_row(
-                            l10n::tr("settings.terminalManagedPATH"),
-                            Some(l10n::tr("settings.terminalManagedPATHHelp")),
-                            terminal_path_control,
-                            cx,
-                        ),
-                        setting_row(
                             l10n::tr("settings.terminalMinimumContrast"),
                             Some(l10n::tr("settings.terminalMinimumContrastHelp")),
                             terminal_contrast_control,
+                            cx,
+                        ),
+                        setting_row(
+                            l10n::tr("settings.terminalManagedPATH"),
+                            Some(l10n::tr("settings.terminalManagedPATHHelp")),
+                            terminal_path_control,
                             cx,
                         ),
                     ],
@@ -559,20 +608,12 @@ impl Render for SettingsView {
                 .child(ui::section_group(
                     "settings-group-cli",
                     l10n::tr("settings.section.cliAndSkill"),
-                    vec![
-                        setting_row_optional(
-                            l10n::tr("settings.cli.title"),
-                            Some(cli_subtitle),
-                            cli_control,
-                            cx,
-                        ),
-                        setting_row_optional(
-                            l10n::tr("settings.skill.title"),
-                            Some(skill_subtitle),
-                            skill_control,
-                            cx,
-                        ),
-                    ],
+                    vec![setting_row_optional(
+                        l10n::tr("settings.cli.title"),
+                        Some(cli_subtitle),
+                        cli_control,
+                        cx,
+                    )],
                     cx,
                 ))
                 .child(ui::section_group(
@@ -600,21 +641,30 @@ impl Render for SettingsView {
     }
 }
 
-fn open_skill_overwrite_dialog(
-    dir: &std::path::Path,
+#[cfg(target_os = "macos")]
+struct ConfirmDialogSpec {
+    title: String,
+    body: String,
+    cancel_id: &'static str,
+    confirm_id: &'static str,
+    confirm_label: String,
+}
+
+#[cfg(target_os = "macos")]
+fn open_destructive_confirm_dialog(
+    spec: ConfirmDialogSpec,
+    on_confirm: impl Fn(&mut Workspace, &mut Context<'_, Workspace>) + 'static,
     ws_entity: &Entity<Workspace>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let body = l10n::tr_args(
-        "settings.skill.confirmUpdateBody",
-        &[&dir.display().to_string()],
-    );
     let ws = ws_entity.clone();
+    let on_confirm = std::rc::Rc::new(on_confirm);
     window.open_dialog(cx, move |dialog, window, cx| {
         let ws_confirm = ws.clone();
+        let on_confirm = on_confirm.clone();
         dialog
-            .title(l10n::tr("settings.skill.confirmUpdateTitle"))
+            .title(spec.title.clone())
             .width(px(440.))
             .on_ok(|_, _, _| false)
             .child(
@@ -624,30 +674,81 @@ fn open_skill_overwrite_dialog(
                         div()
                             .text_size(type_scale::BODY)
                             .text_color(cx.theme().secondary_foreground)
-                            .child(body.clone()),
+                            .child(spec.body.clone()),
                     )
                     .child(Separator::horizontal()),
             )
             .footer(
                 DialogFooter::new()
                     .child(
-                        ui::dialog_button("skill-update-cancel", Cancel, window, cx)
+                        ui::dialog_button(spec.cancel_id, Cancel, window, cx)
                             .outline()
                             .small()
                             .label(l10n::tr("action.cancel")),
                     )
                     .child(
-                        Button::new("skill-update-confirm")
+                        Button::new(spec.confirm_id)
                             .danger()
                             .small()
-                            .label(l10n::tr("settings.skill.confirmUpdateAction"))
+                            .label(spec.confirm_label.clone())
                             .on_click(move |_, window, cx| {
                                 window.close_dialog(cx);
-                                ws_confirm.update(cx, Workspace::install_agent_skill);
+                                ws_confirm.update(cx, |ws, cx| on_confirm(ws, cx));
                             }),
                     ),
             )
     });
+}
+
+#[cfg(target_os = "macos")]
+fn open_cli_uninstall_dialog(
+    cli_path: &std::path::Path,
+    skill_dir: &str,
+    ws_entity: &Entity<Workspace>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    open_destructive_confirm_dialog(
+        ConfirmDialogSpec {
+            title: l10n::tr("settings.cli.confirmUninstallTitle"),
+            body: l10n::tr_args(
+                "settings.cli.confirmUninstallBody",
+                &[&cli_path.display().to_string(), skill_dir],
+            ),
+            cancel_id: "cli-uninstall-cancel",
+            confirm_id: "cli-uninstall-confirm",
+            confirm_label: l10n::tr("settings.cli.confirmUninstallAction"),
+        },
+        Workspace::uninstall_cli_command,
+        ws_entity,
+        window,
+        cx,
+    );
+}
+
+#[cfg(target_os = "macos")]
+fn open_skill_overwrite_dialog(
+    dir: &std::path::Path,
+    ws_entity: &Entity<Workspace>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    open_destructive_confirm_dialog(
+        ConfirmDialogSpec {
+            title: l10n::tr("settings.skill.confirmUpdateTitle"),
+            body: l10n::tr_args(
+                "settings.skill.confirmUpdateBody",
+                &[&dir.display().to_string()],
+            ),
+            cancel_id: "skill-update-cancel",
+            confirm_id: "skill-update-confirm",
+            confirm_label: l10n::tr("settings.skill.confirmUpdateAction"),
+        },
+        Workspace::install_cli_command,
+        ws_entity,
+        window,
+        cx,
+    );
 }
 
 fn setting_row(
