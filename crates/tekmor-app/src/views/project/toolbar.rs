@@ -12,7 +12,6 @@ use tekmor_core::stm32_workflow::WorkflowAction;
 use uuid::Uuid;
 
 use crate::workspace::{PendingSafetyAction, Target};
-use gpui_kit::TestSupportExt;
 use gpui_kit::component::{
     Selectable as _,
     button::{Button, ButtonVariants as _},
@@ -209,7 +208,6 @@ pub fn render_toolbar(
 
     h_flex()
         .id("page-toolbar")
-        .test_support()
         .w_full()
         .h(px(44.))
         .flex_shrink_0()

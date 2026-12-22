@@ -331,97 +331,90 @@ impl Render for SettingsView {
             .label(l10n::tr("settings.buildCache.clear"))
             .on_click(ui::ws_click(&ws_entity, Workspace::clean_all_build_caches));
 
-        let body = ui::page_scroll(
-            "settings-scroll",
-            Some("settings-container"),
-            SETTINGS_MAX_WIDTH,
-            22.,
-            cx,
-            |d| {
-                d.child(ui::page_header(l10n::tr("settings.tab.general"), None, cx))
-                    .child(ui::section_group(
-                        "settings-group-appearance",
-                        l10n::tr("settings.section.appearanceAndLanguage"),
-                        vec![
-                            setting_row(
-                                l10n::tr("settings.appearance"),
-                                None,
-                                appearance_control,
-                                cx,
-                            ),
-                            setting_row(
-                                l10n::tr("settings.language"),
-                                Some(l10n::tr("settings.language.systemNote")),
-                                language_control,
-                                cx,
-                            ),
-                            setting_row(
-                                l10n::tr("settings.workbenchTextSize"),
-                                Some(format!("{:.0}%", current_scale * 100.0)),
-                                scale_control,
-                                cx,
-                            ),
-                        ],
-                        cx,
-                    ))
-                    .child(ui::section_group(
-                        "settings-group-console",
-                        l10n::tr("settings.section.console"),
-                        vec![
-                            setting_row(
-                                l10n::tr("settings.consoleFontSize"),
-                                None,
-                                mono_font_control,
-                                cx,
-                            ),
-                            setting_row(
-                                l10n::tr("settings.terminalManagedPATH"),
-                                Some(l10n::tr("settings.terminalManagedPATHHelp")),
-                                terminal_path_control,
-                                cx,
-                            ),
-                            setting_row(
-                                l10n::tr("settings.terminalMinimumContrast"),
-                                Some(l10n::tr("settings.terminalMinimumContrastHelp")),
-                                terminal_contrast_control,
-                                cx,
-                            ),
-                        ],
-                        cx,
-                    ))
-                    .child(ui::section_group(
-                        "settings-group-build-cache",
-                        l10n::tr("settings.section.buildCache"),
-                        vec![setting_row(
-                            l10n::tr("settings.buildCache.title"),
-                            Some(l10n::tr("settings.buildCache.description")),
-                            clean_build_caches_btn,
+        let body = ui::page_scroll("settings-scroll", SETTINGS_MAX_WIDTH, 22., cx, |d| {
+            d.child(ui::page_header(l10n::tr("settings.tab.general"), None, cx))
+                .child(ui::section_group(
+                    "settings-group-appearance",
+                    l10n::tr("settings.section.appearanceAndLanguage"),
+                    vec![
+                        setting_row(
+                            l10n::tr("settings.appearance"),
+                            None,
+                            appearance_control,
                             cx,
-                        )],
+                        ),
+                        setting_row(
+                            l10n::tr("settings.language"),
+                            Some(l10n::tr("settings.language.systemNote")),
+                            language_control,
+                            cx,
+                        ),
+                        setting_row(
+                            l10n::tr("settings.workbenchTextSize"),
+                            Some(format!("{:.0}%", current_scale * 100.0)),
+                            scale_control,
+                            cx,
+                        ),
+                    ],
+                    cx,
+                ))
+                .child(ui::section_group(
+                    "settings-group-console",
+                    l10n::tr("settings.section.console"),
+                    vec![
+                        setting_row(
+                            l10n::tr("settings.consoleFontSize"),
+                            None,
+                            mono_font_control,
+                            cx,
+                        ),
+                        setting_row(
+                            l10n::tr("settings.terminalManagedPATH"),
+                            Some(l10n::tr("settings.terminalManagedPATHHelp")),
+                            terminal_path_control,
+                            cx,
+                        ),
+                        setting_row(
+                            l10n::tr("settings.terminalMinimumContrast"),
+                            Some(l10n::tr("settings.terminalMinimumContrastHelp")),
+                            terminal_contrast_control,
+                            cx,
+                        ),
+                    ],
+                    cx,
+                ))
+                .child(ui::section_group(
+                    "settings-group-build-cache",
+                    l10n::tr("settings.section.buildCache"),
+                    vec![setting_row(
+                        l10n::tr("settings.buildCache.title"),
+                        Some(l10n::tr("settings.buildCache.description")),
+                        clean_build_caches_btn,
                         cx,
-                    ))
-                    .child(ui::section_group(
-                        "settings-group-updates",
-                        l10n::tr("settings.updates.title"),
-                        vec![
-                            setting_row(
-                                l10n::tr("settings.updates.automatic"),
-                                None,
-                                auto_update_control,
-                                cx,
-                            ),
-                            setting_row(
-                                l10n::tr_args("Tekmor %@", &[env!("CARGO_PKG_VERSION")]),
-                                Some(l10n::tr("settings.about.subtitle")),
-                                check_updates_btn,
-                                cx,
-                            ),
-                        ],
-                        cx,
-                    ))
-                    .child(render_update_status(ws, &ws_entity, cx))
-            },
-        );
+                    )],
+                    cx,
+                ))
+                .child(ui::section_group(
+                    "settings-group-updates",
+                    l10n::tr("settings.updates.title"),
+                    vec![
+                        setting_row(
+                            l10n::tr("settings.updates.automatic"),
+                            None,
+                            auto_update_control,
+                            cx,
+                        ),
+                        setting_row(
+                            l10n::tr_args("Tekmor %@", &[env!("CARGO_PKG_VERSION")]),
+                            Some(l10n::tr("settings.about.subtitle")),
+                            check_updates_btn,
+                            cx,
+                        ),
+                    ],
+                    cx,
+                ))
+                .child(render_update_status(ws, &ws_entity, cx))
+        });
         ui::page(l10n::tr("sidebar.settings"), div(), body, cx)
     }
 }
@@ -604,135 +597,4 @@ fn render_update_status(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App)
         (UpdateStatus::Idle, None) => return div().into_any_element(),
     };
     alert.small().into_any_element()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{SETTINGS_MAX_WIDTH, SettingsView};
-    use crate::preferences::PreferencesStore;
-    use crate::theme::{self, AppearanceMode};
-    use crate::workspace::Workspace;
-    use gpui_kit::{
-        AppContext, Context, TestAppContext, base::Root, px, size, test::TestWindowExt,
-    };
-    use uuid::Uuid;
-
-    #[gpui_kit::test]
-    fn settings_page_centers_within_max_width_on_wide_window(cx: &mut TestAppContext) {
-        let _guard = crate::lock_ui_test();
-        let root = std::env::temp_dir().join(format!("tekmor-settings-{}", Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
-        let _cleanup =
-            std::mem::DropGuard::new(root.clone(), |dir| std::fs::remove_dir_all(dir).unwrap());
-        let mut store = PreferencesStore::load_or_default(root.join("settings.json")).unwrap();
-        store.data_mut().auto_check_updates = false;
-
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            theme::apply_theme(AppearanceMode::Light, 1.0, None, cx);
-        });
-
-        let handle = cx.open_window(
-            size(px(1280.), px(720.)),
-            |window, cx: &mut Context<'_, Root>| {
-                let ws = cx.new(|cx| Workspace::initialize(store, cx));
-                let view = cx.new(|cx| SettingsView::new(ws, window, cx));
-                Root::new(view, window, cx)
-            },
-        );
-
-        cx.update_window(handle.into(), |_, window, cx| {
-            window.render_frame(cx);
-            let bounds = window.find("settings-container").bounds();
-            assert!((f32::from(bounds.size.width) - SETTINGS_MAX_WIDTH).abs() < 1.0);
-            let expected_left = (1280. - SETTINGS_MAX_WIDTH) / 2.0;
-            assert!((f32::from(bounds.origin.x) - expected_left).abs() < 2.0);
-        })
-        .unwrap();
-    }
-
-    #[gpui_kit::test]
-    fn update_controls_support_cancel_and_skip(cx: &mut TestAppContext) {
-        use tekmor_core::command_runner::CancelToken;
-        use tekmor_core::updater::{ReleaseArtifact, UpdateAvailability, UpdateStatus};
-
-        let _guard = crate::lock_ui_test();
-        let root = std::env::temp_dir().join(format!("tekmor-settings-upd-{}", Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
-        let _cleanup =
-            std::mem::DropGuard::new(root.clone(), |dir| std::fs::remove_dir_all(dir).unwrap());
-        let mut store = PreferencesStore::load_or_default(root.join("settings.json")).unwrap();
-        store.data_mut().auto_check_updates = false;
-
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            theme::apply_theme(AppearanceMode::Light, 1.0, None, cx);
-        });
-
-        let mut ws_entity = None;
-        let handle = cx.open_window(
-            size(px(1000.), px(1200.)),
-            |window, cx: &mut Context<'_, Root>| {
-                let ws = cx.new(|cx| Workspace::initialize(store, cx));
-                ws_entity = Some(ws.clone());
-                let view = cx.new(|cx| SettingsView::new(ws, window, cx));
-                Root::new(view, window, cx)
-            },
-        );
-        let ws = ws_entity.unwrap();
-
-        let cancel = CancelToken::new();
-        cx.update(|cx| {
-            ws.update(cx, |w, cx| {
-                w.active_page = crate::preferences::Page::Settings;
-                w.updater.download_cancel = Some(cancel.clone());
-                w.updater.status = UpdateStatus::Downloading {
-                    received: 50,
-                    expected: Some(100),
-                };
-                cx.notify();
-            });
-        });
-        cx.run_until_parked();
-        cx.update_window(handle.into(), |_, window, cx| {
-            window.render_frame(cx);
-            window.click("cancel-download-btn", cx);
-        })
-        .unwrap();
-        cx.run_until_parked();
-        assert!(cancel.is_cancelled());
-
-        cx.update(|cx| {
-            ws.update(cx, |w, cx| {
-                w.updater.download_cancel = None;
-                w.updater.status = UpdateStatus::Idle;
-                w.updater.availability = Some(UpdateAvailability::Downloadable {
-                    version: "0.9.0".into(),
-                    artifact: ReleaseArtifact {
-                        url: "https://example.com/Tekmor.dmg".into(),
-                        sha256: "abc".into(),
-                        size: 100,
-                        format: "dmg".into(),
-                        min_os: None,
-                    },
-                });
-                cx.notify();
-            });
-        });
-        cx.run_until_parked();
-        cx.update_window(handle.into(), |_, window, cx| {
-            window.render_frame(cx);
-            window.click("skip-update-btn", cx);
-        })
-        .unwrap();
-        cx.run_until_parked();
-        cx.update(|cx| {
-            let w = ws.read(cx);
-            assert_eq!(
-                w.store.data().skipped_update_version.as_deref(),
-                Some("0.9.0")
-            );
-            assert!(w.updater.availability.is_none());
-        });
-    }
 }

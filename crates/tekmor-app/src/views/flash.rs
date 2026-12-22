@@ -5,7 +5,7 @@ use crate::{
     workspace::{PendingSafetyAction, Target, Workspace},
 };
 use gpui_kit::{
-    AnyElement, App, Entity, ExternalPaths, TestSupportExt as _,
+    AnyElement, App, Entity, ExternalPaths,
     assets::IconName,
     component::{
         ActiveTheme, Disableable as _, Sizable as _,
@@ -283,7 +283,6 @@ pub fn render(
 
     let drop_overlay = div()
         .id("flash-drop-overlay")
-        .test_support()
         .absolute()
         .inset_0()
         .p(px(10.))
@@ -330,7 +329,6 @@ pub fn render(
 
     div()
         .id("flash-page")
-        .test_support()
         .size_full()
         .relative()
         .child(ui::page(

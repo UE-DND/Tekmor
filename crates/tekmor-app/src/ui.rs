@@ -11,7 +11,7 @@ use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{ActiveTheme, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, Hsla, IntoElement, SharedString,
-    Stateful, StyleRefinement, TestSupportExt, Window, div, prelude::*, px,
+    Stateful, StyleRefinement, Window, div, prelude::*, px,
 };
 use tekmor_core::l10n;
 
@@ -190,24 +190,14 @@ pub fn mono_box(text: impl Into<SharedString>, cx: &App) -> Div {
 
 pub fn page_scroll(
     scroll_id: &'static str,
-    container_id: Option<&'static str>,
     max_w: f32,
     gap: f32,
     cx: &App,
     build: impl FnOnce(Div) -> Div,
 ) -> Scrollable<Stateful<Div>> {
-    let inner = build(v_flex().w_full().gap(px(gap)));
-    let centered = match container_id {
-        Some(cid) => div()
-            .id(cid)
-            .test_support()
-            .w_full()
-            .max_w(px(max_w))
-            .mx_auto()
-            .child(inner)
-            .into_any_element(),
-        None => inner.max_w(px(max_w)).mx_auto().into_any_element(),
-    };
+    let centered = build(v_flex().w_full().gap(px(gap)))
+        .max_w(px(max_w))
+        .mx_auto();
     div()
         .id(scroll_id)
         .size_full()
@@ -224,7 +214,7 @@ pub fn list_page(
     cx: &App,
     build: impl FnOnce(Div) -> Div,
 ) -> Scrollable<Stateful<Div>> {
-    page_scroll(id, None, 780., 20., cx, build)
+    page_scroll(id, 780., 20., cx, build)
         .px(px(24.))
         .py(px(18.))
 }
@@ -423,13 +413,10 @@ pub fn page(
     body: impl IntoElement,
     cx: &App,
 ) -> gpui_kit::AnyElement {
-    use gpui_kit::TestSupportExt as _;
     v_flex()
         .size_full()
         .child(
             h_flex()
-                .id("page-toolbar")
-                .test_support()
                 .h(px(44.))
                 .flex_shrink_0()
                 .items_center()
@@ -440,8 +427,6 @@ pub fn page(
                 .border_color(cx.theme().border)
                 .child(
                     div()
-                        .id("detail-title")
-                        .test_support()
                         .flex_1()
                         .min_w(px(124.))
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)

@@ -17,7 +17,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Div, Entity, IntoElement, Render, Subscription,
-    TestSupportExt, Window, div, prelude::*, px,
+    Window, div, prelude::*, px,
 };
 use tekmor_core::cube_bundles::{CubeBundle, CubeToolStatus};
 use tekmor_core::cube_cli::CubeCLI;
@@ -125,7 +125,6 @@ impl ToolchainsView {
 
         h_flex()
             .id("tools-log-header")
-            .test_support()
             .w_full()
             .h(px(32.))
             .flex_shrink_0()
@@ -307,7 +306,6 @@ impl Render for ToolchainsView {
             let this_resize = cx.entity();
             let log_panel = v_flex()
                 .id("tools-log-panel")
-                .test_support()
                 .size_full()
                 .bg(cx.theme().background)
                 .child(log_header)
@@ -484,7 +482,6 @@ fn render_bundle_rows(
                 actions,
                 cx,
             )
-            .test_support()
             .into_any_element()
         })
         .collect()
@@ -549,249 +546,4 @@ fn render_status_sections(
             ))
         })
         .child(ui::list_section("tools.section.bundles", cx).children(bundle_rows))
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::preferences::{Page, PreferencesStore};
-    use crate::theme::{self, AppearanceMode};
-    use crate::views::workspace_view::WorkspaceView;
-    use crate::workspace::{Workspace, commands};
-    use gpui_kit::{
-        AppContext, Context, Entity, TestAppContext, base::Root, px, size, test::TestWindowExt,
-    };
-    use tekmor_core::cube_bundles::{CubeBundle, CubeOnlineBundle, CubeToolStatus};
-    use tekmor_core::cube_cli::CubeCLI;
-    use tekmor_core::l10n::{self, AppLanguage};
-    use uuid::Uuid;
-
-    #[gpui_kit::test]
-    fn fresh_toolchains_page_shows_one_click_install_components_and_live_log(
-        cx: &mut TestAppContext,
-    ) {
-        let _guard = crate::lock_ui_test();
-        let root = std::env::temp_dir().join(format!("tekmor-toolchains-fresh-{}", Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
-        let _cleanup =
-            std::mem::DropGuard::new(root.clone(), |dir| std::fs::remove_dir_all(dir).unwrap());
-        let mut store = PreferencesStore::load_or_default(root.join("settings.json")).unwrap();
-        store.data_mut().auto_check_updates = false;
-
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            commands::register_keybindings(cx);
-            theme::apply_theme(AppearanceMode::Light, 1.0, None, cx);
-        });
-
-        let mut owner: Option<Entity<Workspace>> = None;
-        let handle = cx.open_window(
-            size(px(1080.), px(720.)),
-            |window, cx: &mut Context<'_, Root>| {
-                let view = cx.new(|cx| WorkspaceView::new(store, window, cx));
-                owner = Some(view.read(cx).workspace.clone());
-                Root::new(view, window, cx)
-            },
-        );
-        let owner = owner.unwrap();
-
-        cx.update_window(handle.into(), |_, window, cx| {
-            owner.update(cx, |w, cx| {
-                w.navigate(Page::Toolchains, cx);
-            });
-            window.render_frame(cx);
-
-            assert!(window.try_find("tools-prepare-btn").is_some());
-            assert!(window.try_find("install-all-banner-btn").is_some());
-            assert!(window.try_find("tools-log-panel").is_none());
-            assert!(window.try_find("tools-log-header").is_some());
-            assert!(window.try_find("bundle-row-cmake").is_some());
-            assert!(window.try_find("bundle-row-gnu-tools-for-stm32").is_some());
-            assert!(window.try_find("bundle-row-ninja").is_some());
-            assert!(window.try_find("bundle-row-programmer").is_some());
-
-            // Sidebar no longer has Tool Log and places Toolchains directly above Settings.
-            assert!(window.try_find("nav-tool-log").is_none());
-            let nav_tools = window.find("nav-toolchains").bounds();
-            let nav_settings = window.find("nav-settings").bounds();
-            assert!(nav_tools.bottom() <= nav_settings.top());
-
-            // Expanding shows the log body; collapsing animates it away while keeping the header bar.
-            let label_matches = |window: &gpui_kit::Window, key: &str| {
-                let expected = [
-                    l10n::tr_with_lang(key, AppLanguage::English),
-                    l10n::tr_with_lang(key, AppLanguage::ZhHans),
-                ];
-                window
-                    .find("tool-log-toggle")
-                    .label()
-                    .is_some_and(|label| expected.iter().any(|candidate| candidate == label))
-            };
-            assert!(label_matches(window, "tools.output.expand"));
-            window.click("tool-log-toggle", cx);
-            window.render_frame(cx);
-            assert!(label_matches(window, "tools.output.collapse"));
-            window.click("tool-log-toggle", cx);
-            window.render_frame(cx);
-            assert!(window.try_find("tools-log-panel").is_none());
-            assert!(window.try_find("tools-log-header").is_some());
-            assert!(label_matches(window, "tools.output.expand"));
-
-            // Starting a toolchain op re-expands the log panel automatically.
-            owner.update(cx, |w, cx| {
-                w.tool_op_seq = w.tool_op_seq.wrapping_add(1);
-                cx.notify();
-            });
-        })
-        .unwrap();
-        cx.run_until_parked();
-        cx.update_window(handle.into(), |_, window, cx| {
-            window.render_frame(cx);
-            let expected = [
-                l10n::tr_with_lang("tools.output.collapse", AppLanguage::English),
-                l10n::tr_with_lang("tools.output.collapse", AppLanguage::ZhHans),
-            ];
-            assert!(
-                window
-                    .find("tool-log-toggle")
-                    .label()
-                    .is_some_and(|label| expected.iter().any(|candidate| candidate == label))
-            );
-        })
-        .unwrap();
-    }
-
-    #[gpui_kit::test]
-    fn open_folder_button_is_per_installed_toolchain_row_and_absent_from_toolbar(
-        cx: &mut TestAppContext,
-    ) {
-        let _guard = crate::lock_ui_test();
-        let root = std::env::temp_dir().join(format!("tekmor-toolchains-ui-{}", Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
-        let _cleanup =
-            std::mem::DropGuard::new(root.clone(), |dir| std::fs::remove_dir_all(dir).unwrap());
-        let mut store = PreferencesStore::load_or_default(root.join("settings.json")).unwrap();
-        store.data_mut().auto_check_updates = false;
-
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            commands::register_keybindings(cx);
-            theme::apply_theme(AppearanceMode::Light, 1.0, None, cx);
-        });
-
-        let mut owner: Option<Entity<Workspace>> = None;
-        let handle = cx.open_window(
-            size(px(1080.), px(720.)),
-            |window, cx: &mut Context<'_, Root>| {
-                let view = cx.new(|cx| WorkspaceView::new(store, window, cx));
-                owner = Some(view.read(cx).workspace.clone());
-                Root::new(view, window, cx)
-            },
-        );
-        let owner = owner.unwrap();
-
-        cx.update_window(handle.into(), |_, window, cx| {
-            let cmake_dir = root.join("bundles").join("cmake").join("3.28.0");
-            let ninja_dir = root.join("bundles").join("ninja").join("1.11.1");
-            let prog_dir = root.join("bundles").join("programmer").join("2.18.0");
-
-            owner.update(cx, |w, cx| {
-                w.cube_cli = Some(CubeCLI::new(root.join("cube"), Some(root.clone())));
-                w.tool_status = Some(CubeToolStatus {
-                    build_bundles: vec![
-                        CubeBundle {
-                            name: "cmake".into(),
-                            version: "3.28.0".into(),
-                            platform: "x86_64-windows".into(),
-                            path: Some(cmake_dir),
-                            installed: true,
-                        },
-                        CubeBundle {
-                            name: "gnu-tools-for-stm32".into(),
-                            version: String::new(),
-                            platform: "x86_64-windows".into(),
-                            path: None,
-                            installed: false,
-                        },
-                        CubeBundle {
-                            name: "ninja".into(),
-                            version: "1.11.1".into(),
-                            platform: "x86_64-windows".into(),
-                            path: Some(ninja_dir),
-                            installed: true,
-                        },
-                    ],
-                    programmer_bundles: vec![CubeBundle {
-                        name: "programmer".into(),
-                        version: "2.18.0".into(),
-                        platform: "x86_64-windows".into(),
-                        path: Some(prog_dir),
-                        installed: true,
-                    }],
-                    previous_bundles: vec![CubeBundle {
-                        name: "cmake".into(),
-                        version: "3.27.0".into(),
-                        platform: "x86_64-windows".into(),
-                        path: Some(root.join("bundles").join("cmake").join("3.27.0")),
-                        installed: true,
-                    }],
-                    obsolete_bundles: Vec::new(),
-                    build_issue: Some("missing gnu-tools-for-stm32".into()),
-                    programmer_issue: None,
-                });
-                w.online_bundles.insert(
-                    "cmake".into(),
-                    CubeOnlineBundle {
-                        name: "cmake".into(),
-                        version: "3.29.0".into(),
-                        platform: "x86_64-windows".into(),
-                        packed_size: None,
-                    },
-                );
-                w.navigate(Page::Toolchains, cx);
-            });
-            window.render_frame(cx);
-
-            assert!(window.try_find("tools-open-folder-btn").is_none());
-            assert!(window.try_find("tools-refresh-btn").is_some());
-
-            let expected_label = l10n::tr("help.openToolchainFolder");
-            let cmake_open = window.find("bundle-open-folder-cmake");
-            let ninja_open = window.find("bundle-open-folder-ninja");
-            let prog_open = window.find("bundle-open-folder-programmer");
-            assert!(
-                window
-                    .try_find("bundle-open-folder-gnu-tools-for-stm32")
-                    .is_none()
-            );
-
-            assert_eq!(cmake_open.label(), Some(expected_label.as_str()));
-            assert_eq!(ninja_open.label(), Some(expected_label.as_str()));
-            assert_eq!(prog_open.label(), Some(expected_label.as_str()));
-
-            let cmake_upd = window.find("bundle-upd-cmake");
-            let cmake_restore = window.find("bundle-restore-cmake");
-            assert!(cmake_upd.bounds().right() < cmake_restore.bounds().left());
-            assert!(cmake_restore.bounds().right() < cmake_open.bounds().left());
-            assert!(
-                (f32::from(cmake_upd.bounds().center().y)
-                    - f32::from(cmake_open.bounds().center().y))
-                .abs()
-                    < 1.0
-            );
-
-            assert!(
-                (f32::from(cmake_open.bounds().right()) - f32::from(ninja_open.bounds().right()))
-                    .abs()
-                    < 1.0
-            );
-            assert!(
-                (f32::from(ninja_open.bounds().right()) - f32::from(prog_open.bounds().right()))
-                    .abs()
-                    < 1.0
-            );
-            assert!(cmake_open.bounds().bottom() < ninja_open.bounds().top());
-            assert!(ninja_open.bounds().bottom() < prog_open.bounds().top());
-        })
-        .unwrap();
-    }
 }

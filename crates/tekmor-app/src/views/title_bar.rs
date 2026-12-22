@@ -2,7 +2,7 @@ use crate::theme::type_scale;
 use crate::ui;
 use crate::workspace::Workspace;
 use gpui_kit::{
-    App, Entity, IntoElement, TestSupportExt,
+    App, Entity, IntoElement,
     assets::IconName,
     component::{ActiveTheme, Selectable as _, Sizable as _, TitleBar, h_flex},
     div,
@@ -20,8 +20,6 @@ pub fn render(
     cx: &App,
 ) -> gpui_kit::AnyElement {
     div()
-        .id("window-controls-bar")
-        .test_support()
         .flex_shrink_0()
         .child(
             TitleBar::new()

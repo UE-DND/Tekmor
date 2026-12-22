@@ -17,7 +17,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyElement, App, Bounds, ClipboardItem, Context, Div, Entity, IntoElement, MouseButton, Pixels,
-    Point, Render, Subscription, TestSupportExt, Window, div, prelude::*, px, relative,
+    Point, Render, Subscription, Window, div, prelude::*, px, relative,
 };
 use std::collections::{HashMap, HashSet};
 use tekmor_core::l10n;
@@ -600,7 +600,6 @@ impl WorkbenchView {
 
             h_flex()
                 .id(id_str)
-                .test_support()
                 .relative()
                 .h(px(23.))
                 .px(px(8.))

@@ -13,7 +13,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     ClickEvent, Context, ElementId, Entity, FocusHandle, FontWeight, IntoElement, KeyDownEvent,
-    Role, ScrollHandle, SharedString, TestSupportExt, Window, div, prelude::*, px,
+    Role, ScrollHandle, SharedString, Window, div, prelude::*, px,
 };
 use tekmor_core::l10n;
 use tekmor_core::updater::UpdateAvailability;
@@ -145,7 +145,6 @@ impl SidebarState {
             let highlighted = selected && !project;
             h_flex()
                 .id(id)
-                .test_support()
                 .role(Role::TreeItem)
                 .aria_selected(selected)
                 .when(
@@ -205,7 +204,6 @@ impl SidebarState {
         };
         v_flex()
             .id("sidebar-nav")
-            .test_support()
             .role(Role::Tree)
             .aria_label(l10n::tr("action.sidebar"))
             .track_focus(&self.focus)
@@ -257,17 +255,15 @@ impl SidebarState {
                         }),
                     )
                     .child(
-                        div().id("add-project-control").test_support().child(
-                            ui::icon_button(
-                                "sidebar-add-project",
-                                IconName::Plus,
-                                l10n::tr("action.addProjectEllipsis"),
-                            )
-                            .small()
-                            .on_click(move |_, _, cx| {
-                                Workspace::choose_path(&add_ws, true, cx, Workspace::add_project);
-                            }),
-                        ),
+                        ui::icon_button(
+                            "sidebar-add-project",
+                            IconName::Plus,
+                            l10n::tr("action.addProjectEllipsis"),
+                        )
+                        .small()
+                        .on_click(move |_, _, cx| {
+                            Workspace::choose_path(&add_ws, true, cx, Workspace::add_project);
+                        }),
                     ),
             )
             .child(
