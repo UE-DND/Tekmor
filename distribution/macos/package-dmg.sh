@@ -8,11 +8,16 @@ TARGET="aarch64-apple-darwin"
 
 cd "${ROOT_DIR}"
 
-cargo build --locked --release -p tekmor-app --target "${TARGET}"
+cargo build --locked --release -p tekmor-app -p tekmor-cli --target "${TARGET}"
 
 BIN_PATH="${ROOT_DIR}/target/${TARGET}/release/tekmor-app"
+CLI_PATH="${ROOT_DIR}/target/${TARGET}/release/tekmor"
 if [[ ! -f "${BIN_PATH}" ]]; then
   echo "error: missing release binary at ${BIN_PATH}" >&2
+  exit 1
+fi
+if [[ ! -f "${CLI_PATH}" ]]; then
+  echo "error: missing release CLI binary at ${CLI_PATH}" >&2
   exit 1
 fi
 
@@ -22,7 +27,8 @@ rm -rf "${STAGE_DIR}"
 mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources" "${APP_BUNDLE}/Contents/Resources/en.lproj" "${APP_BUNDLE}/Contents/Resources/zh-Hans.lproj" "${OUT_DIR}"
 
 cp "${BIN_PATH}" "${APP_BUNDLE}/Contents/MacOS/Tekmor"
-chmod +x "${APP_BUNDLE}/Contents/MacOS/Tekmor"
+cp "${CLI_PATH}" "${APP_BUNDLE}/Contents/MacOS/tekmor"
+chmod +x "${APP_BUNDLE}/Contents/MacOS/Tekmor" "${APP_BUNDLE}/Contents/MacOS/tekmor"
 cp "${ROOT_DIR}/assets/icons/tekmor.icns" "${APP_BUNDLE}/Contents/Resources/tekmor.icns"
 
 cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
@@ -79,10 +85,14 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
 EOF
 
 if [[ -n "${CODESIGN_IDENTITY:-}" ]]; then
-  codesign --force --deep --options runtime --timestamp --sign "${CODESIGN_IDENTITY}" "${APP_BUNDLE}"
+  # Sign inside-out without --deep or GUI entitlements on the headless CLI binary.
+  codesign --force --options runtime --timestamp --sign "${CODESIGN_IDENTITY}" "${APP_BUNDLE}/Contents/MacOS/tekmor"
+  codesign --force --options runtime --timestamp --sign "${CODESIGN_IDENTITY}" "${APP_BUNDLE}"
 else
+  codesign --force --sign - "${APP_BUNDLE}/Contents/MacOS/tekmor"
   codesign --force --sign - "${APP_BUNDLE}"
 fi
+codesign --verify --strict "${APP_BUNDLE}/Contents/MacOS/tekmor"
 codesign --verify --strict "${APP_BUNDLE}"
 
 DMG_PATH="${OUT_DIR}/Tekmor-${VERSION}-macos-arm64.dmg"

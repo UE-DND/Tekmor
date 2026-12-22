@@ -16,10 +16,10 @@ New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
 
 $RustTarget = if ($Arch -eq "arm64") { "aarch64-pc-windows-msvc" } else { "x86_64-pc-windows-msvc" }
 
-Write-Host "Building tekmor-app for $RustTarget..."
+Write-Host "Building tekmor-app and tekmor-cli for $RustTarget..."
 Push-Location $RootDir
 try {
-    & cargo build --locked --release -p tekmor-app --target $RustTarget
+    & cargo build --locked --release -p tekmor-app -p tekmor-cli --target $RustTarget
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed for $RustTarget" }
 }
 finally {
@@ -29,6 +29,10 @@ finally {
 $ExePath = Join-Path $RootDir "target\$RustTarget\release\tekmor-app.exe"
 if (-not (Test-Path $ExePath)) {
     throw "Missing compiled binary at $ExePath"
+}
+$CliExePath = Join-Path $RootDir "target\$RustTarget\release\tekmor.exe"
+if (-not (Test-Path $CliExePath)) {
+    throw "Missing compiled CLI binary at $CliExePath"
 }
 
 $IsccCommand = Get-Command "ISCC.exe" -ErrorAction SilentlyContinue
@@ -72,6 +76,8 @@ $Arguments = @(
     "/DAppVersion=$Version",
     "/DAppArch=$Arch",
     "/DAppExe=$InstallerExe",
+    "/DCliExe=$CliExePath",
+    "/DCliShim=$(Join-Path $PSScriptRoot "tekmor.sh")",
     "/DOutputDir=$OutputDir",
     (Join-Path $PSScriptRoot "installer.iss")
 )

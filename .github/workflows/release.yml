@@ -40,6 +40,7 @@ jobs:
             exit 1
           fi
           grep -Fq "assemblyIdentity version=\"$version.0\"" distribution/windows/tekmor.exe.manifest
+          grep -Fq "assemblyIdentity version=\"$version.0\"" distribution/windows/tekmor-cli.manifest
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
   package:

@@ -7,6 +7,12 @@
 #ifndef AppExe
   #error AppExe must be defined
 #endif
+#ifndef CliExe
+  #error CliExe must be defined
+#endif
+#ifndef CliShim
+  #error CliShim must be defined
+#endif
 
 #if AppArch == "arm64"
   #define ArchId "arm64"
@@ -28,6 +34,7 @@ UninstallDisplayIcon={app}\tekmor-app.exe
 ArchitecturesAllowed={#ArchId}
 ArchitecturesInstallIn64BitMode={#ArchId}
 PrivilegesRequired=admin
+ChangesEnvironment=yes
 CloseApplications=yes
 RestartApplications=yes
 SetupIconFile=..\..\assets\icons\tekmor.ico
@@ -46,11 +53,22 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 ; Bundled from https://github.com/jrsoftware/issrc/blob/is-6_7_1/Files/Languages/Unofficial/ChineseSimplified.isl
 Name: "chinesesimp"; MessagesFile: "ChineseSimplified.isl"
 
+[CustomMessages]
+english.AddToPath=Add tekmor to PATH (requires restarting your terminal)
+chinesesimp.AddToPath=将 tekmor 添加到 PATH（需重启终端生效）
+
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "addtopath"; Description: "{cm:AddToPath}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
 Source: "{#AppExe}"; DestDir: "{app}"; DestName: "tekmor-app.exe"; Flags: ignoreversion
+Source: "{#CliExe}"; DestDir: "{app}\bin"; DestName: "tekmor.exe"; Flags: ignoreversion
+Source: "{#CliShim}"; DestDir: "{app}\bin"; DestName: "tekmor"; Flags: ignoreversion
+
+[Registry]
+; PrivilegesRequired=admin writes HKLM so standard users who elevate via UAC still receive PATH.
+Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Control\Session Manager\Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{code:AddToPath|{app}\bin}"; Tasks: addtopath; Check: NeedsAddToPath(ExpandConstant('{app}\bin'))
 
 [Icons]
 Name: "{autoprograms}\Tekmor"; Filename: "{app}\tekmor-app.exe"
@@ -68,9 +86,108 @@ Type: files; Name: "{autodesktop}\Tekmor.lnk"
 [Code]
 const
   ReparsePoint = $400;
+  EnvKey = 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment';
 
 function GetFileAttributes(Path: String): Cardinal;
   external 'GetFileAttributesW@kernel32.dll stdcall uninstallonly';
+
+procedure SplitPathEntries(var Dest: TArrayOfString; Text: String);
+var
+  Idx, Sep: Integer;
+begin
+  Idx := 0;
+  SetArrayLength(Dest, 0);
+  while Length(Text) > 0 do
+  begin
+    Sep := Pos(';', Text);
+    SetArrayLength(Dest, Idx + 1);
+    if Sep > 0 then
+    begin
+      Dest[Idx] := Copy(Text, 1, Sep - 1);
+      Text := Copy(Text, Sep + 1, Length(Text));
+    end
+    else
+    begin
+      Dest[Idx] := Text;
+      Text := '';
+    end;
+    Idx := Idx + 1;
+  end;
+end;
+
+function NormalizeDir(Path: String): String;
+begin
+  Result := Trim(Path);
+  while (Length(Result) > 3) and (Result[Length(Result)] = '\') do
+    Delete(Result, Length(Result), 1);
+end;
+
+function NeedsAddToPath(TargetDir: String): Boolean;
+var
+  OrigPath, NormalizedTarget: String;
+  Parts: TArrayOfString;
+  I: Integer;
+begin
+  if not RegQueryStringValue(HKLM, EnvKey, 'Path', OrigPath) then
+  begin
+    Result := True;
+    Exit;
+  end;
+  NormalizedTarget := NormalizeDir(TargetDir);
+  SplitPathEntries(Parts, OrigPath);
+  for I := 0 to GetArrayLength(Parts) - 1 do
+  begin
+    if CompareText(NormalizeDir(Parts[I]), NormalizedTarget) = 0 then
+    begin
+      Result := False;
+      Exit;
+    end;
+  end;
+  Result := True;
+end;
+
+function AddToPath(TargetDir: String): String;
+var
+  OrigPath: String;
+begin
+  if not RegQueryStringValue(HKLM, EnvKey, 'Path', OrigPath) or (Length(Trim(OrigPath)) = 0) then
+    Result := TargetDir
+  else if OrigPath[Length(OrigPath)] = ';' then
+    Result := OrigPath + TargetDir
+  else
+    Result := OrigPath + ';' + TargetDir;
+end;
+
+procedure RemoveFromSystemPath(TargetDir: String);
+var
+  OrigPath, NewPath, Entry, NormalizedTarget: String;
+  Parts: TArrayOfString;
+  I: Integer;
+  Removed: Boolean;
+begin
+  if not RegQueryStringValue(HKLM, EnvKey, 'Path', OrigPath) then
+    Exit;
+  NormalizedTarget := NormalizeDir(TargetDir);
+  SplitPathEntries(Parts, OrigPath);
+  NewPath := '';
+  Removed := False;
+  for I := 0 to GetArrayLength(Parts) - 1 do
+  begin
+    Entry := NormalizeDir(Parts[I]);
+    if (Length(Entry) > 0) and (CompareText(Entry, NormalizedTarget) = 0) then
+    begin
+      Removed := True;
+    end
+    else
+    begin
+      if Length(NewPath) > 0 then
+        NewPath := NewPath + ';';
+      NewPath := NewPath + Parts[I];
+    end;
+  end;
+  if Removed then
+    RegWriteExpandStringValue(HKLM, EnvKey, 'Path', NewPath);
+end;
 
 function RelaunchAfterUpdate: Boolean;
 begin
@@ -83,6 +200,8 @@ var
 begin
   if CurUninstallStep <> usPostUninstall then
     Exit;
+
+  RemoveFromSystemPath(ExpandConstant('{app}\bin'));
 
   { Resolve the uninstalling account's profile at uninstall time. }
   DataDir := ExpandConstant('{localappdata}\Tekmor');
