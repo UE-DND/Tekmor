@@ -306,4 +306,86 @@ impl Workspace {
         );
         cx.notify();
     }
+
+    pub fn refresh_cli_status(&self, _cx: &mut Context<'_, Self>) {
+        use tekmor_core::cli_support::{
+            SkillTarget, cli_install_status, skill_install_status, skill_target_dir,
+        };
+        self.spawn_thread(
+            || {
+                let cli = cli_install_status();
+                let skill = skill_target_dir(SkillTarget::Agents).map(|d| skill_install_status(&d));
+                (cli, skill)
+            },
+            |w, (cli, skill), _| {
+                w.cli_status = Some(cli);
+                w.skill_status = Some(skill);
+            },
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn install_cli_command(&mut self, cx: &mut Context<'_, Self>) {
+        use std::path::Path;
+        use tekmor_core::cli_support::{
+            MACOS_CLI_LINK_PATH, cli_executable_path, install_cli_symlink,
+        };
+        if self.cli_installing {
+            return;
+        }
+        let Some(cli_path) = cli_executable_path() else {
+            return self.report_error(l10n::tr("settings.cli.bundledMissing"), cx);
+        };
+        self.cli_installing = true;
+        self.spawn_thread(
+            move || install_cli_symlink(&cli_path, Path::new(MACOS_CLI_LINK_PATH)),
+            |w, result, cx| {
+                w.cli_installing = false;
+                match result {
+                    Ok(Some(path)) => {
+                        w.set_banner(
+                            theme::CalloutKind::Success,
+                            l10n::tr_args(
+                                "settings.cli.installedNotice",
+                                &[&path.display().to_string()],
+                            ),
+                        );
+                    }
+                    Ok(None) => {}
+                    Err(err) => w.set_banner(theme::CalloutKind::Danger, err.to_string()),
+                }
+                w.refresh_cli_status(cx);
+            },
+        );
+        cx.notify();
+    }
+
+    pub fn install_agent_skill(&mut self, cx: &mut Context<'_, Self>) {
+        use tekmor_core::cli_support::{SkillTarget, install_skill, skill_target_dir};
+        if self.skill_installing {
+            return;
+        }
+        self.skill_installing = true;
+        self.spawn_thread(
+            || {
+                let dir = skill_target_dir(SkillTarget::Agents)?;
+                install_skill(&dir, true)?;
+                Ok::<_, TekmorError>(dir)
+            },
+            |w, result, cx| {
+                w.skill_installing = false;
+                match result {
+                    Ok(dir) => {
+                        w.set_banner(
+                            theme::CalloutKind::Success,
+                            l10n::tr_args("cli.skillInstalled", &[&dir.display().to_string()]),
+                        );
+                    }
+                    Err(err) => w.set_banner(theme::CalloutKind::Danger, err.to_string()),
+                }
+                w.refresh_cli_status(cx);
+            },
+        );
+        cx.notify();
+    }
 }

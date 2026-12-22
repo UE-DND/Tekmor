@@ -145,6 +145,7 @@ impl Workspace {
             cube,
             confirmed_target: confirmed,
             target_connection: selected_conn,
+            configure_fresh: false,
         };
         let snapshot_sel = proj.selection_state();
         let (task_id, cancel) = self.start_task(l10n::tr("status.preparing"), None, false);

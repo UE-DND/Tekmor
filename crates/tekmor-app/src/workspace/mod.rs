@@ -100,17 +100,7 @@ pub struct PendingHardwareConfirmation {
 
 impl PendingHardwareConfirmation {
     pub fn parse_hex_address(input: &str) -> Option<u64> {
-        let trimmed = input.trim();
-        let hex_digits = trimmed
-            .strip_prefix("0x")
-            .or_else(|| trimmed.strip_prefix("0X"))?;
-        if hex_digits.is_empty()
-            || hex_digits.len() > 8
-            || !hex_digits.bytes().all(|b| b.is_ascii_hexdigit())
-        {
-            return None;
-        }
-        u32::from_str_radix(hex_digits, 16).ok().map(u64::from)
+        tekmor_core::firmware_image::FirmwareImage::parse_load_address(input)
     }
 
     pub fn resolved_address(&self) -> Result<Option<u64>> {
@@ -289,6 +279,10 @@ pub struct Workspace {
     pub cube_cli: Option<CubeCLI>,
     pub tool_status: Option<CubeToolStatus>,
     pub online_bundles: HashMap<String, CubeOnlineBundle>,
+    pub cli_status: Option<tekmor_core::cli_support::CliInstallStatus>,
+    pub cli_installing: bool,
+    pub skill_status: Option<Result<tekmor_core::cli_support::SkillInstallStatus>>,
+    pub skill_installing: bool,
     pub updater: AppUpdaterState,
     pub active_task: Option<ActiveTask>,
     pub terminal_sessions: ProjectTerminalSessions,
@@ -391,6 +385,10 @@ impl Workspace {
             cube_cli,
             tool_status: None,
             online_bundles: HashMap::new(),
+            cli_status: None,
+            cli_installing: false,
+            skill_status: None,
+            skill_installing: false,
             updater: AppUpdaterState::new(
                 env!("CARGO_PKG_VERSION"),
                 option_env!("TEKMOR_UPDATE_MANIFEST_URL").map(str::to_string),
@@ -416,7 +414,10 @@ impl Workspace {
         ws.refresh_hardware();
         // Test windows use synthetic projects and must never invoke a host toolchain.
         #[cfg(not(test))]
-        ws.refresh_tool_status(cx);
+        {
+            ws.refresh_tool_status(cx);
+            ws.refresh_cli_status(cx);
+        }
 
         if ws.store.data().auto_check_updates && ws.updater.can_check() {
             ws.check_for_updates(cx);

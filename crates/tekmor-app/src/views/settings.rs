@@ -2,18 +2,24 @@ use crate::theme::AppearanceMode;
 use crate::theme::type_scale;
 use crate::ui;
 use crate::workspace::Workspace;
+use gpui_kit::assets::IconName;
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dialog::{Cancel, DialogFooter};
 use gpui_kit::component::input::{InputEvent, InputState, NumberInput};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState};
+use gpui_kit::component::separator::Separator;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::{ActiveTheme, Disableable as _, IndexPath, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme, Disableable as _, IndexPath, Sizable as _, WindowExt as _, h_flex, v_flex,
+};
 use gpui_kit::{
     AnyElement, App, Context, Entity, FontWeight, IntoElement, Render, SharedString, Subscription,
     Window, div, prelude::*, px,
 };
+use tekmor_core::cli_support::{CliInstallStatus, SkillInstallStatus};
 use tekmor_core::l10n::{self, AppLanguage};
 use tekmor_core::updater::{UpdateAvailability, UpdateFailure, UpdateStatus};
 
@@ -331,6 +337,162 @@ impl Render for SettingsView {
             .label(l10n::tr("settings.buildCache.clear"))
             .on_click(ui::ws_click(&ws_entity, Workspace::clean_all_build_caches));
 
+        let cli_status = ws.cli_status.as_ref();
+        #[cfg(target_os = "macos")]
+        let cli_installing = ws.cli_installing;
+        let cli_subtitle = match cli_status {
+            None => l10n::tr("settings.cli.checking"),
+            Some(CliInstallStatus::Installed { path, .. }) => {
+                l10n::tr_args("settings.cli.installedAt", &[&path.display().to_string()])
+            }
+            Some(CliInstallStatus::NotInstalled { .. }) => l10n::tr("settings.cli.notInstalled"),
+            Some(CliInstallStatus::Outdated { current_target, .. }) => {
+                let target = current_target.as_ref().map_or_else(
+                    || l10n::tr("settings.cli.unknownTarget"),
+                    |p| p.display().to_string(),
+                );
+                l10n::tr_args("settings.cli.outdated", &[&target])
+            }
+            Some(CliInstallStatus::Occupied { path, is_dir }) => {
+                let key = if *is_dir {
+                    "settings.cli.occupiedDir"
+                } else {
+                    "settings.cli.occupiedFile"
+                };
+                l10n::tr_args(key, &[&path.display().to_string()])
+            }
+            Some(CliInstallStatus::BundledNotFound) => l10n::tr("settings.cli.bundledMissing"),
+        };
+        #[cfg(target_os = "macos")]
+        let cli_btn_label = |idle_key| {
+            if cli_installing {
+                l10n::tr("settings.cli.installing")
+            } else {
+                l10n::tr(idle_key)
+            }
+        };
+        let cli_control: Option<AnyElement> = match cli_status {
+            Some(CliInstallStatus::Installed { path, .. }) => {
+                let reveal_path = path.clone();
+                Some(
+                    h_flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(ui::caption(l10n::tr("settings.cli.installedBadge"), cx))
+                        .child(
+                            ui::icon_button(
+                                "reveal-cli-btn",
+                                IconName::ExternalLink,
+                                l10n::tr("settings.cli.reveal"),
+                            )
+                            .small()
+                            .on_click(move |_, _, cx| cx.reveal_path(&reveal_path)),
+                        )
+                        .into_any_element(),
+                )
+            }
+            Some(CliInstallStatus::Occupied { path, .. }) => {
+                let reveal_path = path.clone();
+                Some(
+                    ui::icon_button(
+                        "reveal-cli-btn",
+                        IconName::ExternalLink,
+                        l10n::tr("settings.cli.reveal"),
+                    )
+                    .small()
+                    .on_click(move |_, _, cx| cx.reveal_path(&reveal_path))
+                    .into_any_element(),
+                )
+            }
+            #[cfg(target_os = "macos")]
+            Some(CliInstallStatus::NotInstalled { .. } | CliInstallStatus::Outdated { .. }) => {
+                let (btn_id, label_key) = match cli_status {
+                    Some(CliInstallStatus::NotInstalled { .. }) => {
+                        ("install-cli-btn", "settings.cli.install")
+                    }
+                    _ => ("update-cli-btn", "settings.cli.reinstall"),
+                };
+                Some(
+                    Button::new(btn_id)
+                        .outline()
+                        .small()
+                        .loading(cli_installing)
+                        .disabled(cli_installing)
+                        .label(cli_btn_label(label_key))
+                        .on_click(ui::ws_click(&ws_entity, Workspace::install_cli_command))
+                        .into_any_element(),
+                )
+            }
+            _ => None,
+        };
+
+        let skill_installing = ws.skill_installing;
+        let skill_btn_label = |idle_key| {
+            if skill_installing {
+                l10n::tr("settings.cli.installing")
+            } else {
+                l10n::tr(idle_key)
+            }
+        };
+        let (skill_subtitle, skill_control): (String, Option<AnyElement>) = match &ws.skill_status {
+            None => (l10n::tr("settings.cli.checking"), None),
+            Some(Err(err)) => (err.to_string(), None),
+            Some(Ok(SkillInstallStatus::NotInstalled { dir })) => (
+                l10n::tr_args("settings.skill.description", &[&dir.display().to_string()]),
+                Some(
+                    Button::new("install-skill-btn")
+                        .outline()
+                        .small()
+                        .loading(skill_installing)
+                        .disabled(skill_installing)
+                        .label(skill_btn_label("settings.skill.install"))
+                        .on_click(ui::ws_click(&ws_entity, Workspace::install_agent_skill))
+                        .into_any_element(),
+                ),
+            ),
+            Some(Ok(SkillInstallStatus::Installed { dir })) => {
+                let reveal_dir = dir.clone();
+                (
+                    l10n::tr_args("settings.skill.installedAt", &[&dir.display().to_string()]),
+                    Some(
+                        h_flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(ui::caption(l10n::tr("settings.cli.installedBadge"), cx))
+                            .child(
+                                ui::icon_button(
+                                    "reveal-skill-btn",
+                                    IconName::ExternalLink,
+                                    l10n::tr("settings.cli.reveal"),
+                                )
+                                .small()
+                                .on_click(move |_, _, cx| cx.reveal_path(&reveal_dir)),
+                            )
+                            .into_any_element(),
+                    ),
+                )
+            }
+            Some(Ok(SkillInstallStatus::Outdated { dir })) => {
+                let confirm_dir = dir.clone();
+                let confirm_ws = ws_entity.clone();
+                (
+                    l10n::tr_args("settings.skill.outdated", &[&dir.display().to_string()]),
+                    Some(
+                        Button::new("update-skill-btn")
+                            .outline()
+                            .small()
+                            .loading(skill_installing)
+                            .disabled(skill_installing)
+                            .label(skill_btn_label("settings.skill.update"))
+                            .on_click(move |_, window, cx| {
+                                open_skill_overwrite_dialog(&confirm_dir, &confirm_ws, window, cx);
+                            })
+                            .into_any_element(),
+                    ),
+                )
+            }
+        };
+
         let body = ui::page_scroll("settings-scroll", SETTINGS_MAX_WIDTH, 22., cx, |d| {
             d.child(ui::page_header(l10n::tr("settings.tab.general"), None, cx))
                 .child(ui::section_group(
@@ -395,6 +557,25 @@ impl Render for SettingsView {
                     cx,
                 ))
                 .child(ui::section_group(
+                    "settings-group-cli",
+                    l10n::tr("settings.section.cliAndSkill"),
+                    vec![
+                        setting_row_optional(
+                            l10n::tr("settings.cli.title"),
+                            Some(cli_subtitle),
+                            cli_control,
+                            cx,
+                        ),
+                        setting_row_optional(
+                            l10n::tr("settings.skill.title"),
+                            Some(skill_subtitle),
+                            skill_control,
+                            cx,
+                        ),
+                    ],
+                    cx,
+                ))
+                .child(ui::section_group(
                     "settings-group-updates",
                     l10n::tr("settings.updates.title"),
                     vec![
@@ -419,10 +600,69 @@ impl Render for SettingsView {
     }
 }
 
+fn open_skill_overwrite_dialog(
+    dir: &std::path::Path,
+    ws_entity: &Entity<Workspace>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let body = l10n::tr_args(
+        "settings.skill.confirmUpdateBody",
+        &[&dir.display().to_string()],
+    );
+    let ws = ws_entity.clone();
+    window.open_dialog(cx, move |dialog, window, cx| {
+        let ws_confirm = ws.clone();
+        dialog
+            .title(l10n::tr("settings.skill.confirmUpdateTitle"))
+            .width(px(440.))
+            .on_ok(|_, _, _| false)
+            .child(
+                v_flex()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .text_size(type_scale::BODY)
+                            .text_color(cx.theme().secondary_foreground)
+                            .child(body.clone()),
+                    )
+                    .child(Separator::horizontal()),
+            )
+            .footer(
+                DialogFooter::new()
+                    .child(
+                        ui::dialog_button("skill-update-cancel", Cancel, window, cx)
+                            .outline()
+                            .small()
+                            .label(l10n::tr("action.cancel")),
+                    )
+                    .child(
+                        Button::new("skill-update-confirm")
+                            .danger()
+                            .small()
+                            .label(l10n::tr("settings.skill.confirmUpdateAction"))
+                            .on_click(move |_, window, cx| {
+                                window.close_dialog(cx);
+                                ws_confirm.update(cx, Workspace::install_agent_skill);
+                            }),
+                    ),
+            )
+    });
+}
+
 fn setting_row(
     title: impl Into<SharedString>,
     subtitle: Option<String>,
     control: impl IntoElement,
+    cx: &App,
+) -> AnyElement {
+    setting_row_optional(title, subtitle, Some(control.into_any_element()), cx)
+}
+
+fn setting_row_optional(
+    title: impl Into<SharedString>,
+    subtitle: Option<String>,
+    control: Option<AnyElement>,
     cx: &App,
 ) -> AnyElement {
     h_flex()
@@ -445,7 +685,9 @@ fn setting_row(
                 )
                 .when_some(subtitle, |d, sub| d.child(ui::caption(sub, cx))),
         )
-        .child(div().flex_shrink_0().child(control))
+        .when_some(control, |d, ctrl| {
+            d.child(div().flex_shrink_0().child(ctrl))
+        })
         .into_any_element()
 }
 

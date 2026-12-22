@@ -114,8 +114,11 @@ impl Workspace {
         self.store.data_mut().last_page = Some(section.clone());
 
         self.active_page = section;
-        if let Page::Project(id) = self.active_page {
-            self.load_project(id, cx);
+        match self.active_page {
+            Page::Project(id) => self.load_project(id, cx),
+            #[cfg(not(test))]
+            Page::Settings => self.refresh_cli_status(cx),
+            _ => {}
         }
         self.save_preferences();
         cx.notify();
