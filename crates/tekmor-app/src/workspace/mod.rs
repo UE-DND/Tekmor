@@ -1081,4 +1081,93 @@ mod tests {
         assert_eq!(usage.flash_bytes, 32 * 1024);
         assert!((usage.utilization() - 0.25).abs() < 0.001);
     }
+
+    #[gpui_kit::test]
+    fn standalone_pages_isolate_active_console_and_preserve_project_layout(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::AppContext as _;
+        use tekmor_workbench::console_buffer::LineKind;
+
+        let _guard = crate::lock_workspace_test();
+        let root = std::env::temp_dir().join(format!("tekmor-ws-layout-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let _cleanup =
+            std::mem::DropGuard::new(root.clone(), |dir| std::fs::remove_dir_all(dir).unwrap());
+        let mut store = PreferencesStore::load_or_default(root.join("settings.json")).unwrap();
+        store.data_mut().auto_check_updates = false;
+        let ws = cx.new(|cx| Workspace::initialize(store, cx));
+
+        ws.update(cx, |w, cx| {
+            let project_id = Uuid::new_v4();
+            let mut project = ProjectState::new(
+                StoredProjectEntry {
+                    id: project_id,
+                    name: "Blink".into(),
+                    path: root,
+                },
+                ProjectPreferences::default(),
+                None,
+            );
+            project.needs_discovery = false;
+            w.projects.push(project);
+            w.navigate(Page::Project(project_id), cx);
+            w.toggle_workbench_split(cx);
+            w.show_pane(ConsolePane::BuildLog, cx);
+            let saved_layout = w.store.data().workbench_layout.clone();
+
+            w.flash.output.append_direct("flash marker", LineKind::Info);
+            w.serial
+                .monitor
+                .output
+                .append_direct("serial marker", LineKind::Info);
+            w.tool_log.append_direct("tools marker", LineKind::Info);
+
+            for page in [Page::Settings, Page::Flash, Page::Serial, Page::Toolchains] {
+                w.navigate(page.clone(), cx);
+                if let Some(tab) = w.active_tab_mut() {
+                    tab.clear();
+                }
+                assert_eq!(
+                    w.flash.output.buffer.transcript().contains("flash marker"),
+                    page == Page::Settings
+                );
+                assert_eq!(
+                    w.serial
+                        .monitor
+                        .output
+                        .buffer
+                        .transcript()
+                        .contains("serial marker"),
+                    matches!(page, Page::Settings | Page::Flash)
+                );
+                assert_eq!(
+                    w.tool_log.buffer.transcript().contains("tools marker"),
+                    page != Page::Toolchains
+                );
+            }
+
+            w.navigate(Page::Serial, cx);
+            assert_eq!(w.active_pane(), ConsolePane::Serial);
+            w.toggle_workbench_split(cx);
+            w.active_tab_mut().unwrap().find_open = true;
+            assert!(
+                w.console_tab(ConsoleKind::Serial, Some(Target::Serial))
+                    .unwrap()
+                    .find_open
+            );
+            assert!(
+                !w.console_tab(ConsoleKind::Serial, Some(project_id.into()))
+                    .unwrap()
+                    .find_open
+            );
+
+            w.navigate(Page::Flash, cx);
+            assert_eq!(w.active_pane(), ConsolePane::BuildLog);
+            assert!(!w.active_tab_mut().unwrap().find_open);
+
+            w.navigate(Page::Project(project_id), cx);
+            assert_eq!(w.store.data().workbench_layout, saved_layout);
+        });
+    }
 }

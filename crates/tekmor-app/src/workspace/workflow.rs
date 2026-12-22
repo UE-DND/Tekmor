@@ -512,7 +512,7 @@ mod tests {
     fn uart_reservations_survive_navigation_and_release_only_at_completion(
         cx: &mut TestAppContext,
     ) {
-        let _guard = crate::lock_ui_test();
+        let _guard = crate::lock_workspace_test();
         let root = std::env::temp_dir().join(format!("tekmor-reservation-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let _cleanup =

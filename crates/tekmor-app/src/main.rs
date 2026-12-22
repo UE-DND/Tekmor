@@ -102,10 +102,10 @@ fn main() {
         });
 }
 
-// Workspace initialization and language switches change process-wide labels and layout.
-// Keep them stable between rendering a frame and dispatching a click.
+// Workspace initialization mutates process-wide localization state.
+// Serialize headless Workspace tests so they do not race on active language.
 #[cfg(test)]
-fn lock_ui_test() -> std::sync::MutexGuard<'static, ()> {
+fn lock_workspace_test() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     LOCK.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
