@@ -26,9 +26,9 @@ APP_BUNDLE="${STAGE_DIR}/Tekmor.app"
 rm -rf "${STAGE_DIR}"
 mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources" "${APP_BUNDLE}/Contents/Resources/en.lproj" "${APP_BUNDLE}/Contents/Resources/zh-Hans.lproj" "${OUT_DIR}"
 
-cp "${BIN_PATH}" "${APP_BUNDLE}/Contents/MacOS/Tekmor"
+cp "${BIN_PATH}" "${APP_BUNDLE}/Contents/MacOS/TekmorApp"
 cp "${CLI_PATH}" "${APP_BUNDLE}/Contents/MacOS/tekmor"
-chmod +x "${APP_BUNDLE}/Contents/MacOS/Tekmor" "${APP_BUNDLE}/Contents/MacOS/tekmor"
+chmod +x "${APP_BUNDLE}/Contents/MacOS/TekmorApp" "${APP_BUNDLE}/Contents/MacOS/tekmor"
 cp "${ROOT_DIR}/assets/icons/tekmor.icns" "${APP_BUNDLE}/Contents/Resources/tekmor.icns"
 
 cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
@@ -46,7 +46,7 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
     <string>zh-Hans</string>
   </array>
   <key>CFBundleExecutable</key>
-  <string>Tekmor</string>
+  <string>TekmorApp</string>
   <key>CFBundleIconFile</key>
   <string>tekmor</string>
   <key>CFBundleIdentifier</key>
@@ -83,6 +83,11 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
 </dict>
 </plist>
 EOF
+
+# Case-insensitive volumes can silently overwrite the GUI with the CLI.
+EXECUTABLE="$(plutil -extract CFBundleExecutable raw "${APP_BUNDLE}/Contents/Info.plist")"
+cmp "${BIN_PATH}" "${APP_BUNDLE}/Contents/MacOS/${EXECUTABLE}"
+cmp "${CLI_PATH}" "${APP_BUNDLE}/Contents/MacOS/tekmor"
 
 if [[ -n "${CODESIGN_IDENTITY:-}" ]]; then
   # Sign inside-out without --deep or GUI entitlements on the headless CLI binary.
