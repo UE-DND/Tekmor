@@ -172,6 +172,26 @@ fn write_or_remove(path: &Path, bytes: Option<&[u8]>) -> Result<()> {
     }
 }
 
+/// Check access before requesting permission to change the system command.
+pub(super) fn preflight(dir: &Path, install: bool) -> Result<()> {
+    let status = skill_install_status(dir)?;
+    if !install && matches!(status, SkillInstallStatus::NotInstalled { .. }) {
+        return Ok(());
+    }
+    for parent in [dir, &dir.join("references")] {
+        let mut existing = parent;
+        while !existing.try_exists()? {
+            existing = existing
+                .parent()
+                .ok_or_else(|| TekmorError::tr("cli.missingSkillHome"))?;
+        }
+        let probe = existing.join(format!(".tekmor-check-{}", uuid::Uuid::new_v4()));
+        drop(fs::File::create_new(&probe)?);
+        fs::remove_file(probe)?;
+    }
+    Ok(())
+}
+
 /// Installs the two managed files and preserves all other directory entries.
 pub fn install_skill(dir: &Path, force: bool) -> Result<Vec<PathBuf>> {
     edit_files(dir, true, force)?;

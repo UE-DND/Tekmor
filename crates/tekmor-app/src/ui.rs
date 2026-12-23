@@ -16,6 +16,7 @@ use gpui_kit::{
 use tekmor_core::l10n;
 
 /// Configuration for a destructive confirmation alert dialog.
+#[derive(Clone)]
 pub struct DestructiveConfirmSpec {
     pub title: String,
     pub body: String,

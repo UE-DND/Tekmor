@@ -303,7 +303,7 @@ impl Workspace {
     }
 
     pub fn launch_update(&mut self, cx: &mut Context<'_, Self>) {
-        if self.busy() || !self.updater.can_restart() {
+        if self.busy() || self.cli_task.is_some() || !self.updater.can_restart() {
             return;
         }
         let Some(path) = self.updater.staged_package.clone() else {
@@ -336,152 +336,36 @@ impl Workspace {
         cx.notify();
     }
 
-    #[cfg(any(not(test), target_os = "macos"))]
-    pub fn refresh_cli_status(&self, _cx: &mut Context<'_, Self>) {
+    /// Keep the previous rows visible while checking or changing their state.
+    pub fn run_cli_task(&mut self, task: super::CliTask, cx: &mut Context<'_, Self>) {
+        use super::CliTask;
         use tekmor_core::cli_support::{
             SkillTarget, cli_install_status, skill_install_status, skill_target_dir,
         };
+        if self.cli_task.is_some() || matches!(self.updater.status, UpdateStatus::Installing) {
+            return;
+        }
+        self.cli_task = Some(task);
         self.spawn_thread(
-            || {
-                let cli = cli_install_status();
-                let skill =
-                    skill_target_dir(SkillTarget::Agents).and_then(|d| skill_install_status(&d));
-                (cli, skill)
+            move || {
+                let change = match task {
+                    CliTask::Change(action) => action.apply(),
+                    CliTask::Refresh => Ok(()),
+                };
+                let skill = skill_target_dir(SkillTarget::Agents)
+                    .and_then(|dir| skill_install_status(&dir));
+                (change, cli_install_status(), skill)
             },
-            |w, (cli, skill), _| {
+            move |w, (change, cli, skill), cx| {
+                w.cli_task = None;
+                if let Err(e) = change
+                    && !e.is_cancelled()
+                {
+                    w.report_error(e, cx);
+                }
                 w.cli_status = Some(cli);
                 w.skill_status = Some(skill);
-            },
-        );
-    }
-
-    #[cfg(target_os = "macos")]
-    pub fn install_cli_command(&mut self, cx: &mut Context<'_, Self>) {
-        use std::path::Path;
-        use tekmor_core::cli_support::{
-            CliInstallStatus, MACOS_CLI_LINK_PATH, SkillTarget, cli_executable_path,
-            install_cli_symlink, install_skill, skill_target_dir,
-        };
-        if self.cli_action != super::CliActionState::Idle {
-            return;
-        }
-        let installed_link = match self.cli_status.as_ref() {
-            Some(CliInstallStatus::Installed { path, .. }) => Some(path.clone()),
-            _ => None,
-        };
-        let cli_path = if installed_link.is_some() {
-            None
-        } else {
-            let Some(path) = cli_executable_path() else {
-                return self.report_error(l10n::tr("settings.cli.bundledMissing"), cx);
-            };
-            Some(path)
-        };
-        self.cli_action = super::CliActionState::Installing;
-        self.spawn_thread(
-            move || {
-                let link_path = if let Some(path) = installed_link {
-                    path
-                } else {
-                    let Some(cli_path) = cli_path.as_deref() else {
-                        return Ok(None);
-                    };
-                    let Some(link_path) =
-                        install_cli_symlink(cli_path, Path::new(MACOS_CLI_LINK_PATH))?
-                    else {
-                        return Ok(None);
-                    };
-                    link_path
-                };
-                let skill_res = skill_target_dir(SkillTarget::Agents).and_then(|dir| {
-                    install_skill(&dir, true)?;
-                    Ok(dir)
-                });
-                Ok::<_, TekmorError>(Some((link_path, skill_res)))
-            },
-            |w, result, cx| {
-                w.cli_action = super::CliActionState::Idle;
-                match result {
-                    Ok(Some((cli_path, Ok(skill_dir)))) => {
-                        w.set_banner(
-                            theme::CalloutKind::Success,
-                            l10n::tr_args(
-                                "settings.cli.installedNotice",
-                                &[
-                                    &cli_path.display().to_string(),
-                                    &skill_dir.display().to_string(),
-                                ],
-                            ),
-                        );
-                    }
-                    Ok(Some((cli_path, Err(skill_err)))) => {
-                        w.set_banner(
-                            theme::CalloutKind::Danger,
-                            l10n::tr_args(
-                                "settings.cli.skillInstallFailed",
-                                &[&cli_path.display().to_string(), &skill_err.to_string()],
-                            ),
-                        );
-                    }
-                    Ok(None) => {}
-                    Err(err) => w.set_banner(theme::CalloutKind::Danger, err.to_string()),
-                }
-                w.refresh_cli_status(cx);
-            },
-        );
-        cx.notify();
-    }
-
-    #[cfg(target_os = "macos")]
-    pub fn uninstall_cli_command(&mut self, cx: &mut Context<'_, Self>) {
-        use std::path::Path;
-        use tekmor_core::cli_support::{
-            MACOS_CLI_LINK_PATH, SkillTarget, skill_target_dir, uninstall_cli_symlink,
-            uninstall_skill,
-        };
-        if self.cli_action != super::CliActionState::Idle {
-            return;
-        }
-        self.cli_action = super::CliActionState::Uninstalling;
-        self.spawn_thread(
-            move || {
-                let Some(link_path) = uninstall_cli_symlink(Path::new(MACOS_CLI_LINK_PATH))? else {
-                    return Ok(None);
-                };
-                let skill_res = skill_target_dir(SkillTarget::Agents).and_then(|dir| {
-                    uninstall_skill(&dir)?;
-                    Ok(dir)
-                });
-                Ok::<_, TekmorError>(Some((link_path, skill_res)))
-            },
-            |w, result, cx| {
-                w.cli_action = super::CliActionState::Idle;
-                match result {
-                    Ok(Some((cli_path, Ok(skill_dir)))) => {
-                        w.set_banner(
-                            theme::CalloutKind::Success,
-                            l10n::tr_args(
-                                "settings.cli.uninstalledNotice",
-                                &[
-                                    &cli_path.display().to_string(),
-                                    &skill_dir.display().to_string(),
-                                ],
-                            ),
-                        );
-                    }
-                    Ok(Some((cli_path, Err(skill_err)))) => {
-                        w.set_banner(
-                            theme::CalloutKind::Danger,
-                            l10n::tr_args(
-                                "settings.cli.skillUninstallFailed",
-                                &[&cli_path.display().to_string(), &skill_err.to_string()],
-                            ),
-                        );
-                    }
-                    Ok(None) => {}
-                    Err(err) => w.set_banner(theme::CalloutKind::Danger, err.to_string()),
-                }
-                w.refresh_cli_status(cx);
+                cx.notify();
             },
         );
         cx.notify();

@@ -266,14 +266,14 @@ pub struct SerialState {
     pub state: TargetState,
     pub monitor: MonitorState,
 }
-/// Tracks an in-flight CLI / Agent Skill install or uninstall operation.
-#[cfg(target_os = "macos")]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum CliActionState {
-    #[default]
-    Idle,
-    Installing,
-    Uninstalling,
+
+/// Serializes status reads and writes without blocking unrelated workbench actions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CliTask {
+    /// Read the current registration and files.
+    Refresh,
+    /// Apply a user request and reload both rows.
+    Change(tekmor_core::cli_support::CliAction),
 }
 
 /// Coordinates navigation, open projects and ongoing work on the `GPUI` thread.
@@ -293,9 +293,8 @@ pub struct Workspace {
     pub cube_cli: Option<CubeCLI>,
     pub tool_status: Option<CubeToolStatus>,
     pub online_bundles: HashMap<String, CubeOnlineBundle>,
-    pub cli_status: Option<tekmor_core::cli_support::CliInstallStatus>,
-    #[cfg(target_os = "macos")]
-    pub cli_action: CliActionState,
+    pub cli_status: Option<Result<tekmor_core::cli_support::CliInstallStatus>>,
+    pub cli_task: Option<CliTask>,
     pub skill_status: Option<Result<tekmor_core::cli_support::SkillInstallStatus>>,
     pub updater: AppUpdaterState,
     pub active_task: Option<ActiveTask>,
@@ -400,8 +399,7 @@ impl Workspace {
             tool_status: None,
             online_bundles: HashMap::new(),
             cli_status: None,
-            #[cfg(target_os = "macos")]
-            cli_action: CliActionState::Idle,
+            cli_task: None,
             skill_status: None,
             updater: AppUpdaterState::new(
                 env!("CARGO_PKG_VERSION"),
@@ -430,7 +428,7 @@ impl Workspace {
         #[cfg(not(test))]
         {
             ws.refresh_tool_status(cx);
-            ws.refresh_cli_status(cx);
+            ws.run_cli_task(CliTask::Refresh, cx);
         }
 
         if ws.store.data().auto_check_updates && ws.updater.can_check() {
@@ -912,6 +910,10 @@ impl Workspace {
     }
 
     pub fn prepare_for_quit(&mut self, cx: &mut Context<'_, Self>) -> bool {
+        if matches!(self.cli_task, Some(CliTask::Change(_))) {
+            self.report_error(l10n::tr("settings.cli.busy"), cx);
+            return false;
+        }
         if matches!(self.updater.status, UpdateStatus::Installing)
             && !self.updater.is_installer_handoff()
         {

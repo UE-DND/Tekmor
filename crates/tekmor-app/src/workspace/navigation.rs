@@ -117,7 +117,7 @@ impl Workspace {
         match self.active_page {
             Page::Project(id) => self.load_project(id, cx),
             #[cfg(not(test))]
-            Page::Settings => self.refresh_cli_status(cx),
+            Page::Settings => self.run_cli_task(super::CliTask::Refresh, cx),
             _ => {}
         }
         self.save_preferences();

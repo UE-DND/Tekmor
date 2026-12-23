@@ -65,7 +65,12 @@ fn builder(global: &GlobalArgs) -> CMakeBuild {
 }
 
 pub fn version(global: &GlobalArgs, mode: OutputMode) -> CmdResult {
-    let exe = cli_executable_path().map_or_default(|p| p.display().to_string());
+    let exe = with_cmd(
+        "version",
+        cli_executable_path()
+            .and_then(|p| p.ok_or_else(|| TekmorError::tr("settings.cli.bundledMissing"))),
+    )
+    .map(|p| p.display().to_string())?;
     let inst = installation(global);
     let cube_installed = with_cmd("version", inst.cli())?.is_some();
     let ver = env!("CARGO_PKG_VERSION");
@@ -92,7 +97,12 @@ pub fn status(
     cancel: &CancelToken,
 ) -> CmdResult {
     let cmd = "status";
-    let exe = cli_executable_path().map_or_default(|p| p.display().to_string());
+    let exe = with_cmd(
+        cmd,
+        cli_executable_path()
+            .and_then(|p| p.ok_or_else(|| TekmorError::tr("settings.cli.bundledMissing"))),
+    )
+    .map(|p| p.display().to_string())?;
     let ver = env!("CARGO_PKG_VERSION");
     let inst = installation(global);
     let cube = with_cmd(cmd, inst.cli())?;

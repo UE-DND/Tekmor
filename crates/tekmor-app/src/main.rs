@@ -50,6 +50,10 @@ fn load_settings() -> Result<PreferencesStore, String> {
 }
 
 fn main() {
+    #[cfg(target_os = "windows")]
+    if let Some(code) = tekmor_core::cli_support::handle_installer_request() {
+        std::process::exit(code);
+    }
     let settings = load_settings();
 
     gpui_kit::application()

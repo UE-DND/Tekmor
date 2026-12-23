@@ -1,28 +1,22 @@
 use crate::command_runner::CancelToken;
-#[cfg(target_os = "macos")]
-use crate::error::ErrorCode;
 use crate::error::{Result, TekmorError};
-#[cfg(target_os = "macos")]
-use crate::l10n;
-#[cfg(target_os = "macos")]
-use std::path::Path;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 #[cfg(target_os = "windows")]
 use std::time::Duration;
-#[cfg(target_os = "macos")]
-use uuid::Uuid;
 
-/// Canonical symlink destination for the macOS `tekmor` CLI binary.
 #[cfg(target_os = "macos")]
-pub const MACOS_CLI_LINK_PATH: &str = "/usr/local/bin/tekmor";
-
+mod macos;
 mod skill;
 pub use skill::{
     SKILL_CONTRACT_MD, SKILL_MD, SkillInstallStatus, SkillTarget, install_skill,
     skill_install_status, skill_target_dir, sync_skill_on_upgrade, uninstall_skill,
 };
+#[cfg(target_os = "windows")]
+mod system_path;
+#[cfg(target_os = "windows")]
+pub use system_path::handle_installer_request;
 
 /// Observed installation status of the `tekmor` CLI on this machine.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,341 +37,130 @@ pub enum CliInstallStatus {
     Occupied { path: PathBuf, is_dir: bool },
 }
 
-/// Locates the `tekmor` CLI binary bundled alongside the running executable (or self if run from CLI).
-#[must_use]
-pub fn cli_executable_path() -> Option<PathBuf> {
-    let current = std::env::current_exe().ok()?;
-    let current = dunce::canonicalize(&current).unwrap_or(current);
-    let cli_name = if cfg!(target_os = "windows") {
+/// Locates the CLI bundled with the current executable, including Cargo builds.
+pub fn cli_executable_path() -> Result<Option<PathBuf>> {
+    let current = dunce::canonicalize(std::env::current_exe()?)?;
+    let name = if cfg!(target_os = "windows") {
         "tekmor.exe"
     } else {
         "tekmor"
     };
     if current
         .file_name()
-        .is_some_and(|name| name.eq_ignore_ascii_case(cli_name))
+        .is_some_and(|n| n.eq_ignore_ascii_case(name))
     {
-        return Some(current);
+        return Ok(Some(current));
     }
-    let dir = current.parent()?;
-    #[cfg(target_os = "macos")]
-    let candidates = [dir.join("tekmor")];
-    #[cfg(target_os = "windows")]
-    let candidates = [dir.join("bin").join("tekmor.exe"), dir.join("tekmor.exe")];
-    candidates
-        .into_iter()
-        .find(|candidate| candidate.is_file())
-        .map(|candidate| dunce::canonicalize(&candidate).unwrap_or(candidate))
-}
-
-#[cfg(target_os = "macos")]
-fn resolve_link_target(link_path: &Path, raw: &Path) -> PathBuf {
-    let candidate = if raw.is_absolute() {
-        raw.to_path_buf()
-    } else {
-        link_path
-            .parent()
-            .unwrap_or_else(|| Path::new("/"))
-            .join(raw)
-    };
-    dunce::canonicalize(&candidate).unwrap_or(candidate)
-}
-
-/// Inspects whether `tekmor` is currently reachable from the system `PATH` (Windows) or symlink (macOS).
-#[must_use]
-pub fn cli_install_status() -> CliInstallStatus {
-    let bundled = cli_executable_path();
-
-    #[cfg(target_os = "macos")]
-    {
-        let Some(expected_target) = bundled else {
-            return CliInstallStatus::BundledNotFound;
-        };
-        let link = PathBuf::from(MACOS_CLI_LINK_PATH);
-        let Ok(meta) = std::fs::symlink_metadata(&link) else {
-            return CliInstallStatus::NotInstalled {
-                bundled: expected_target,
-            };
-        };
-        if meta.file_type().is_symlink() {
-            let raw_target = std::fs::read_link(&link).ok();
-            let resolved = raw_target.as_deref().map(|t| resolve_link_target(&link, t));
-            if resolved.as_ref() == Some(&expected_target) {
-                return CliInstallStatus::Installed {
-                    path: link,
-                    target: expected_target,
-                };
-            }
-            return CliInstallStatus::Outdated {
-                link,
-                current_target: resolved.or(raw_target),
-                expected_target,
-            };
-        }
-        CliInstallStatus::Occupied {
-            is_dir: meta.file_type().is_dir(),
-            path: link,
-        }
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        if let Some(found) = find_on_path("tekmor.exe") {
-            let target = dunce::canonicalize(&found).unwrap_or_else(|_| found.clone());
-            if let Some(expected_target) = bundled
-                && target != expected_target
-            {
-                return CliInstallStatus::Outdated {
-                    link: found,
-                    current_target: Some(target),
-                    expected_target,
-                };
-            }
-            return CliInstallStatus::Installed {
-                path: found,
-                target,
-            };
-        }
-        bundled.map_or(CliInstallStatus::BundledNotFound, |bundled| {
-            CliInstallStatus::NotInstalled { bundled }
-        })
-    }
-}
-
-#[cfg(target_os = "windows")]
-fn find_on_path(binary_name: &str) -> Option<PathBuf> {
-    let path_var = std::env::var_os("PATH")?;
-    std::env::split_paths(&path_var)
-        .filter(|dir| !dir.as_os_str().is_empty())
-        .map(|dir| dir.join(binary_name))
-        .find(|candidate| candidate.is_file())
-}
-
-/// Creates or updates the macOS CLI symlink, trying unprivileged atomic swap first and falling
-/// back to `osascript` administrator privileges. Returns `Ok(None)` when the user cancels.
-#[cfg(target_os = "macos")]
-pub fn install_cli_symlink(cli_path: &Path, link_path: &Path) -> Result<Option<PathBuf>> {
-    let cli_str = cli_path
-        .to_str()
-        .ok_or_else(|| TekmorError::coded(ErrorCode::InvalidArgs, "core.cli.invalidInstallPath"))?;
-    let link_str = link_path
-        .to_str()
-        .ok_or_else(|| TekmorError::coded(ErrorCode::InvalidArgs, "core.cli.invalidInstallPath"))?;
-    if !is_safe_install_path(cli_str) || !is_safe_install_path(link_str) {
-        return Err(TekmorError::coded(
-            ErrorCode::InvalidArgs,
-            "core.cli.invalidInstallPath",
-        ));
-    }
-    let parent = link_path
+    let dir = current
         .parent()
-        .ok_or_else(|| TekmorError::coded(ErrorCode::InvalidArgs, "core.cli.invalidInstallPath"))?;
-    let canonical_cli = dunce::canonicalize(cli_path).unwrap_or_else(|_| cli_path.to_path_buf());
-
-    if std::fs::read_link(link_path)
-        .is_ok_and(|t| resolve_link_target(link_path, &t) == canonical_cli)
-    {
-        return Ok(Some(link_path.to_path_buf()));
+        .ok_or_else(|| TekmorError::tr("core.cli.invalidInstallPath"))?;
+    #[cfg(target_os = "macos")]
+    let candidates = [dir.join(name)];
+    #[cfg(target_os = "windows")]
+    let candidates = [dir.join("bin").join(name), dir.join(name)];
+    for candidate in candidates {
+        match std::fs::metadata(&candidate) {
+            Ok(meta) if meta.is_file() => return Ok(Some(dunce::canonicalize(candidate)?)),
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
     }
-
-    if try_unprivileged_symlink(&canonical_cli, link_path, parent)? {
-        return Ok(Some(link_path.to_path_buf()));
-    }
-
-    let tmp_name = format!(".tekmor-link-{}", Uuid::new_v4());
-    let tmp_link = parent.join(tmp_name);
-    let tmp_str = tmp_link
-        .to_str()
-        .ok_or_else(|| TekmorError::coded(ErrorCode::InvalidArgs, "core.cli.invalidInstallPath"))?;
-    let quoted_tmp = shell_single_quote(tmp_str);
-    let shell_cmd = format!(
-        "mkdir -p {} && ln -s {} {} && (mv -f {} {} || {{ rm -f {}; exit 1; }})",
-        shell_single_quote(parent.to_str().ok_or_else(|| TekmorError::coded(
-            ErrorCode::InvalidArgs,
-            "core.cli.invalidInstallPath"
-        ))?),
-        shell_single_quote(canonical_cli.to_str().ok_or_else(|| TekmorError::coded(
-            ErrorCode::InvalidArgs,
-            "core.cli.invalidInstallPath"
-        ))?),
-        quoted_tmp,
-        quoted_tmp,
-        shell_single_quote(link_str),
-        quoted_tmp,
-    );
-    let script = format!(
-        "do shell script {} with administrator privileges",
-        applescript_quote(&shell_cmd)
-    );
-    let output = std::process::Command::new("/usr/bin/osascript")
-        .args(["-e", &script])
-        .output()?;
-    if output.status.success() {
-        return Ok(Some(link_path.to_path_buf()));
-    }
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    if stderr.contains("User canceled") || stderr.contains("(-128)") {
-        return Ok(None);
-    }
-    Err(TekmorError::coded_args(
-        ErrorCode::ToolFailed,
-        "core.cli.installFailed",
-        &[&clean_osascript_error(&stderr)],
-    ))
+    Ok(None)
 }
 
-/// Removes the macOS CLI symlink if present, refusing to delete non-symlink files or directories.
-///
-/// Tries unprivileged removal first and falls back to `osascript` administrator privileges.
-/// Returns `Ok(None)` when the user cancels authorization.
-#[cfg(target_os = "macos")]
-pub fn uninstall_cli_symlink(link_path: &Path) -> Result<Option<PathBuf>> {
-    let link_str = link_path
-        .to_str()
-        .ok_or_else(|| TekmorError::coded(ErrorCode::InvalidArgs, "core.cli.invalidInstallPath"))?;
-    if !is_safe_install_path(link_str) {
-        return Err(TekmorError::coded(
-            ErrorCode::InvalidArgs,
-            "core.cli.invalidInstallPath",
-        ));
+/// Reports registration and conflicts in the machine-wide command search path.
+pub fn cli_install_status() -> Result<CliInstallStatus> {
+    let Some(bundled) = cli_executable_path()? else {
+        return Ok(CliInstallStatus::BundledNotFound);
+    };
+    #[cfg(target_os = "macos")]
+    {
+        macos::status(bundled)
     }
-    match std::fs::symlink_metadata(link_path) {
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(Some(link_path.to_path_buf()));
+    #[cfg(target_os = "windows")]
+    {
+        system_path::status(bundled)
+    }
+}
+
+/// A user-initiated change to the bundled command or the default Agent Skill.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CliAction {
+    /// Enable command lookup without installing the skill.
+    InstallCli,
+    /// Enable command lookup before installing or repairing the skill.
+    InstallSkill,
+    /// Disable command lookup and remove the invoking user's skill.
+    RemoveCli,
+    /// Remove the skill while keeping the command available.
+    RemoveSkill,
+}
+
+impl CliAction {
+    /// Apply dependency changes as the invoking user. Only CLI registration may elevate.
+    pub fn apply(self) -> Result<()> {
+        match self {
+            Self::InstallCli => register_cli().map(|_| ()),
+            Self::RemoveSkill => {
+                uninstall_skill(&skill_target_dir(SkillTarget::Agents)?).map(|_| ())
+            }
+            Self::InstallSkill => {
+                let dir = skill_target_dir(SkillTarget::Agents)?;
+                skill::preflight(&dir, true)?;
+                let changed = register_cli()?;
+                install_skill(&dir, true).map(|_| ()).map_err(|e| {
+                    if changed {
+                        TekmorError::tr_args("settings.skill.partialInstall", &[&e.to_string()])
+                    } else {
+                        e
+                    }
+                })
+            }
+            Self::RemoveCli => {
+                let dir = skill_target_dir(SkillTarget::Agents)?;
+                skill::preflight(&dir, false)?;
+                let CliInstallStatus::Installed { path, .. } = cli_install_status()? else {
+                    return Err(TekmorError::tr("settings.cli.changed"));
+                };
+                #[cfg(target_os = "windows")]
+                system_path::change(&path, false)?;
+                #[cfg(target_os = "macos")]
+                macos::uninstall_cli_symlink(&path)?;
+                uninstall_skill(&dir).map(|_| ()).map_err(|e| {
+                    TekmorError::tr_args("settings.skill.partialRemove", &[&e.to_string()])
+                })
+            }
         }
-        Err(err) => return Err(TekmorError::Io(err.to_string())),
-        Ok(meta) if !meta.file_type().is_symlink() => {
-            let key = if meta.file_type().is_dir() {
-                "core.cli.targetIsDirectory"
-            } else {
-                "core.cli.targetOccupied"
-            };
-            return Err(TekmorError::coded_args(
-                ErrorCode::InvalidConfig,
-                key,
-                &[&link_path.display().to_string()],
+    }
+}
+
+fn register_cli() -> Result<bool> {
+    let bundled = match cli_install_status()? {
+        CliInstallStatus::Installed { .. } => return Ok(false),
+        CliInstallStatus::BundledNotFound => {
+            return Err(TekmorError::tr("settings.cli.bundledMissing"));
+        }
+        CliInstallStatus::Occupied { path, is_dir } => {
+            return Err(TekmorError::tr_args(
+                if is_dir {
+                    "settings.cli.occupiedDir"
+                } else {
+                    "settings.cli.occupiedFile"
+                },
+                &[&path.display().to_string()],
             ));
         }
-        Ok(_) => {}
-    }
-
-    match std::fs::remove_file(link_path) {
-        Ok(()) => return Ok(Some(link_path.to_path_buf())),
-        Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {}
-        Err(err) => return Err(TekmorError::Io(err.to_string())),
-    }
-
-    let quoted_link = shell_single_quote(link_str);
-    let shell_cmd = format!(
-        "if [ -L {quoted_link} ]; then rm -f {quoted_link}; elif [ -e {quoted_link} ]; then exit 1; fi"
-    );
-    let script = format!(
-        "do shell script {} with administrator privileges",
-        applescript_quote(&shell_cmd)
-    );
-    let output = std::process::Command::new("/usr/bin/osascript")
-        .args(["-e", &script])
-        .output()?;
-    if output.status.success() {
-        return Ok(Some(link_path.to_path_buf()));
-    }
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    if stderr.contains("User canceled") || stderr.contains("(-128)") {
-        return Ok(None);
-    }
-    Err(TekmorError::coded_args(
-        ErrorCode::ToolFailed,
-        "core.cli.uninstallFailed",
-        &[&clean_osascript_error(&stderr)],
-    ))
-}
-
-#[cfg(target_os = "macos")]
-fn clean_osascript_error(stderr: &str) -> String {
-    let trimmed = stderr.trim();
-    if trimmed.is_empty() {
-        return l10n::tr("core.cli.adminFailed");
-    }
-    let msg = trimmed
-        .split_once("execution error:")
-        .map_or(trimmed, |(_, rest)| rest.trim());
-    let msg = match msg.rsplit_once(" (") {
-        Some((prefix, code))
-            if code.ends_with(')')
-                && code[..code.len() - 1]
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || b == b'-') =>
-        {
-            prefix.trim()
-        }
-        _ => msg,
+        CliInstallStatus::NotInstalled { bundled }
+        | CliInstallStatus::Outdated {
+            expected_target: bundled,
+            ..
+        } => bundled,
     };
-    if msg.is_empty() {
-        l10n::tr("core.cli.adminFailed")
-    } else {
-        msg.to_string()
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn try_unprivileged_symlink(cli_path: &Path, link_path: &Path, parent: &Path) -> Result<bool> {
-    if !parent.exists()
-        && let Err(err) = std::fs::create_dir_all(parent)
-    {
-        return if err.kind() == std::io::ErrorKind::PermissionDenied {
-            Ok(false)
-        } else {
-            Err(TekmorError::Io(err.to_string()))
-        };
-    }
-    if let Ok(meta) = std::fs::symlink_metadata(link_path)
-        && !meta.file_type().is_symlink()
-    {
-        let key = if meta.file_type().is_dir() {
-            "core.cli.targetIsDirectory"
-        } else {
-            "core.cli.targetOccupied"
-        };
-        return Err(TekmorError::coded_args(
-            ErrorCode::InvalidConfig,
-            key,
-            &[&link_path.display().to_string()],
-        ));
-    }
-
-    let tmp_link = parent.join(format!(".tekmor-link-{}", Uuid::new_v4()));
-    match std::os::unix::fs::symlink(cli_path, &tmp_link) {
-        Ok(()) => {}
-        Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => return Ok(false),
-        Err(err) => return Err(TekmorError::Io(err.to_string())),
-    }
-    let cleanup = std::mem::DropGuard::new(&tmp_link, |path| {
-        let _ = std::fs::remove_file(path);
-    });
-    match std::fs::rename(&tmp_link, link_path) {
-        Ok(()) => {
-            std::mem::DropGuard::dismiss(cleanup);
-            Ok(true)
-        }
-        Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => Ok(false),
-        Err(err) => Err(TekmorError::Io(err.to_string())),
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn is_safe_install_path(path: &str) -> bool {
-    !path.is_empty() && !path.contains(['\0', '\r', '\n'])
-}
-
-#[cfg(target_os = "macos")]
-fn shell_single_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
-}
-
-#[cfg(target_os = "macos")]
-fn applescript_quote(value: &str) -> String {
-    let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
-    format!("\"{escaped}\"")
+    #[cfg(target_os = "macos")]
+    macos::install_cli_symlink(&bundled, std::path::Path::new(macos::MACOS_CLI_LINK_PATH))?;
+    #[cfg(target_os = "windows")]
+    system_path::change(&bundled, true)?;
+    Ok(true)
 }
 
 static INTERRUPT_REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -683,101 +466,5 @@ pub fn read_line_cancellable(cancel: &CancelToken) -> Result<Option<String>> {
         } else {
             Ok(Some(line))
         }
-    }
-}
-
-#[cfg(all(test, target_os = "macos"))]
-mod tests {
-    use super::*;
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn install_cli_symlink_handles_special_paths_relative_links_and_directories() {
-        let root = std::env::temp_dir().join(format!("tekmor-cli-link-{}", Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
-        let _cleanup = std::mem::DropGuard::new(root.clone(), |dir| {
-            let _ = std::fs::remove_dir_all(dir);
-        });
-        let cli = root.join("O'Brien \"Tekmor\".app").join("tekmor");
-        std::fs::create_dir_all(cli.parent().unwrap()).unwrap();
-        std::fs::write(&cli, b"stub").unwrap();
-        let bin_dir = root.join("bin");
-        let link = bin_dir.join("tekmor");
-
-        assert_eq!(
-            install_cli_symlink(&cli, &link).unwrap().as_deref(),
-            Some(link.as_path())
-        );
-        let canonical_cli = dunce::canonicalize(&cli).unwrap();
-        assert_eq!(std::fs::read_link(&link).unwrap(), canonical_cli);
-
-        // Second call is idempotent.
-        assert_eq!(
-            install_cli_symlink(&cli, &link).unwrap().as_deref(),
-            Some(link.as_path())
-        );
-
-        // Relative symlink pointing to the same CLI is recognized relative to `link.parent()`.
-        std::fs::remove_file(&link).unwrap();
-        std::os::unix::fs::symlink("../O'Brien \"Tekmor\".app/tekmor", &link).unwrap();
-        assert_eq!(
-            install_cli_symlink(&cli, &link).unwrap().as_deref(),
-            Some(link.as_path())
-        );
-        assert_eq!(
-            std::fs::read_link(&link).unwrap(),
-            Path::new("../O'Brien \"Tekmor\".app/tekmor")
-        );
-
-        // Replacing an outdated symlink succeeds atomically without losing the path.
-        std::fs::remove_file(&link).unwrap();
-        std::os::unix::fs::symlink("/nonexistent/old-tekmor", &link).unwrap();
-        assert_eq!(
-            install_cli_symlink(&cli, &link).unwrap().as_deref(),
-            Some(link.as_path())
-        );
-        assert_eq!(std::fs::read_link(&link).unwrap(), canonical_cli);
-
-        // Existing real directory and regular file are rejected rather than replaced.
-        let dir_target = root.join("dir-target");
-        std::fs::create_dir_all(&dir_target).unwrap();
-        let err = install_cli_symlink(&cli, &dir_target).unwrap_err();
-        assert_eq!(err.code(), ErrorCode::InvalidConfig);
-        assert!(dir_target.is_dir());
-
-        let file_target = root.join("file-target");
-        std::fs::write(&file_target, b"custom").unwrap();
-        let err = install_cli_symlink(&cli, &file_target).unwrap_err();
-        assert_eq!(err.code(), ErrorCode::InvalidConfig);
-        assert_eq!(std::fs::read(&file_target).unwrap(), b"custom");
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn uninstall_cli_symlink_removes_links_and_preserves_regular_files() {
-        let root = std::env::temp_dir().join(format!("tekmor-cli-unlink-{}", Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
-        let _cleanup = std::mem::DropGuard::new(root.clone(), |dir| {
-            let _ = std::fs::remove_dir_all(dir);
-        });
-        let link = root.join("tekmor");
-        std::os::unix::fs::symlink("/nonexistent/tekmor", &link).unwrap();
-        assert_eq!(
-            uninstall_cli_symlink(&link).unwrap().as_deref(),
-            Some(link.as_path())
-        );
-        assert!(std::fs::symlink_metadata(&link).is_err());
-
-        // Idempotent when already removed.
-        assert_eq!(
-            uninstall_cli_symlink(&link).unwrap().as_deref(),
-            Some(link.as_path())
-        );
-
-        let file = root.join("regular");
-        std::fs::write(&file, b"keep").unwrap();
-        let err = uninstall_cli_symlink(&file).unwrap_err();
-        assert_eq!(err.code(), ErrorCode::InvalidConfig);
-        assert_eq!(std::fs::read(&file).unwrap(), b"keep");
     }
 }
