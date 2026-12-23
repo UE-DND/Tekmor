@@ -267,6 +267,7 @@ pub struct SerialState {
     pub monitor: MonitorState,
 }
 /// Tracks an in-flight CLI / Agent Skill install or uninstall operation.
+#[cfg(target_os = "macos")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CliActionState {
     #[default]
@@ -293,6 +294,7 @@ pub struct Workspace {
     pub tool_status: Option<CubeToolStatus>,
     pub online_bundles: HashMap<String, CubeOnlineBundle>,
     pub cli_status: Option<tekmor_core::cli_support::CliInstallStatus>,
+    #[cfg(target_os = "macos")]
     pub cli_action: CliActionState,
     pub skill_status: Option<Result<tekmor_core::cli_support::SkillInstallStatus>>,
     pub updater: AppUpdaterState,
@@ -398,6 +400,7 @@ impl Workspace {
             tool_status: None,
             online_bundles: HashMap::new(),
             cli_status: None,
+            #[cfg(target_os = "macos")]
             cli_action: CliActionState::Idle,
             skill_status: None,
             updater: AppUpdaterState::new(

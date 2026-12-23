@@ -10,9 +10,7 @@ use gpui_kit::component::progress::Progress;
 use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::{
-    ActiveTheme, Disableable as _, IndexPath, Sizable as _, WindowExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme, Disableable as _, IndexPath, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, Context, Entity, FontWeight, IntoElement, Render, SharedString, Subscription,
     Window, div, prelude::*, px,
@@ -486,7 +484,7 @@ impl Render for SettingsView {
             ),
             Some(CliInstallStatus::Installed { path, .. }) => {
                 let reveal_path = path.clone();
-                let mut row = h_flex()
+                let row = h_flex()
                     .items_center()
                     .gap(px(6.))
                     .child(ui::caption(l10n::tr("settings.cli.installedBadge"), cx))
@@ -500,9 +498,7 @@ impl Render for SettingsView {
                         .on_click(move |_, _, cx| cx.reveal_path(&reveal_path)),
                     );
                 #[cfg(target_os = "macos")]
-                {
-                    row = row.child(make_uninstall_btn(path.clone()));
-                }
+                let row = row.child(make_uninstall_btn(path.clone()));
                 Some(row.into_any_element())
             }
             Some(CliInstallStatus::Occupied { path, .. }) => {
@@ -647,6 +643,7 @@ fn open_destructive_confirm_dialog(
     window: &mut Window,
     cx: &mut App,
 ) {
+    use gpui_kit::component::WindowExt as _;
     let ws = ws_entity.clone();
     let on_confirm = std::rc::Rc::new(on_confirm);
     let _ = ui::open_destructive_alert_dialog(

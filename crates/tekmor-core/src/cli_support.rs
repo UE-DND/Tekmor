@@ -100,6 +100,7 @@ pub fn cli_executable_path() -> Option<PathBuf> {
         .map(|candidate| dunce::canonicalize(&candidate).unwrap_or(candidate))
 }
 
+#[cfg(target_os = "macos")]
 fn resolve_link_target(link_path: &Path, raw: &Path) -> PathBuf {
     let candidate = if raw.is_absolute() {
         raw.to_path_buf()
@@ -960,7 +961,7 @@ mod tests {
 
     #[test]
     fn uninstall_skill_removes_managed_files_prunes_empty_dirs_and_keeps_custom_files() {
-        let root = std::env::temp_dir().join(format!("tekmor-skill-rm-{}", Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("tekmor-skill-rm-{}", uuid::Uuid::new_v4()));
         let _cleanup = std::mem::DropGuard::new(root.clone(), |dir| {
             let _ = std::fs::remove_dir_all(dir);
         });
