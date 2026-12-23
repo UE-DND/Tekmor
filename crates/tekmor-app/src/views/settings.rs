@@ -5,11 +5,9 @@ use crate::workspace::Workspace;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::dialog::{Cancel, DialogFooter};
 use gpui_kit::component::input::{InputEvent, InputState, NumberInput};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState};
-use gpui_kit::component::separator::Separator;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{
@@ -642,17 +640,8 @@ impl Render for SettingsView {
 }
 
 #[cfg(target_os = "macos")]
-struct ConfirmDialogSpec {
-    title: String,
-    body: String,
-    cancel_id: &'static str,
-    confirm_id: &'static str,
-    confirm_label: String,
-}
-
-#[cfg(target_os = "macos")]
 fn open_destructive_confirm_dialog(
-    spec: ConfirmDialogSpec,
+    spec: ui::DestructiveConfirmSpec,
     on_confirm: impl Fn(&mut Workspace, &mut Context<'_, Workspace>) + 'static,
     ws_entity: &Entity<Workspace>,
     window: &mut Window,
@@ -660,44 +649,16 @@ fn open_destructive_confirm_dialog(
 ) {
     let ws = ws_entity.clone();
     let on_confirm = std::rc::Rc::new(on_confirm);
-    window.open_dialog(cx, move |dialog, window, cx| {
-        let ws_confirm = ws.clone();
-        let on_confirm = on_confirm.clone();
-        dialog
-            .title(spec.title.clone())
-            .width(px(440.))
-            .on_ok(|_, _, _| false)
-            .child(
-                v_flex()
-                    .gap(px(10.))
-                    .child(
-                        div()
-                            .text_size(type_scale::BODY)
-                            .text_color(cx.theme().secondary_foreground)
-                            .child(spec.body.clone()),
-                    )
-                    .child(Separator::horizontal()),
-            )
-            .footer(
-                DialogFooter::new()
-                    .child(
-                        ui::dialog_button(spec.cancel_id, Cancel, window, cx)
-                            .outline()
-                            .small()
-                            .label(l10n::tr("action.cancel")),
-                    )
-                    .child(
-                        Button::new(spec.confirm_id)
-                            .danger()
-                            .small()
-                            .label(spec.confirm_label.clone())
-                            .on_click(move |_, window, cx| {
-                                window.close_dialog(cx);
-                                ws_confirm.update(cx, |ws, cx| on_confirm(ws, cx));
-                            }),
-                    ),
-            )
-    });
+    let _ = ui::open_destructive_alert_dialog(
+        spec,
+        move |window, cx| {
+            window.close_dialog(cx);
+            ws.update(cx, |w, cx| on_confirm(w, cx));
+        },
+        |_| {},
+        window,
+        cx,
+    );
 }
 
 #[cfg(target_os = "macos")]
@@ -709,7 +670,7 @@ fn open_cli_uninstall_dialog(
     cx: &mut App,
 ) {
     open_destructive_confirm_dialog(
-        ConfirmDialogSpec {
+        ui::DestructiveConfirmSpec {
             title: l10n::tr("settings.cli.confirmUninstallTitle"),
             body: l10n::tr_args(
                 "settings.cli.confirmUninstallBody",
@@ -734,7 +695,7 @@ fn open_skill_overwrite_dialog(
     cx: &mut App,
 ) {
     open_destructive_confirm_dialog(
-        ConfirmDialogSpec {
+        ui::DestructiveConfirmSpec {
             title: l10n::tr("settings.skill.confirmUpdateTitle"),
             body: l10n::tr_args(
                 "settings.skill.confirmUpdateBody",

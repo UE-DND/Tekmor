@@ -15,6 +15,59 @@ use gpui_kit::{
 };
 use tekmor_core::l10n;
 
+/// Configuration for a destructive confirmation alert dialog.
+pub struct DestructiveConfirmSpec {
+    pub title: String,
+    pub body: String,
+    pub cancel_id: &'static str,
+    pub confirm_id: &'static str,
+    pub confirm_label: String,
+}
+
+/// Opens a modal `AlertDialog` with backdrop dismissal, close button, and Return-key confirmation disabled.
+pub fn open_destructive_alert_dialog(
+    spec: DestructiveConfirmSpec,
+    on_confirm: impl Fn(&mut Window, &mut App) + 'static,
+    on_close: impl Fn(&mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui_kit::component::dialog::DialogId {
+    use gpui_kit::component::WindowExt as _;
+    use gpui_kit::component::dialog::{Cancel, DialogFooter};
+    use std::rc::Rc;
+
+    let on_confirm = Rc::new(on_confirm);
+    let on_close = Rc::new(on_close);
+    window.open_alert_dialog(cx, move |alert, window, cx| {
+        let on_confirm = on_confirm.clone();
+        let on_close = on_close.clone();
+        alert
+            .title(spec.title.clone())
+            .description(spec.body.clone())
+            .width(px(440.))
+            .on_ok(|_, _, _| false)
+            .on_close(move |_, _, cx| on_close(cx))
+            .footer(
+                DialogFooter::new()
+                    .child(
+                        dialog_button(spec.cancel_id, Cancel, window, cx)
+                            .outline()
+                            .small()
+                            .label(l10n::tr("action.cancel")),
+                    )
+                    .child(
+                        Button::new(spec.confirm_id)
+                            .danger()
+                            .small()
+                            .label(spec.confirm_label.clone())
+                            .on_click(move |_, window, cx| {
+                                on_confirm(window, cx);
+                            }),
+                    ),
+            )
+    })
+}
+
 /// Dispatch from the footer so a focused input cannot consume a button's dialog action.
 pub fn dialog_button(
     id: &'static str,
