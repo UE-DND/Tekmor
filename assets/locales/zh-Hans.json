@@ -132,6 +132,7 @@
   "core.command.timeout": "操作超时。请检查工具和设备连接后重试。",
   "core.cube.ambiguousDFU": "无法区分所选 USB DFU 设备。请只连接目标开发板。",
   "core.cube.ambiguousProbe": "无法区分所选 ST-LINK。请只连接目标探针。",
+  "core.cube.bundleNotInstalled": "此组件未安装。",
   "core.cube.bundleVersionChanged": "已安装的组件版本发生变化，请刷新工具链后重试。",
   "core.cube.commandUnavailable": "CubeCLI 命令 {0} 不可用，请在工具链中安装对应组件。",
   "core.cube.compilerUnavailable": "ARM GCC 工具链不可用，请在工具链中重新安装构建组件。",

@@ -1,7 +1,7 @@
 use crate::command_runner::{CancelToken, CommandRunner, ToolLog};
 use crate::cube_cli::{CubeCLI, ResolvedCommand};
 use crate::cube_installation::{ToolchainLock, exe_name, is_executable_file, path_is_contained};
-use crate::error::{Result, TekmorError, ok_if_found};
+use crate::error::{ErrorCode, Result, TekmorError, ok_if_found};
 use crate::l10n;
 use serde::Deserialize;
 use std::cmp::Ordering;
@@ -57,6 +57,7 @@ pub struct CubeToolStatus {
     pub programmer_bundles: Vec<CubeBundle>,
     pub previous_bundles: Vec<CubeBundle>,
     pub obsolete_bundles: Vec<CubeBundle>,
+    pub installed_versions: Vec<CubeBundle>,
     pub build_issue: Option<String>,
     pub programmer_issue: Option<String>,
 }
@@ -97,12 +98,14 @@ impl CubeCLI {
         let mut issues: HashMap<String, String> = HashMap::new();
         let mut previous = Vec::new();
         let mut obsolete = Vec::new();
+        let mut installed_versions = Vec::new();
 
         for name in MANAGED_BUNDLE_NAMES {
             let versions = Self::sorted_bundles(name, &installed);
             let Some(bundle) = versions.first().cloned() else {
                 continue;
             };
+            installed_versions.extend(versions.iter().cloned());
             active.insert(name.to_string(), bundle.clone());
             let older: Vec<CubeBundle> = versions
                 .into_iter()
@@ -169,6 +172,7 @@ impl CubeCLI {
                 .map_or_else(Self::default_programmer_bundles, |b| vec![b]),
             previous_bundles: previous,
             obsolete_bundles: obsolete,
+            installed_versions,
             build_issue,
             programmer_issue,
         })
@@ -460,6 +464,47 @@ impl CubeCLI {
             .into_iter()
             .filter(|b| requested.contains(&b.id()))
             .collect();
+        self.remove_bundle_versions(&targets, cancel, log)
+    }
+
+    /// Removes the confirmed installed versions of a managed component bundle.
+    ///
+    /// Fails without removing anything if the bundle is not installed or if the
+    /// installed version set no longer matches `expected`.
+    pub fn uninstall_bundle(
+        &self,
+        name: &str,
+        expected: &[CubeBundle],
+        cancel: &CancelToken,
+        log: &ToolLog,
+    ) -> Result<()> {
+        let _lock = self.acquire_toolchain_lock()?;
+        Self::require_supported_bundle(name)?;
+        if expected.iter().any(|b| b.name != name) {
+            return Err(TekmorError::coded(
+                ErrorCode::TargetChanged,
+                "core.cube.bundleVersionChanged",
+            ));
+        }
+        let targets: Vec<CubeBundle> = self
+            .installed_bundles(cancel)?
+            .into_iter()
+            .filter(|b| b.name == name)
+            .collect();
+        if targets.is_empty() {
+            return Err(TekmorError::coded(
+                ErrorCode::ToolMissing,
+                "core.cube.bundleNotInstalled",
+            ));
+        }
+        let actual_ids: HashSet<String> = targets.iter().map(CubeBundle::id).collect();
+        let expected_ids: HashSet<String> = expected.iter().map(CubeBundle::id).collect();
+        if expected_ids.is_empty() || actual_ids != expected_ids {
+            return Err(TekmorError::coded(
+                ErrorCode::TargetChanged,
+                "core.cube.bundleVersionChanged",
+            ));
+        }
         self.remove_bundle_versions(&targets, cancel, log)
     }
 
@@ -833,7 +878,11 @@ impl CubeCLI {
         if MANAGED_BUNDLE_NAMES.contains(&name) {
             Ok(())
         } else {
-            Err(TekmorError::tr_args("core.cube.unsupportedBundle", &[name]))
+            Err(TekmorError::coded_args(
+                ErrorCode::InvalidArgs,
+                "core.cube.unsupportedBundle",
+                &[name],
+            ))
         }
     }
 

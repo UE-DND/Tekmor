@@ -138,6 +138,119 @@ fn cube_bundle_update_publishes_verified_version_and_aborts_broken_candidate() {
 }
 
 #[test]
+fn cube_bundle_uninstall_enforces_snapshot_and_preserves_other_bundles() {
+    use tekmor_core::error::ErrorCode;
+
+    let tmp = TempDir::new("bundle-uninstall");
+    let cube_home = tmp.0.join("cube");
+    let registry = cube_home.join("bundles");
+    support::create_bundle_in_registry(&registry, "cmake", "3.27.0");
+    support::create_bundle_in_registry(&registry, "cmake", "3.28.0");
+    support::create_bundle_in_registry(&registry, "cmake", "3.29.0");
+    support::create_bundle_in_registry(&registry, "ninja", "1.11.1");
+    support::create_bundle_in_registry(&registry, "gnu-tools-for-stm32", "12.3.1");
+    // Corrupt intermediate version so fallback resolves to idx > 0 (3.27.0)
+    let broken_exe = registry
+        .join("cmake")
+        .join("3.28.0")
+        .join("bin")
+        .join(format!("cmake{}", std::env::consts::EXE_SUFFIX));
+    fs::write(&broken_exe, b"not executable").unwrap();
+
+    let cli = support::mock_cube_cli(&cube_home, HashMap::new());
+    let cancel = CancelToken::new();
+    let log = noop_log();
+
+    let initial_status = cli.tool_status(&cancel).unwrap();
+    let cmake_versions: Vec<_> = initial_status
+        .installed_versions
+        .iter()
+        .filter(|b| b.name == "cmake")
+        .cloned()
+        .collect();
+    // Complete installed snapshot includes active (3.29.0), corrupt (3.28.0), and fallback (3.27.0)
+    assert_eq!(cmake_versions.len(), 3);
+    assert!(cmake_versions.iter().any(|b| b.version == "3.27.0"));
+    assert!(cmake_versions.iter().any(|b| b.version == "3.28.0"));
+    assert!(cmake_versions.iter().any(|b| b.version == "3.29.0"));
+
+    // Unsupported bundle name fails with InvalidArgs and leaves registry intact
+    assert_eq!(
+        cli.uninstall_bundle("unknown-tool", &cmake_versions, &cancel, &log)
+            .unwrap_err()
+            .code(),
+        ErrorCode::InvalidArgs
+    );
+
+    // Empty, partial, or cross-bundle snapshots fail with TargetChanged without deleting anything
+    assert_eq!(
+        cli.uninstall_bundle("cmake", &[], &cancel, &log)
+            .unwrap_err()
+            .code(),
+        ErrorCode::TargetChanged
+    );
+    assert_eq!(
+        cli.uninstall_bundle("cmake", &cmake_versions[..1], &cancel, &log)
+            .unwrap_err()
+            .code(),
+        ErrorCode::TargetChanged
+    );
+    let ninja_versions: Vec<_> = initial_status
+        .installed_versions
+        .iter()
+        .filter(|b| b.name == "ninja")
+        .cloned()
+        .collect();
+    assert_eq!(
+        cli.uninstall_bundle("cmake", &ninja_versions, &cancel, &log)
+            .unwrap_err()
+            .code(),
+        ErrorCode::TargetChanged
+    );
+    assert!(registry.join("cmake").join("3.27.0").exists());
+    assert!(registry.join("cmake").join("3.28.0").exists());
+    assert!(registry.join("cmake").join("3.29.0").exists());
+
+    // Pre-cancelled token aborts before removing any bundle
+    let cancelled = CancelToken::new();
+    cancelled.cancel();
+    assert_eq!(
+        cli.uninstall_bundle("cmake", &cmake_versions, &cancelled, &log)
+            .unwrap_err()
+            .code(),
+        ErrorCode::Cancelled
+    );
+    assert!(registry.join("cmake").join("3.29.0").exists());
+
+    // Matching snapshot removes all installed versions of cmake while leaving other bundles intact
+    cli.uninstall_bundle("cmake", &cmake_versions, &cancel, &log)
+        .unwrap();
+    assert!(!registry.join("cmake").join("3.27.0").exists());
+    assert!(!registry.join("cmake").join("3.28.0").exists());
+    assert!(!registry.join("cmake").join("3.29.0").exists());
+    assert!(registry.join("ninja").join("1.11.1").exists());
+    assert!(registry.join("gnu-tools-for-stm32").join("12.3.1").exists());
+
+    let status = cli.tool_status(&cancel).unwrap();
+    let cmake = status
+        .build_bundles
+        .iter()
+        .find(|b| b.name == "cmake")
+        .unwrap();
+    assert!(!cmake.installed);
+    assert!(status.build_issue.is_some());
+    assert!(!status.installed_versions.iter().any(|b| b.name == "cmake"));
+
+    // Uninstalling an absent bundle fails with ToolMissing
+    assert_eq!(
+        cli.uninstall_bundle("cmake", &cmake_versions, &cancel, &log)
+            .unwrap_err()
+            .code(),
+        ErrorCode::ToolMissing
+    );
+}
+
+#[test]
 fn enumeration_failure_stops_before_programmer_is_invoked() {
     let cli = CubeCLI::new(PathBuf::from("unused"), None);
     let programmer = CubeProgrammer::with_hooks(

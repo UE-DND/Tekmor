@@ -132,6 +132,7 @@
   "core.command.timeout": "Operation timed out. Check the tool and device connection, then try again.",
   "core.cube.ambiguousDFU": "Cannot distinguish the selected USB DFU device. Keep only the target board connected.",
   "core.cube.ambiguousProbe": "Cannot distinguish the selected ST-LINK. Keep only the target probe connected.",
+  "core.cube.bundleNotInstalled": "This component is not installed.",
   "core.cube.bundleVersionChanged": "Installed component versions changed. Refresh Toolchains and try again.",
   "core.cube.commandUnavailable": "CubeCLI command {0} is unavailable. Install its component in Toolchains.",
   "core.cube.compilerUnavailable": "ARM GCC toolchain is unavailable. Reinstall build components in Toolchains.",
