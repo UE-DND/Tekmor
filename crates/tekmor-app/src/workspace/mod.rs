@@ -134,6 +134,10 @@ pub enum PendingToolchainModal {
     RemoveObsolete {
         bundles: Vec<CubeBundle>,
     },
+    UninstallBundle {
+        name: String,
+        versions: Vec<CubeBundle>,
+    },
 }
 
 pub struct ActiveTask {

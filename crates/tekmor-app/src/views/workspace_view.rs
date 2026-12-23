@@ -13,7 +13,7 @@ use crate::views::{
 };
 use crate::workspace::{PendingToolchainModal, Workspace, commands};
 use crate::{components::workbench::WorkbenchView, workspace::Target};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::dialog::{Cancel, Confirm, DialogFooter, DialogId};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::separator::Separator;
@@ -283,7 +283,11 @@ impl WorkspaceView {
 fn confirm_toolchain_modal(ws: &Entity<Workspace>, remove: bool, cx: &mut App) -> bool {
     ws.update(cx, |w, cx| {
         let Some(m) = w.pending_toolchain_modal.take_if(|modal| {
-            matches!(modal, PendingToolchainModal::RemoveObsolete { .. }) == remove
+            matches!(
+                modal,
+                PendingToolchainModal::RemoveObsolete { .. }
+                    | PendingToolchainModal::UninstallBundle { .. }
+            ) == remove
         }) else {
             return false;
         };
@@ -300,6 +304,9 @@ fn confirm_toolchain_modal(ws: &Entity<Workspace>, remove: bool, cx: &mut App) -
             PendingToolchainModal::RemoveObsolete { bundles } => {
                 w.execute_remove_obsolete(bundles, cx);
             }
+            PendingToolchainModal::UninstallBundle { name, versions } => {
+                w.execute_uninstall_bundle(name, versions, cx);
+            }
         }
         true
     })
@@ -312,6 +319,7 @@ fn open_toolchain_modal(
     window: &mut Window,
     cx: &mut App,
 ) -> DialogId {
+    let sep = l10n::tr("tools.listSeparator");
     let (title, body, confirm_label, danger) = match modal {
         PendingToolchainModal::GccMajorUpgrade {
             target_version,
@@ -348,38 +356,70 @@ fn open_toolchain_modal(
                     .iter()
                     .map(|b| format!("{}@{}", b.name, b.version))
                     .collect::<Vec<_>>()
-                    .join(", ")],
+                    .join(&sep)],
             ),
             l10n::tr("tools.action.removeOldVersions"),
+            true,
+        ),
+        PendingToolchainModal::UninstallBundle { name, versions } => (
+            l10n::tr_args("tools.uninstall.title", &[name]),
+            l10n::tr_args(
+                "tools.uninstall.message",
+                &[&versions
+                    .iter()
+                    .map(|b| format!("{}@{}", b.name, b.version))
+                    .collect::<Vec<_>>()
+                    .join(&sep)],
+            ),
+            l10n::tr("tools.action.uninstallConfirm"),
             true,
         ),
     };
 
     let on_closed = std::rc::Rc::new(on_closed);
     let ws_entity = ws_entity.clone();
+    if danger {
+        let ws_close = ws_entity.clone();
+        let ws_ok = ws_entity;
+        return crate::ui::open_destructive_alert_dialog(
+            crate::ui::DestructiveConfirmSpec {
+                title,
+                body,
+                cancel_id: "tc-modal-cancel",
+                confirm_id: "tc-modal-confirm",
+                confirm_label,
+            },
+            move |_, cx| {
+                confirm_toolchain_modal(&ws_ok, true, cx);
+            },
+            move |cx| {
+                on_closed(cx);
+                ws_close.update(cx, |w, cx| {
+                    if w.pending_toolchain_modal.take().is_some() {
+                        cx.notify();
+                    }
+                });
+            },
+            window,
+            cx,
+        );
+    }
+
     window.open_dialog(cx, move |dialog, window, cx| {
         let ws_close = ws_entity.clone();
-        let ws_ok = ws_entity.clone();
         let ws_ok_action = ws_entity.clone();
         let on_closed = on_closed.clone();
 
-        let confirm_btn = if danger {
-            Button::new("tc-modal-confirm")
-                .danger()
-                .on_click(move |_, _, cx| {
-                    confirm_toolchain_modal(&ws_ok, true, cx);
-                })
-        } else {
+        let confirm_btn =
             crate::ui::dialog_button("tc-modal-confirm", Confirm { secondary: false }, window, cx)
                 .primary()
-        }
-        .small()
-        .label(confirm_label.clone());
+                .small()
+                .label(confirm_label.clone());
 
         dialog
             .title(title.clone())
             .width(px(440.))
-            .on_ok(move |_, _, cx| !danger && confirm_toolchain_modal(&ws_ok_action, false, cx))
+            .on_ok(move |_, _, cx| confirm_toolchain_modal(&ws_ok_action, false, cx))
             .on_close(move |_, _, cx| {
                 on_closed(cx);
                 ws_close.update(cx, |w, cx| {

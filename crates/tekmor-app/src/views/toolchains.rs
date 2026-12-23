@@ -8,6 +8,7 @@ use crate::workspace::{PendingToolchainModal, Workspace};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::separator::Separator;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tag::Tag;
@@ -410,15 +411,18 @@ fn render_bundle_rows(
                 bundle.installed && CubeCLI::is_newer_version(&o.version, &bundle.version)
             });
             let prev = previous_bundles.iter().find(|p| p.name == bundle.name);
-            let status_tag = if bundle.installed {
-                ui::outline_tag(Tag::success(), l10n::tr("tools.status.installed"))
+            let tags = if bundle.installed {
+                Vec::new()
             } else {
-                ui::outline_tag(Tag::warning(), l10n::tr("tools.status.pending"))
+                vec![
+                    ui::outline_tag(Tag::warning(), l10n::tr("tools.status.pending"))
+                        .into_any_element(),
+                ]
             };
             let subtitle = if bundle.installed {
                 format!("{} · {}", bundle.version, bundle.platform)
             } else {
-                l10n::tr("tools.status.pending")
+                String::new()
             };
             let actions = h_flex()
                 .items_center()
@@ -459,24 +463,63 @@ fn render_bundle_rows(
                             })),
                     )
                 })
-                .when_some(
-                    bundle.path.clone().filter(|_| bundle.installed),
-                    |act, path| {
-                        act.child(
-                            ui::icon_button(
-                                format!("bundle-open-folder-{}", bundle.name),
-                                IconName::FolderOpen,
-                                l10n::tr("help.openToolchainFolder"),
-                            )
-                            .small()
-                            .on_click(move |_, _, cx| cx.open_with_system(&path)),
+                .when(bundle.installed, |act| {
+                    let bundle_name = bundle.name.clone();
+                    let reveal_path = bundle.path.clone();
+                    let ws_menu = ws_entity.clone();
+                    act.child(
+                        ui::icon_button(
+                            format!("bundle-actions-{}", bundle.name),
+                            IconName::Ellipsis,
+                            l10n::tr("action.more"),
                         )
-                    },
-                );
+                        .small()
+                        .dropdown_menu(move |mut menu, _, _| {
+                            if let Some(path) = reveal_path.clone() {
+                                menu = menu
+                                    .item(
+                                        PopupMenuItem::new(l10n::tr("tools.action.reveal"))
+                                            .icon(IconName::FolderOpen)
+                                            .on_click(move |_, _, cx| cx.reveal_path(&path)),
+                                    )
+                                    .separator();
+                            }
+                            let name_for_menu = bundle_name.clone();
+                            menu.item(
+                                ui::menu_item(
+                                    l10n::tr("tools.action.uninstall"),
+                                    busy,
+                                    &ws_menu,
+                                    move |w, cx| {
+                                        let Some(status) = w.tool_status.as_ref() else {
+                                            return;
+                                        };
+                                        let versions: Vec<CubeBundle> = status
+                                            .installed_versions
+                                            .iter()
+                                            .filter(|b| b.name == name_for_menu)
+                                            .cloned()
+                                            .collect();
+                                        if versions.is_empty() {
+                                            return;
+                                        }
+                                        w.pending_toolchain_modal =
+                                            Some(PendingToolchainModal::UninstallBundle {
+                                                name: name_for_menu.clone(),
+                                                versions,
+                                            });
+                                        cx.notify();
+                                    },
+                                )
+                                .danger(),
+                            )
+                        }),
+                    )
+                });
             ui::titled_row(
                 format!("bundle-row-{}", bundle.name),
                 bundle.name.clone(),
-                vec![status_tag.into_any_element()],
+                tags,
                 subtitle,
                 None,
                 actions,

@@ -348,6 +348,7 @@ pub fn titled_row(
     actions: impl IntoElement,
     cx: &App,
 ) -> Stateful<Div> {
+    let subtitle: SharedString = subtitle.into();
     h_flex()
         .id(id)
         .px(px(16.))
@@ -373,11 +374,13 @@ pub fn titled_row(
                         )
                         .children(tags),
                 )
-                .child(
-                    caption(subtitle, cx)
-                        .font_family(mono_font_family())
-                        .truncate(),
-                )
+                .when(!subtitle.is_empty(), |d| {
+                    d.child(
+                        caption(subtitle, cx)
+                            .font_family(mono_font_family())
+                            .truncate(),
+                    )
+                })
                 .when_some(detail, |d, det| {
                     d.child(
                         div()

@@ -49,6 +49,8 @@ impl Workspace {
     fn spawn_toolchain_op(
         &mut self,
         label: String,
+        success_message: String,
+        refresh_online: bool,
         cx: &mut Context<'_, Self>,
         op: impl FnOnce(&CancelToken, &ToolLog) -> Result<()> + Send + 'static,
     ) {
@@ -69,12 +71,11 @@ impl Workspace {
                 }
                 match result {
                     Ok(()) => {
-                        w.set_banner(
-                            theme::CalloutKind::Success,
-                            l10n::tr("tools.status.installed"),
-                        );
+                        w.set_banner(theme::CalloutKind::Success, success_message);
                         w.refresh_tool_status(cx);
-                        w.refresh_online_bundles(cx);
+                        if refresh_online {
+                            w.refresh_online_bundles(cx);
+                        }
                     }
                     Err(TekmorError::Cancelled) => {
                         w.set_banner(theme::CalloutKind::Neutral, l10n::tr("status.cancelled"));
@@ -97,9 +98,13 @@ impl Workspace {
         } else {
             l10n::tr("tools.action.installMissing")
         };
-        self.spawn_toolchain_op(label, cx, move |cancel, log| {
-            CubeInstallation::new(install_dir).prepare_all_tools(cancel, log)
-        });
+        self.spawn_toolchain_op(
+            label,
+            l10n::tr("tools.status.installed"),
+            true,
+            cx,
+            move |cancel, log| CubeInstallation::new(install_dir).prepare_all_tools(cancel, log),
+        );
     }
 
     pub fn request_bundle_update(
@@ -137,9 +142,13 @@ impl Workspace {
         let Some(cli) = self.cube_cli.clone() else {
             return;
         };
-        self.spawn_toolchain_op(format!("{name} -> {version}"), cx, move |cancel, log| {
-            cli.update_bundle(&name, &version, cancel, log)
-        });
+        self.spawn_toolchain_op(
+            format!("{name} -> {version}"),
+            l10n::tr("tools.status.installed"),
+            true,
+            cx,
+            move |cancel, log| cli.update_bundle(&name, &version, cancel, log),
+        );
     }
 
     pub fn execute_restore_bundle(
@@ -153,6 +162,8 @@ impl Workspace {
         };
         self.spawn_toolchain_op(
             format!("{} -> {}", previous.name, previous.version),
+            l10n::tr("tools.status.installed"),
+            true,
             cx,
             move |cancel, log| cli.restore_previous_bundle(&previous, &current, cancel, log),
         );
@@ -168,9 +179,27 @@ impl Workspace {
         };
         self.spawn_toolchain_op(
             l10n::tr("tools.action.removeOldVersions"),
+            l10n::tr("tools.status.obsoleteRemoved"),
+            false,
             cx,
             move |cancel, log| cli.remove_obsolete_bundles(&bundles, cancel, log),
         );
+    }
+
+    pub fn execute_uninstall_bundle(
+        &mut self,
+        name: String,
+        expected: Vec<CubeBundle>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(cli) = self.cube_cli.clone() else {
+            return;
+        };
+        let label = l10n::tr_args("tools.action.uninstallingBundle", &[&name]);
+        let success_message = l10n::tr_args("tools.status.uninstalled", &[&name]);
+        self.spawn_toolchain_op(label, success_message, false, cx, move |cancel, log| {
+            cli.uninstall_bundle(&name, &expected, cancel, log)
+        });
     }
 
     pub fn check_for_updates(&mut self, cx: &mut Context<'_, Self>) {
