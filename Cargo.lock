@@ -7318,7 +7318,7 @@ dependencies = [
 
 [[package]]
 name = "tekmor-app"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "alacritty_terminal",
  "directories",
@@ -7335,7 +7335,7 @@ dependencies = [
 
 [[package]]
 name = "tekmor-cli"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "clap",
  "dunce",
@@ -7349,7 +7349,7 @@ dependencies = [
 
 [[package]]
 name = "tekmor-core"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "base64 0.22.1",
  "core-foundation",
@@ -7379,7 +7379,7 @@ dependencies = [
 
 [[package]]
 name = "tekmor-workbench"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "regex",
  "serde",
