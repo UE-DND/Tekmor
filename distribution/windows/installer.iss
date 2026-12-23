@@ -56,10 +56,13 @@ Name: "chinesesimp"; MessagesFile: "ChineseSimplified.isl"
 [CustomMessages]
 english.AddToPath=Add tekmor to PATH (requires restarting your terminal)
 chinesesimp.AddToPath=将 tekmor 添加到 PATH（需重启终端生效）
+english.InstallSkill=Install the Tekmor Agent Skill for the current user
+chinesesimp.InstallSkill=为当前用户安装 Tekmor Agent Skill
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-Name: "addtopath"; Description: "{cm:AddToPath}"; GroupDescription: "{cm:AdditionalIcons}"
+Name: "addtopath"; Description: "{cm:AddToPath}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkablealone
+Name: "addtopath\skill"; Description: "{cm:InstallSkill}"; Flags: unchecked
 
 [Files]
 Source: "{#AppExe}"; DestDir: "{app}"; DestName: "tekmor-app.exe"; Flags: ignoreversion
@@ -68,15 +71,15 @@ Source: "{#CliShim}"; DestDir: "{app}\bin"; DestName: "tekmor"; Flags: ignorever
 
 [Registry]
 ; PrivilegesRequired=admin writes HKLM so standard users who elevate via UAC still receive PATH.
-Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Control\Session Manager\Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{code:AddToPath|{app}\bin}"; Tasks: addtopath; Check: NeedsAddToPath(ExpandConstant('{app}\bin'))
+Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Control\Session Manager\Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{code:AddToPath|{app}\bin}"; Tasks: addtopath; Check: not RelaunchAfterUpdate and NeedsAddToPath(ExpandConstant('{app}\bin'))
 
 [Icons]
 Name: "{autoprograms}\Tekmor"; Filename: "{app}\tekmor-app.exe"
 Name: "{autodesktop}\Tekmor"; Filename: "{app}\tekmor-app.exe"; Tasks: desktopicon
 
 [Run]
-; Install the embedded Agent Skill as the real user (not the elevated installer account) whenever CLI PATH setup runs.
-Filename: "{app}\bin\tekmor.exe"; Parameters: "skill install --force"; Tasks: addtopath; Flags: runhidden runasoriginaluser waituntilterminated
+; In-app updates preserve live PATH and Skill choices, even when Setup remembers older tasks.
+Filename: "{app}\bin\tekmor.exe"; Parameters: "skill install --force"; Tasks: addtopath\skill; Check: not RelaunchAfterUpdate; Flags: runhidden runasoriginaluser waituntilterminated
 Filename: "{app}\tekmor-app.exe"; Description: "{cm:LaunchProgram,Tekmor}"; Flags: postinstall nowait skipifsilent runasoriginaluser
 ; Only the in-app update opts into a silent relaunch.
 Filename: "{app}\tekmor-app.exe"; Flags: nowait runasoriginaluser skipifnotsilent; Check: RelaunchAfterUpdate
@@ -89,6 +92,9 @@ Type: files; Name: "{autodesktop}\Tekmor.lnk"
 const
   ReparsePoint = $400;
   EnvKey = 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment';
+
+var
+  CleanInteractiveProfile: Boolean;
 
 function GetFileAttributes(Path: String): Cardinal;
   external 'GetFileAttributesW@kernel32.dll stdcall uninstallonly';
@@ -232,11 +238,25 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   DataDir, Toolchains: String;
+  ExitCode: Integer;
 begin
+  if CurUninstallStep = usUninstall then
+  begin
+    { Run before file removal. Never use the elevated account as a fallback. }
+    CleanInteractiveProfile := Exec(ExpandConstant('{app}\tekmor-app.exe'),
+      '--check-interactive-profile', '', SW_HIDE, ewWaitUntilTerminated, ExitCode)
+      and (ExitCode = 0);
+    Exit;
+  end;
   if CurUninstallStep <> usPostUninstall then
     Exit;
 
   RemoveFromSystemPath(ExpandConstant('{app}\bin'));
+  if not CleanInteractiveProfile then
+  begin
+    Log('Skipping user cleanup because the interactive profile could not be verified.');
+    Exit;
+  end;
   RemoveManagedSkill;
 
   { Resolve the uninstalling account's profile at uninstall time. }
