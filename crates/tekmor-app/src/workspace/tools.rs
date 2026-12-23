@@ -344,7 +344,8 @@ impl Workspace {
         self.spawn_thread(
             || {
                 let cli = cli_install_status();
-                let skill = skill_target_dir(SkillTarget::Agents).map(|d| skill_install_status(&d));
+                let skill =
+                    skill_target_dir(SkillTarget::Agents).and_then(|d| skill_install_status(&d));
                 (cli, skill)
             },
             |w, (cli, skill), _| {

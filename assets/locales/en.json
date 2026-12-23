@@ -156,6 +156,8 @@
   "core.cube.missingBuildBundles": "Install the missing build components in Toolchains. {0}",
   "core.cube.missingProgrammerBundle": "Install STM32CubeProgrammer in Toolchains.",
   "core.skill.alreadyExists": "Skill files already exist in {0}. Pass --force to overwrite.",
+  "core.skill.notFile": "Expected a regular file at {0}.",
+  "core.skill.rollback": "Could not change the skill ({0}). Restoring the previous files also failed ({1}). Check the skill directory before retrying.",
   "core.skill.targetIsSymlink": "Refusing to modify symlinked Skill directory “{0}”. Remove or unlink it manually.",
   "core.cube.missingVersion": "CubeCLI did not return a version.",
   "core.cube.opCheck": "Checking CubeCLI",

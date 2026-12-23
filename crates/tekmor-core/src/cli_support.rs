@@ -1,9 +1,12 @@
 use crate::command_runner::CancelToken;
-use crate::cube_installation::atomic_write_bytes;
-use crate::error::{ErrorCode, Result, TekmorError};
+#[cfg(target_os = "macos")]
+use crate::error::ErrorCode;
+use crate::error::{Result, TekmorError};
 #[cfg(target_os = "macos")]
 use crate::l10n;
-use std::path::{Path, PathBuf};
+#[cfg(target_os = "macos")]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 #[cfg(target_os = "windows")]
@@ -15,33 +18,11 @@ use uuid::Uuid;
 #[cfg(target_os = "macos")]
 pub const MACOS_CLI_LINK_PATH: &str = "/usr/local/bin/tekmor";
 
-/// Embedded Agent Skill main markdown file (`skills/tekmor/SKILL.md`).
-pub const SKILL_MD: &str = include_str!("../../../skills/tekmor/SKILL.md");
-
-/// Embedded Agent Skill CLI contract reference (`skills/tekmor/references/cli-contract.md`).
-pub const SKILL_CONTRACT_MD: &str =
-    include_str!("../../../skills/tekmor/references/cli-contract.md");
-
-/// Standard user-level installation destinations for the embedded Agent Skill.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum SkillTarget {
-    Agents,
-    Claude,
-    Codex,
-}
-
-/// Resolves the default directory for `target` under the user's home directory.
-pub fn skill_target_dir(target: SkillTarget) -> Result<PathBuf> {
-    let base = directories::BaseDirs::new()
-        .map(|d| d.home_dir().to_path_buf())
-        .ok_or_else(|| TekmorError::coded(ErrorCode::Io, "cli.missingSkillHome"))?;
-    let rel = match target {
-        SkillTarget::Agents => ".agents/skills/tekmor",
-        SkillTarget::Claude => ".claude/skills/tekmor",
-        SkillTarget::Codex => ".codex/skills/tekmor",
-    };
-    Ok(base.join(rel))
-}
+mod skill;
+pub use skill::{
+    SKILL_CONTRACT_MD, SKILL_MD, SkillInstallStatus, SkillTarget, install_skill,
+    skill_install_status, skill_target_dir, sync_skill_on_upgrade, uninstall_skill,
+};
 
 /// Observed installation status of the `tekmor` CLI on this machine.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,17 +41,6 @@ pub enum CliInstallStatus {
     },
     /// Destination path is occupied by a non-symlink file or directory.
     Occupied { path: PathBuf, is_dir: bool },
-}
-
-/// Observed installation status of the embedded Agent Skill in a target directory.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SkillInstallStatus {
-    /// Neither embedded skill file exists yet.
-    NotInstalled { dir: PathBuf },
-    /// Both embedded skill files exist and match the current app bundle.
-    Installed { dir: PathBuf },
-    /// One or both skill files exist with different content or a missing companion file.
-    Outdated { dir: PathBuf },
 }
 
 /// Locates the `tekmor` CLI binary bundled alongside the running executable (or self if run from CLI).
@@ -181,132 +151,6 @@ fn find_on_path(binary_name: &str) -> Option<PathBuf> {
         .filter(|dir| !dir.as_os_str().is_empty())
         .map(|dir| dir.join(binary_name))
         .find(|candidate| candidate.is_file())
-}
-
-/// Inspects whether the embedded Agent Skill files in `dir` are absent, current, or modified.
-#[must_use]
-pub fn skill_install_status(dir: &Path) -> SkillInstallStatus {
-    let skill_file = dir.join("SKILL.md");
-    let contract_file = dir.join("references").join("cli-contract.md");
-    if !skill_file.exists() && !contract_file.exists() {
-        return SkillInstallStatus::NotInstalled {
-            dir: dir.to_path_buf(),
-        };
-    }
-    let skill_matches = std::fs::read(&skill_file).is_ok_and(|bytes| bytes == SKILL_MD.as_bytes());
-    let contract_matches =
-        std::fs::read(&contract_file).is_ok_and(|bytes| bytes == SKILL_CONTRACT_MD.as_bytes());
-    if skill_matches && contract_matches {
-        SkillInstallStatus::Installed {
-            dir: dir.to_path_buf(),
-        }
-    } else {
-        SkillInstallStatus::Outdated {
-            dir: dir.to_path_buf(),
-        }
-    }
-}
-
-/// Writes the embedded Agent Skill (`SKILL.md` and `references/cli-contract.md`) into `dir`.
-pub fn install_skill(dir: &Path, force: bool) -> Result<Vec<PathBuf>> {
-    let skill_file = dir.join("SKILL.md");
-    let contract_file = dir.join("references").join("cli-contract.md");
-    if !force && (skill_file.exists() || contract_file.exists()) {
-        return Err(TekmorError::coded_args(
-            ErrorCode::InvalidConfig,
-            "core.skill.alreadyExists",
-            &[&dir.display().to_string()],
-        ));
-    }
-    atomic_write_bytes(&skill_file, SKILL_MD.as_bytes())?;
-    atomic_write_bytes(&contract_file, SKILL_CONTRACT_MD.as_bytes())?;
-    Ok(vec![skill_file, contract_file])
-}
-
-/// Removes the embedded Agent Skill files (`SKILL.md` and `references/cli-contract.md`) from
-/// `dir`, pruning empty `references` and `dir` directories while preserving unrelated files.
-///
-/// Returns `Ok(true)` if any managed file was removed, or `Ok(false)` if none existed.
-pub fn uninstall_skill(dir: &Path) -> Result<bool> {
-    let dir_meta = match std::fs::symlink_metadata(dir) {
-        Ok(meta) => meta,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(err) => return Err(TekmorError::Io(err.to_string())),
-    };
-    if dir_meta.file_type().is_symlink() {
-        return Err(TekmorError::coded_args(
-            ErrorCode::InvalidConfig,
-            "core.skill.targetIsSymlink",
-            &[&dir.display().to_string()],
-        ));
-    }
-    if !dir_meta.is_dir() {
-        return Err(TekmorError::coded_args(
-            ErrorCode::InvalidConfig,
-            "core.cli.targetOccupied",
-            &[&dir.display().to_string()],
-        ));
-    }
-
-    let mut removed = remove_managed_file(&dir.join("SKILL.md"))?;
-    let refs_dir = dir.join("references");
-    match std::fs::symlink_metadata(&refs_dir) {
-        Ok(meta) if meta.file_type().is_symlink() => {
-            return Err(TekmorError::coded_args(
-                ErrorCode::InvalidConfig,
-                "core.skill.targetIsSymlink",
-                &[&refs_dir.display().to_string()],
-            ));
-        }
-        Ok(meta) if meta.is_dir() => {
-            removed |= remove_managed_file(&refs_dir.join("cli-contract.md"))?;
-            remove_dir_if_empty(&refs_dir)?;
-        }
-        Ok(_) => {
-            return Err(TekmorError::coded_args(
-                ErrorCode::InvalidConfig,
-                "core.cli.targetOccupied",
-                &[&refs_dir.display().to_string()],
-            ));
-        }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-        Err(err) => return Err(TekmorError::Io(err.to_string())),
-    }
-
-    remove_dir_if_empty(dir)?;
-    Ok(removed)
-}
-
-fn remove_managed_file(path: &Path) -> Result<bool> {
-    let meta = match std::fs::symlink_metadata(path) {
-        Ok(meta) => meta,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(err) => return Err(TekmorError::Io(err.to_string())),
-    };
-    if meta.is_dir() {
-        return Err(TekmorError::coded_args(
-            ErrorCode::InvalidConfig,
-            "core.cli.targetIsDirectory",
-            &[&path.display().to_string()],
-        ));
-    }
-    std::fs::remove_file(path)?;
-    Ok(true)
-}
-
-fn remove_dir_if_empty(dir: &Path) -> Result<()> {
-    match std::fs::remove_dir(dir) {
-        Ok(()) => Ok(()),
-        Err(err)
-            if matches!(
-                err.kind(),
-                std::io::ErrorKind::NotFound | std::io::ErrorKind::DirectoryNotEmpty
-            ) =>
-        {
-            Ok(())
-        }
-        Err(err) => Err(TekmorError::Io(err.to_string())),
-    }
 }
 
 /// Creates or updates the macOS CLI symlink, trying unprivileged atomic swap first and falling
@@ -842,7 +686,7 @@ pub fn read_line_cancellable(cancel: &CancelToken) -> Result<Option<String>> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
 
@@ -908,28 +752,6 @@ mod tests {
         assert_eq!(std::fs::read(&file_target).unwrap(), b"custom");
     }
 
-    #[test]
-    fn skill_install_status_tracks_absent_current_and_modified_files() {
-        let root = std::env::temp_dir().join(format!("tekmor-skill-{}", uuid::Uuid::new_v4()));
-        let _cleanup = std::mem::DropGuard::new(root.clone(), |dir| {
-            let _ = std::fs::remove_dir_all(dir);
-        });
-        assert_eq!(
-            skill_install_status(&root),
-            SkillInstallStatus::NotInstalled { dir: root.clone() }
-        );
-        install_skill(&root, false).unwrap();
-        assert_eq!(
-            skill_install_status(&root),
-            SkillInstallStatus::Installed { dir: root.clone() }
-        );
-        std::fs::write(root.join("SKILL.md"), b"custom").unwrap();
-        assert_eq!(
-            skill_install_status(&root),
-            SkillInstallStatus::Outdated { dir: root }
-        );
-    }
-
     #[cfg(target_os = "macos")]
     #[test]
     fn uninstall_cli_symlink_removes_links_and_preserves_regular_files() {
@@ -957,37 +779,5 @@ mod tests {
         let err = uninstall_cli_symlink(&file).unwrap_err();
         assert_eq!(err.code(), ErrorCode::InvalidConfig);
         assert_eq!(std::fs::read(&file).unwrap(), b"keep");
-    }
-
-    #[test]
-    fn uninstall_skill_removes_managed_files_prunes_empty_dirs_and_keeps_custom_files() {
-        let root = std::env::temp_dir().join(format!("tekmor-skill-rm-{}", uuid::Uuid::new_v4()));
-        let _cleanup = std::mem::DropGuard::new(root.clone(), |dir| {
-            let _ = std::fs::remove_dir_all(dir);
-        });
-        assert!(!uninstall_skill(&root).unwrap());
-
-        install_skill(&root, false).unwrap();
-        assert!(uninstall_skill(&root).unwrap());
-        assert!(!root.exists());
-
-        install_skill(&root, false).unwrap();
-        let custom = root.join("notes.md");
-        std::fs::write(&custom, b"user").unwrap();
-        assert!(uninstall_skill(&root).unwrap());
-        assert!(!root.join("SKILL.md").exists());
-        assert!(!root.join("references").exists());
-        assert_eq!(std::fs::read(&custom).unwrap(), b"user");
-
-        #[cfg(target_os = "macos")]
-        {
-            let link_dir = root.join("linked-skill");
-            let real_dir = root.join("real-skill");
-            install_skill(&real_dir, false).unwrap();
-            std::os::unix::fs::symlink(&real_dir, &link_dir).unwrap();
-            let err = uninstall_skill(&link_dir).unwrap_err();
-            assert_eq!(err.code(), ErrorCode::InvalidConfig);
-            assert!(real_dir.join("SKILL.md").is_file());
-        }
     }
 }

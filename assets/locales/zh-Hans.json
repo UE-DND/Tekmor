@@ -156,6 +156,8 @@
   "core.cube.missingBuildBundles": "请在工具链中安装缺失的构建组件。{0}",
   "core.cube.missingProgrammerBundle": "请在工具链中安装 STM32CubeProgrammer。",
   "core.skill.alreadyExists": "{0} 中已存在 Skill 文件，请使用 --force 覆盖。",
+  "core.skill.notFile": "{0} 不是普通文件，请检查文件类型。",
+  "core.skill.rollback": "技能文件修改失败（{0}），还原原文件也失败了（{1}）。请检查技能目录后重试。",
   "core.skill.targetIsSymlink": "拒绝修改符号链接指向的 Skill 目录“{0}”。请手动处理。",
   "core.cube.missingVersion": "CubeCLI 未返回版本。",
   "core.cube.opCheck": "检查 CubeCLI",
