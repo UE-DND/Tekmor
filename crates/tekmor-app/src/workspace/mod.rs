@@ -272,6 +272,8 @@ pub struct SerialState {
 pub enum CliTask {
     /// Read the current registration and files.
     Refresh,
+    /// Synchronize an existing installation after upgrading.
+    Upgrade,
     /// Apply a user request and reload both rows.
     Change(tekmor_core::cli_support::CliAction),
 }
@@ -428,7 +430,12 @@ impl Workspace {
         #[cfg(not(test))]
         {
             ws.refresh_tool_status(cx);
-            ws.run_cli_task(CliTask::Refresh, cx);
+            let task = if ws.store.needs_skill_sync() {
+                CliTask::Upgrade
+            } else {
+                CliTask::Refresh
+            };
+            ws.run_cli_task(task, cx);
         }
 
         if ws.store.data().auto_check_updates && ws.updater.can_check() {
@@ -910,7 +917,7 @@ impl Workspace {
     }
 
     pub fn prepare_for_quit(&mut self, cx: &mut Context<'_, Self>) -> bool {
-        if matches!(self.cli_task, Some(CliTask::Change(_))) {
+        if matches!(self.cli_task, Some(CliTask::Change(_) | CliTask::Upgrade)) {
             self.report_error(l10n::tr("settings.cli.busy"), cx);
             return false;
         }

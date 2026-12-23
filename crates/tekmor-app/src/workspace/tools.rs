@@ -341,6 +341,7 @@ impl Workspace {
         use super::CliTask;
         use tekmor_core::cli_support::{
             SkillTarget, cli_install_status, skill_install_status, skill_target_dir,
+            sync_skill_on_upgrade,
         };
         if self.cli_task.is_some() || matches!(self.updater.status, UpdateStatus::Installing) {
             return;
@@ -350,18 +351,28 @@ impl Workspace {
             move || {
                 let change = match task {
                     CliTask::Change(action) => action.apply(),
-                    CliTask::Refresh => Ok(()),
+                    _ => Ok(()),
                 };
-                let skill = skill_target_dir(SkillTarget::Agents)
-                    .and_then(|dir| skill_install_status(&dir));
+                let skill = skill_target_dir(SkillTarget::Agents).and_then(|dir| match task {
+                    CliTask::Upgrade => sync_skill_on_upgrade(&dir),
+                    _ => skill_install_status(&dir),
+                });
                 (change, cli_install_status(), skill)
             },
             move |w, (change, cli, skill), cx| {
                 w.cli_task = None;
-                if let Err(e) = change
+                if task == CliTask::Upgrade && skill.is_ok() {
+                    if let Err(e) = w.store.record_skill_sync() {
+                        w.report_error(e, cx);
+                    }
+                } else if let Err(e) = change
                     && !e.is_cancelled()
                 {
                     w.report_error(e, cx);
+                } else if task == CliTask::Upgrade
+                    && let Err(e) = &skill
+                {
+                    w.report_error(l10n::tr_args("settings.skill.error", &[&e.to_string()]), cx);
                 }
                 w.cli_status = Some(cli);
                 w.skill_status = Some(skill);

@@ -80,6 +80,8 @@ pub struct SettingsData {
     pub terminal_managed_path: bool,
     pub serial_snippets: Vec<SerialSnippet>,
     pub auto_check_updates: bool,
+    /// Last app version that checked the default Agent Skill after an upgrade.
+    pub skill_sync_version: Option<String>,
     pub skipped_update_version: Option<String>,
     pub projects: Vec<StoredProjectEntry>,
     pub project_sort: ProjectSort,
@@ -109,6 +111,7 @@ impl Default for SettingsData {
             terminal_managed_path: false,
             serial_snippets: Vec::new(),
             auto_check_updates: true,
+            skill_sync_version: None,
             skipped_update_version: None,
             projects: Vec::new(),
             project_sort: ProjectSort::Added,
@@ -155,10 +158,39 @@ impl PreferencesStore {
                 parsed.serial_preferences.configuration.validate()?;
                 parsed
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => SettingsData::default(),
+            // A missing preferences file can also mean the user reset settings.
+            // Do not overwrite a pre-existing skill on a fresh setup.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let mut store = Self {
+                    file,
+                    data: SettingsData::default(),
+                };
+                store.record_skill_sync()?;
+                return Ok(store);
+            }
             Err(e) => return Err(TekmorError::Io(e.to_string())),
         };
         Ok(Self { file, data })
+    }
+
+    /// Only a newer app may automatically replace local edits to the installed skill.
+    pub fn needs_skill_sync(&self) -> bool {
+        self.data.skill_sync_version.as_deref().is_none_or(|old| {
+            tekmor_core::cube_bundles::numeric_compare(env!("CARGO_PKG_VERSION"), old).is_gt()
+        })
+    }
+
+    /// Advance the checkpoint only when both file synchronization and persistence succeed.
+    pub fn record_skill_sync(&mut self) -> Result<()> {
+        let previous = self
+            .data
+            .skill_sync_version
+            .replace(env!("CARGO_PKG_VERSION").into());
+        if let Err(e) = self.save() {
+            self.data.skill_sync_version = previous;
+            return Err(e);
+        }
+        Ok(())
     }
 
     pub const fn data(&self) -> &SettingsData {
@@ -241,6 +273,45 @@ impl PreferencesStore {
 mod tests {
     use super::*;
     use tekmor_core::project::FlashMethod;
+
+    #[test]
+    fn relaunch_preserves_edits_until_the_next_app_upgrade() {
+        use tekmor_core::cli_support::{SKILL_MD, install_skill, sync_skill_on_upgrade};
+        let root = std::env::temp_dir().join(format!("tekmor-sync-{}", Uuid::new_v4()));
+        let _cleanup = std::mem::DropGuard::new(root.clone(), |dir| {
+            let _ = std::fs::remove_dir_all(dir);
+        });
+        let file = root.join("settings.json");
+        let dir = root.join("tekmor");
+        let skill = dir.join("SKILL.md");
+        install_skill(&dir, false).unwrap();
+        let launch = || {
+            let mut store = PreferencesStore::load_or_default(file.clone()).unwrap();
+            if store.needs_skill_sync() {
+                sync_skill_on_upgrade(&dir).unwrap();
+                store.record_skill_sync().unwrap();
+            }
+        };
+        std::fs::write(&file, r#"{"version":1}"#).unwrap();
+        std::fs::write(&skill, "old").unwrap();
+        launch();
+        assert_eq!(std::fs::read_to_string(&skill).unwrap(), SKILL_MD);
+        std::fs::write(&skill, "local").unwrap();
+        launch();
+        assert_eq!(std::fs::read_to_string(&skill).unwrap(), "local");
+        std::fs::write(&file, r#"{"version":1,"skillSyncVersion":"0.0.1"}"#).unwrap();
+        launch();
+        assert_eq!(std::fs::read_to_string(&skill).unwrap(), SKILL_MD);
+        std::fs::remove_file(&file).unwrap();
+        std::fs::write(&skill, "keep").unwrap();
+        launch();
+        assert_eq!(std::fs::read_to_string(skill).unwrap(), "keep");
+        let saved: SettingsData = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        assert_eq!(
+            saved.skill_sync_version.as_deref(),
+            Some(env!("CARGO_PKG_VERSION"))
+        );
+    }
 
     #[test]
     fn invalid_settings_are_rejected_and_left_intact() {

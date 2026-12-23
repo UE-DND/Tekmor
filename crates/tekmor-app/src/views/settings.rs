@@ -477,7 +477,12 @@ fn retry_check(ws: &Workspace, owner: &Entity<Workspace>, id: &'static str) -> A
         .disabled(ws.cli_task.is_some() || matches!(ws.updater.status, UpdateStatus::Installing))
         .on_click(move |_, _, cx| {
             owner.update(cx, |w, cx| {
-                w.run_cli_task(CliTask::Refresh, cx);
+                let task = if w.store.needs_skill_sync() {
+                    CliTask::Upgrade
+                } else {
+                    CliTask::Refresh
+                };
+                w.run_cli_task(task, cx);
             });
         })
         .into_any_element()
