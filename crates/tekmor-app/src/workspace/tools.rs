@@ -336,6 +336,7 @@ impl Workspace {
         cx.notify();
     }
 
+    #[cfg(any(not(test), target_os = "macos"))]
     pub fn refresh_cli_status(&self, _cx: &mut Context<'_, Self>) {
         use tekmor_core::cli_support::{
             SkillTarget, cli_install_status, skill_install_status, skill_target_dir,
