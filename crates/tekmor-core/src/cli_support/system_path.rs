@@ -3,9 +3,10 @@ use crate::error::ErrorCode;
 use std::os::windows::ffi::{OsStrExt as _, OsStringExt as _};
 use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, LPARAM, WAIT_OBJECT_0, WPARAM};
+use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows::Win32::System::Registry::{
-    HKEY_LOCAL_MACHINE, REG_VALUE_TYPE, RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
-    RegGetValueW, RegSetKeyValueW,
+    HKEY_LOCAL_MACHINE, REG_EXPAND_SZ, REG_VALUE_TYPE, RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ,
+    RRF_RT_REG_SZ, RegGetValueW, RegSetKeyValueW,
 };
 use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
 use windows::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
@@ -28,22 +29,51 @@ fn win_error(e: &windows::core::Error) -> TekmorError {
     TekmorError::Io(e.to_string())
 }
 
+fn decode_utf16_z(data: &[u16]) -> Result<String> {
+    let path = String::from_utf16(data.strip_suffix(&[0]).ok_or_else(invalid_path)?)
+        .map_err(|_| invalid_path())?;
+    if path.contains('\0') {
+        return Err(invalid_path());
+    }
+    Ok(path)
+}
+
+fn expand_env(src: &str) -> Result<String> {
+    let wide: Vec<u16> = src.encode_utf16().chain([0]).collect();
+    let mut dst = Vec::new();
+    loop {
+        // SAFETY: `wide` is NUL-terminated and `dst` is writable for its full length.
+        let needed = unsafe {
+            ExpandEnvironmentStringsW(
+                PCWSTR(wide.as_ptr()),
+                (!dst.is_empty()).then_some(dst.as_mut_slice()),
+            )
+        };
+        if needed == 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        let needed = needed as usize;
+        if needed <= dst.len() {
+            return decode_utf16_z(&dst[..needed]);
+        }
+        dst.resize(needed, 0);
+    }
+}
+
 fn read_path(expand: bool) -> Result<(String, REG_VALUE_TYPE)> {
     // Environment variables are limited to 32,767 UTF-16 units including the terminator.
     let mut buffer = vec![0u16; 32768];
     let mut size = u32::try_from(size_of_val(buffer.as_slice())).map_err(|_| invalid_path())?;
     let mut kind = REG_VALUE_TYPE::default();
+    // Always pass RRF_NOEXPAND: RegGetValueW leaves a stale pcbData and trailing bytes when
+    // expanding a REG_EXPAND_SZ value whose expanded form is shorter than its raw form.
     // SAFETY: size is the writable byte capacity. Keep unexpanded %variables% and the registry type.
     unsafe {
         RegGetValueW(
             HKEY_LOCAL_MACHINE,
             ENV_KEY,
             w!("Path"),
-            if expand {
-                RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ
-            } else {
-                RRF_NOEXPAND | RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ
-            },
+            RRF_NOEXPAND | RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ,
             Some(&raw mut kind),
             Some(buffer.as_mut_ptr().cast()),
             Some(&raw mut size),
@@ -51,12 +81,15 @@ fn read_path(expand: bool) -> Result<(String, REG_VALUE_TYPE)> {
     }
     .ok()
     .map_err(|e| win_error(&e))?;
-    let data = &buffer[..size as usize / 2];
-    let path = String::from_utf16(data.strip_suffix(&[0]).ok_or_else(invalid_path)?)
-        .map_err(|_| invalid_path())?;
-    if path.contains('\0') {
+    if !size.is_multiple_of(2) {
         return Err(invalid_path());
     }
+    let path = decode_utf16_z(&buffer[..size as usize / 2])?;
+    let path = if expand && kind == REG_EXPAND_SZ {
+        expand_env(&path)?
+    } else {
+        path
+    };
     Ok((path, kind))
 }
 
@@ -309,6 +342,34 @@ pub(super) fn change(bundled: &Path, enable: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn expand_env_and_read_path_handle_shorter_expanded_values() {
+        let system_root = std::env::var("SystemRoot").unwrap();
+        let system_drive = std::env::var("SystemDrive").unwrap();
+        assert_eq!(
+            expand_env(r"%SystemRoot%\system32;%SystemDrive%\Tools").unwrap(),
+            format!(r"{system_root}\system32;{system_drive}\Tools")
+        );
+        assert_eq!(expand_env("").unwrap(), "");
+        assert_eq!(
+            expand_env("%TEKMOR_UNSET_VAR_CHECK%").unwrap(),
+            "%TEKMOR_UNSET_VAR_CHECK%"
+        );
+
+        let (raw, kind) = read_path(false).unwrap();
+        let (expanded, expanded_kind) = read_path(true).unwrap();
+        assert_eq!(kind, expanded_kind);
+        assert!(!raw.contains('\0'));
+        assert!(!expanded.contains('\0'));
+        if kind == REG_EXPAND_SZ {
+            assert_eq!(expanded, expand_env(&raw).unwrap());
+        } else {
+            assert_eq!(expanded, raw);
+        }
+        assert!(decode_utf16_z(&[u16::from(b'a'), 0, u16::from(b'b'), 0]).is_err());
+        assert!(decode_utf16_z(&[u16::from(b'a')]).is_err());
+    }
+
     #[test]
     fn path_edits_preserve_unexpanded_variables_and_neighboring_entries() {
         let bin = r"C:\Tekmor\bin";
