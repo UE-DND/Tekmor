@@ -92,11 +92,7 @@ fn resolve(path: &str, bundled: PathBuf) -> Result<CliInstallStatus> {
         let candidate = dir.join("tekmor.exe");
         match std::fs::metadata(&candidate) {
             Ok(meta) if meta.is_file() => {
-                return Ok(CliInstallStatus::Outdated {
-                    link: bundled.clone(),
-                    current_target: Some(candidate),
-                    expected_target: bundled,
-                });
+                return Ok(CliInstallStatus::Conflicting { target: candidate });
             }
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
             _ => {}
@@ -105,15 +101,7 @@ fn resolve(path: &str, bundled: PathBuf) -> Result<CliInstallStatus> {
     Ok(CliInstallStatus::NotInstalled { bundled })
 }
 
-fn edited_path(path: &str, bin: &str, enable: bool, prioritize: bool) -> String {
-    if enable && prioritize {
-        let rest = edited_path(path, bin, false, false);
-        return if rest.is_empty() {
-            bin.to_owned()
-        } else {
-            format!("{bin};{rest}")
-        };
-    }
+fn edited_path(path: &str, bin: &str, enable: bool) -> String {
     if enable {
         if path.split(';').any(|entry| same_entry(entry, bin)) {
             return path.to_owned();
@@ -143,8 +131,13 @@ fn update(enable: bool) -> Result<()> {
         return Err(invalid_path());
     }
     let (path, kind) = read_path(false)?;
-    let prioritize = enable && matches!(status(exe.clone())?, CliInstallStatus::Outdated { .. });
-    let new = edited_path(&path, bin, enable, prioritize);
+    if enable && let CliInstallStatus::Conflicting { target } = status(exe.clone())? {
+        return Err(TekmorError::tr_args(
+            "settings.cli.conflicting",
+            &[&target.display().to_string()],
+        ));
+    }
+    let new = edited_path(&path, bin, enable);
     if new == path {
         return Ok(());
     }
@@ -317,44 +310,16 @@ pub(super) fn change(bundled: &Path, enable: bool) -> Result<()> {
 mod tests {
     use super::*;
     #[test]
-    fn repair_prioritizes_bundled_command_and_keeps_the_other_install() {
-        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
-        let _cleanup = std::mem::DropGuard::new(root.clone(), |dir| {
-            let _ = std::fs::remove_dir_all(dir);
-        });
-        let other = root.join("other");
-        let bin = root.join("Tekmor Bin");
-        std::fs::create_dir_all(&other).unwrap();
-        std::fs::create_dir_all(&bin).unwrap();
-        let bundled = bin.join("tekmor.exe");
-        std::fs::write(other.join("tekmor.exe"), "other").unwrap();
-        std::fs::write(&bundled, "ours").unwrap();
-        let path = format!("{};{}", other.display(), bin.display());
-        assert!(matches!(
-            resolve(&path, bundled.clone()).unwrap(),
-            CliInstallStatus::Outdated { .. }
-        ));
-        let repaired = edited_path(&path, bin.to_str().unwrap(), true, true);
-        assert!(matches!(
-            resolve(&repaired, bundled).unwrap(),
-            CliInstallStatus::Installed { .. }
-        ));
-        assert_eq!(
-            edited_path(&repaired, bin.to_str().unwrap(), false, false),
-            other.to_str().unwrap()
-        );
-    }
-    #[test]
     fn path_edits_preserve_unexpanded_variables_and_neighboring_entries() {
         let bin = r"C:\Tekmor\bin";
         let path = r#"%SystemRoot%;C:\Tekmor\bin2;"c:\tekmor\bin\";D:\Other"#;
-        assert_eq!(edited_path(path, bin, true, false), path);
+        assert_eq!(edited_path(path, bin, true), path);
         assert_eq!(
-            edited_path(path, bin, false, false),
+            edited_path(path, bin, false),
             r"%SystemRoot%;C:\Tekmor\bin2;D:\Other"
         );
         assert_eq!(
-            edited_path("%SystemRoot%;", bin, true, false),
+            edited_path("%SystemRoot%;", bin, true),
             r"%SystemRoot%;C:\Tekmor\bin"
         );
     }

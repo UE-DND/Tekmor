@@ -514,12 +514,8 @@ fn render_cli_row(ws: &Workspace, owner: &Entity<Workspace>, cx: &App) -> AnyEle
             l10n::tr_args("settings.cli.installedAt", &[&path.display().to_string()])
         }
         Some(Ok(CliInstallStatus::NotInstalled { .. })) => l10n::tr("settings.cli.notInstalled"),
-        Some(Ok(CliInstallStatus::Outdated { current_target, .. })) => {
-            let target = current_target.as_ref().map_or_else(
-                || l10n::tr("settings.cli.unknownTarget"),
-                |p| p.display().to_string(),
-            );
-            l10n::tr_args("settings.cli.outdated", &[&target])
+        Some(Ok(CliInstallStatus::Conflicting { target })) => {
+            l10n::tr_args("settings.cli.conflicting", &[&target.display().to_string()])
         }
         Some(Ok(CliInstallStatus::Occupied { path, is_dir })) => {
             let key = if *is_dir {
@@ -573,16 +569,6 @@ fn render_cli_row(ws: &Workspace, owner: &Entity<Workspace>, cx: &App) -> AnyEle
                 owner,
                 CliAction::InstallCli,
                 "settings.cli.install",
-                None,
-            )
-            .into_any_element(),
-        ),
-        Some(Ok(CliInstallStatus::Outdated { .. })) => Some(
-            cli_button(
-                ws,
-                owner,
-                CliAction::InstallCli,
-                "settings.cli.repair",
                 None,
             )
             .into_any_element(),

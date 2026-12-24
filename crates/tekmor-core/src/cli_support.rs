@@ -27,12 +27,8 @@ pub enum CliInstallStatus {
     NotInstalled { bundled: PathBuf },
     /// CLI is installed and resolves to the current bundle/binary.
     Installed { path: PathBuf, target: PathBuf },
-    /// Installed symlink or `PATH` entry resolves to a different binary or is broken.
-    Outdated {
-        link: PathBuf,
-        current_target: Option<PathBuf>,
-        expected_target: PathBuf,
-    },
+    /// A symlink or earlier `PATH` entry points to another target.
+    Conflicting { target: PathBuf },
     /// Destination path is occupied by a non-symlink file or directory.
     Occupied { path: PathBuf, is_dir: bool },
 }
@@ -150,11 +146,13 @@ fn register_cli() -> Result<bool> {
                 &[&path.display().to_string()],
             ));
         }
-        CliInstallStatus::NotInstalled { bundled }
-        | CliInstallStatus::Outdated {
-            expected_target: bundled,
-            ..
-        } => bundled,
+        CliInstallStatus::Conflicting { target } => {
+            return Err(TekmorError::tr_args(
+                "settings.cli.conflicting",
+                &[&target.display().to_string()],
+            ));
+        }
+        CliInstallStatus::NotInstalled { bundled } => bundled,
     };
     #[cfg(target_os = "macos")]
     macos::install_cli_symlink(&bundled, std::path::Path::new(macos::MACOS_CLI_LINK_PATH))?;
