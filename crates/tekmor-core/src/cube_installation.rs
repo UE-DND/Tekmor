@@ -20,21 +20,21 @@ pub struct CubeInstallation {
 }
 
 impl CubeInstallation {
-    pub const VERSION: &'static str = "0.10.3";
+    pub const VERSION: &'static str = "0.12.0";
 
     #[cfg(target_os = "macos")]
     pub const DOWNLOAD_URL: &'static str =
-        "https://developer.st.com/bundles/c/cube-wrapper-0.10.3-aarch64-darwin.bundle";
+        "https://developer.st.com/bundles/c/cube-wrapper-0.12.0-aarch64-darwin.bundle";
     #[cfg(target_os = "macos")]
     pub const SHA256: &'static str =
-        "81bfe6508a472fb69718103f02d0e66975fb7d827d677b616206075faa8affb9";
+        "66c9fbeda555e693b77fe27929ddc7340f5065c89adf73f82b768a0d07e7f19c";
 
     #[cfg(target_os = "windows")]
     pub const DOWNLOAD_URL: &'static str =
-        "https://developer.st.com/bundles/c/cube-wrapper-0.10.3-x86_64-windows.bundle";
+        "https://developer.st.com/bundles/c/cube-wrapper-0.12.0-x86_64-windows.bundle";
     #[cfg(target_os = "windows")]
     pub const SHA256: &'static str =
-        "35f77b914d618bc361bfd28be306ceba567288b046e558d446c97865985cd4a1";
+        "88c53158c550ef34cbe88ef9bb17828bb1c6e602745df427c7101058d0a97c0b";
 
     /// Default managed toolchain directory per OS.
     #[must_use]
@@ -560,8 +560,12 @@ mod tests {
             zip.start_file(format!("bin/{}", exe_name("cube")), options)
                 .unwrap();
             #[cfg(target_os = "macos")]
-            zip.write_all(b"#!/bin/sh\necho \"cube wrapper version: 0.10.3\"\n")
-                .unwrap();
+            write!(
+                zip,
+                "#!/bin/sh\necho \"cube wrapper version: {}\"\n",
+                CubeInstallation::VERSION
+            )
+            .unwrap();
             #[cfg(target_os = "windows")]
             zip.write_all(b"MZ").unwrap();
             zip.finish().unwrap();

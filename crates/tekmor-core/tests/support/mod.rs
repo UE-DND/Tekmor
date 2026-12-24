@@ -165,7 +165,7 @@ fn main() {
     }
 
     if args.first().map(String::as_str) == Some("--version") {
-        println!("0.10.3");
+        println!("0.12.0");
         return;
     }
 
