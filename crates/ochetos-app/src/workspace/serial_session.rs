@@ -61,9 +61,16 @@ impl SerialMonitorSession {
         self.active_port = None;
     }
 
+    /// Discard pending bytes and restart the hex grid for an empty console.
     pub fn reset_decoder(&mut self) {
         self.decoder = SerialDecoder::new();
         self.hex_view = SerialHexView::new();
+    }
+
+    /// Complete the last text character and close the current hexadecimal row.
+    pub(super) fn finish_decoding(&mut self) -> String {
+        self.hex_view = SerialHexView::new();
+        self.decoder.finish()
     }
 
     pub fn decode_received_bytes(&mut self, bytes: &[u8], format: SerialFormat) -> String {
@@ -85,5 +92,7 @@ impl SerialMonitorSession {
 
     pub const fn record_sent(&mut self, len: usize) {
         self.total_tx_bytes = self.total_tx_bytes.saturating_add(len);
+        // A local TX echo starts its own row, even during a partial RX hex row.
+        self.hex_view = SerialHexView::new();
     }
 }

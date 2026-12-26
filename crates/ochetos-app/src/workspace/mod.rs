@@ -554,7 +554,7 @@ impl Workspace {
                 }
             }
             if reset_decoder && let Some(m) = self.monitor_mut(id) {
-                m.session.reset_decoder();
+                m.finish_stream();
             }
             self.persist_target_prefs(id);
             cx.notify();
@@ -931,6 +931,31 @@ impl Workspace {
         }
         self.disconnect_for_quit(cx);
         true
+    }
+
+    /// Resolve the source file on demand so scrolling diagnostics never blocks on disk.
+    pub fn reveal_diagnostic(&self, path: PathBuf) {
+        self.spawn_thread(
+            move || {
+                let file = dunce::canonicalize(&path)
+                    .and_then(|file| file.metadata().map(|m| (file, m.is_file())));
+                (path, file)
+            },
+            |w, (path, file), cx| match file {
+                Ok((file, true)) => cx.reveal_path(&file),
+                Ok((_, false)) => w.report_error(
+                    l10n::tr_args("error.sourceNotFile", &[&path.display().to_string()]),
+                    cx,
+                ),
+                Err(err) => w.report_error(
+                    l10n::tr_args(
+                        "error.sourceAccess",
+                        &[&path.display().to_string(), &err.to_string()],
+                    ),
+                    cx,
+                ),
+            },
+        );
     }
 
     pub fn set_banner(&mut self, kind: theme::CalloutKind, msg: String) {

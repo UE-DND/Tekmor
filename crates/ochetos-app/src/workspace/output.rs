@@ -1,10 +1,10 @@
 use ochetos_workbench::ansi::AnsiStreamParser;
 use ochetos_workbench::auto_follow::ScrollMetrics;
 use ochetos_workbench::console_buffer::{ConsoleBatch, ConsoleBuffer, ConsoleMode, LineKind};
-use ochetos_workbench::diagnostic::BuildDiagnosticLocation;
 use ochetos_workbench::layout::ConsolePane;
-use ochetos_workbench::search::{ConsoleSearchMatch, ConsoleSearchResults, SearchOptions};
-use std::path::PathBuf;
+use ochetos_workbench::search::{
+    CompiledSearchQuery, ConsoleSearchMatch, ConsoleSearchResults, SearchOptions,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ConsoleKind {
@@ -28,9 +28,8 @@ pub struct ConsoleTabState {
     ansi: AnsiStreamParser,
     pub auto_follow: bool,
     pub find_open: bool,
-    pub search_query: String,
-    pub search_options: SearchOptions,
-    pub search_error: Option<String>,
+    matcher: Option<CompiledSearchQuery>,
+    last_searched: Option<usize>,
     pub search_results: ConsoleSearchResults,
     pub selected_match: Option<ConsoleSearchMatch>,
     pub match_nav_seq: u64,
@@ -44,9 +43,8 @@ impl ConsoleTabState {
             ansi: AnsiStreamParser::new(),
             auto_follow: true,
             find_open: false,
-            search_query: String::new(),
-            search_options: SearchOptions::default(),
-            search_error: None,
+            matcher: None,
+            last_searched: None,
             search_results: ConsoleSearchResults::default(),
             selected_match: None,
             match_nav_seq: 0,
@@ -57,7 +55,7 @@ impl ConsoleTabState {
     pub fn append_direct(&mut self, text: &str, kind: LineKind) {
         self.buffer
             .append_entry(text, kind, None, self.show_timestamps);
-        self.refresh_derived();
+        self.refresh_search();
     }
 
     pub fn append_stream(&mut self, text: &str) {
@@ -96,20 +94,31 @@ impl ConsoleTabState {
                 );
             }
         }
-        self.refresh_derived();
+        self.refresh_search();
+    }
+
+    /// Keep partial escape sequences and unterminated rows local to their producer.
+    pub(super) fn finish_stream(&mut self) {
+        self.ansi.reset();
+        self.buffer.finish_line();
     }
 
     pub fn clear(&mut self) {
         self.ansi.reset();
         self.buffer.clear();
-        self.refresh_search();
+        self.last_searched = None;
+        self.selected_match = None;
+        self.search_results.matches.clear();
         self.auto_follow = true;
     }
 
-    pub const fn open_find(&mut self, toggle: bool) -> bool {
-        self.find_open = !toggle || !self.find_open;
-        if self.find_open && self.selected_match.is_some() {
-            self.match_nav_seq = self.match_nav_seq.wrapping_add(1);
+    pub fn open_find(&mut self, toggle: bool) -> bool {
+        if toggle && self.find_open {
+            self.close_find();
+        } else {
+            self.find_open = true;
+            self.refresh_search();
+            self.reveal_selection();
         }
         self.find_open
     }
@@ -119,51 +128,65 @@ impl ConsoleTabState {
     }
 
     pub fn set_query(&mut self, query: String) {
-        if self.search_query == query {
-            return;
-        }
-        self.search_query = query;
-        if !self.search_query.is_empty() {
-            self.auto_follow = false;
-        }
-        self.refresh_search();
-        if self.selected_match.is_some() {
-            self.match_nav_seq = self.match_nav_seq.wrapping_add(1);
+        if self.search_results.query != query {
+            self.search_results.query = query;
+            self.compile_search();
         }
     }
 
     pub fn set_search_options(&mut self, options: SearchOptions) {
-        if self.search_options == options {
-            return;
-        }
-        self.search_options = options;
-        self.refresh_search();
-        if self.selected_match.is_some() {
-            self.match_nav_seq = self.match_nav_seq.wrapping_add(1);
+        if self.search_results.options != options {
+            self.search_results.options = options;
+            self.compile_search();
         }
     }
 
-    pub fn refresh_search(&mut self) {
-        let lines = self.buffer.lines();
-        let next = ConsoleSearchResults::with_options(
-            &lines,
-            &self.search_query,
-            self.search_options,
-            self.show_timestamps,
-        );
-        self.search_error.clone_from(&next.error);
-        self.selected_match = next.current_match(self.selected_match.as_ref()).cloned();
-        self.search_results = next;
+    fn compile_search(&mut self) {
+        let results = &mut self.search_results;
+        self.last_searched = None;
+        results.matches.clear();
+        results.error = None;
+        self.matcher = match CompiledSearchQuery::compile(&results.query, results.options) {
+            Ok(matcher) => matcher,
+            Err(err) => {
+                results.error = Some(err);
+                None
+            }
+        };
+        self.refresh_search();
+        self.reveal_selection();
+    }
+
+    fn refresh_search(&mut self) {
+        if !self.find_open {
+            return;
+        }
+        if let Some(matcher) = &self.matcher {
+            self.last_searched = self.search_results.refresh_buffer(
+                &self.buffer,
+                matcher,
+                self.last_searched,
+                self.show_timestamps,
+            );
+        }
+        self.selected_match = self
+            .search_results
+            .current_match(self.selected_match.as_ref())
+            .cloned();
+    }
+
+    const fn reveal_selection(&mut self) {
+        if self.selected_match.is_some() {
+            self.auto_follow = false;
+            self.match_nav_seq = self.match_nav_seq.wrapping_add(1);
+        }
     }
 
     pub fn step_match(&mut self, forward: bool) {
         self.selected_match = self
             .search_results
             .next_match(self.selected_match.as_ref(), !forward);
-        if self.selected_match.is_some() {
-            self.auto_follow = false;
-            self.match_nav_seq = self.match_nav_seq.wrapping_add(1);
-        }
+        self.reveal_selection();
     }
 
     pub fn update_auto_follow(&mut self, prev: ScrollMetrics, current: ScrollMetrics) {
@@ -171,26 +194,10 @@ impl ConsoleTabState {
             prev,
             current,
             self.auto_follow,
-            self.find_open,
+            self.find_open && !self.search_results.query.is_empty(),
         ) {
             self.auto_follow = next;
         }
-    }
-
-    fn refresh_derived(&mut self) {
-        if !self.search_query.is_empty() {
-            self.refresh_search();
-        }
-    }
-
-    pub fn diagnostic_for_line(
-        &self,
-        row_index: usize,
-        project_root: Option<&PathBuf>,
-    ) -> Option<PathBuf> {
-        let (rows, gap) = self.buffer.raw_rows();
-        let line = rows.get(row_index.checked_sub(usize::from(gap))?)?;
-        BuildDiagnosticLocation::parse(&line.text)?.resolve_path(project_root.map(PathBuf::as_path))
     }
 }
 
@@ -202,6 +209,7 @@ mod tests {
     fn search_moves_in_display_order_and_resets_when_cleared() {
         let mut tab = ConsoleTabState::new(ConsoleMode::Build);
         tab.append_stream("串口 A\n串口 B\n串口 C\n");
+        tab.open_find(false);
         tab.set_query("串口".into());
         let index =
             |tab: &ConsoleTabState| tab.search_results.index_of(tab.selected_match.as_ref());
@@ -219,9 +227,37 @@ mod tests {
     }
 
     #[test]
+    fn streamed_search_rechecks_partial_lines_and_reopens_after_eviction() {
+        let mut tab = ConsoleTabState::new(ConsoleMode::Serial);
+        tab.open_find(false);
+        tab.set_search_options(SearchOptions {
+            regex: true,
+            ..SearchOptions::default()
+        });
+        tab.set_query("ok$".into());
+        tab.append_stream("ok\nok");
+        tab.step_match(true);
+        tab.append_stream("ay\n");
+        assert_eq!(tab.search_results.matches.len(), 1);
+        assert_eq!(tab.selected_match.as_ref().unwrap().line_id, 1);
+        tab.close_find();
+        tab.append_stream(&"no\n".repeat(4200));
+        tab.append_stream("new ok\nok\n");
+        tab.open_find(false);
+        let hits = &tab.search_results.matches;
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].range, 4..6);
+        assert_eq!(tab.selected_match.as_ref(), hits.first());
+        assert_eq!(tab.search_results.for_line(hits[1].line_id), &hits[1..]);
+        tab.set_query("…".into());
+        assert_eq!(tab.search_results.matches, []);
+    }
+
+    #[test]
     fn same_line_match_navigation_and_options_update_seq_and_errors() {
         let mut tab = ConsoleTabState::new(ConsoleMode::Build);
         tab.append_stream("err Err\n");
+        tab.open_find(false);
         tab.set_query("err".into());
         let seq1 = tab.match_nav_seq;
         assert_eq!(tab.search_results.matches.len(), 2);
@@ -242,7 +278,12 @@ mod tests {
             regex: true,
         });
         tab.set_query("[unclosed".into());
-        assert!(tab.search_error.is_some());
+        assert!(
+            tab.search_results
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("unclosed"))
+        );
         assert_eq!(tab.search_results.matches, []);
     }
 }

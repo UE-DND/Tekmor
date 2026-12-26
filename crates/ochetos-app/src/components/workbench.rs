@@ -282,7 +282,7 @@ impl WorkbenchView {
         let pid = self.target;
         self.ws.update(cx, |w, cx| {
             if let Some(tab) = w.console_tab_mut(kind, Some(pid))
-                && (tab.find_open || !tab.search_query.is_empty())
+                && (tab.find_open || !tab.search_results.query.is_empty())
             {
                 if !tab.find_open {
                     tab.open_find(false);
@@ -304,6 +304,7 @@ impl WorkbenchView {
                 if kind == ConsoleKind::Serial
                     && let Some(project) = w.monitor_mut(pid)
                 {
+                    project.session.reset_decoder();
                     project.session.total_rx_bytes = 0;
                     project.session.total_tx_bytes = 0;
                 }

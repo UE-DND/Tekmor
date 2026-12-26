@@ -278,7 +278,7 @@ impl ProjectTerminalView {
     }
 
     fn refresh_search(&mut self, scroll_into_view: bool) {
-        let Some(ref pty) = self.pty else {
+        let Some(pty) = self.pty.as_ref().filter(|_| !self.search_query.is_empty()) else {
             self.search_results = TextSearchResults::default();
             self.selected_match = None;
             return;
@@ -1048,15 +1048,11 @@ impl Render for ProjectTerminalView {
                     hl.retain(|(rng, _)| rng.end <= line.len());
                     if show_matches {
                         let abs_row = top_visible_row + r;
-                        for m in &self.search_results.matches {
-                            if m.row != abs_row {
-                                continue;
-                            }
-                            let end = m.range.end.min(line.len());
-                            if end > m.range.start {
+                        for m in self.search_results.for_row(abs_row) {
+                            if line.get(m.range.clone()).is_some() {
                                 let is_curr = self.selected_match.as_ref() == Some(m);
                                 hl.push((
-                                    m.range.start..end,
+                                    m.range.clone(),
                                     HighlightStyle {
                                         background_color: Some(find_background(is_curr, cx)),
                                         ..Default::default()

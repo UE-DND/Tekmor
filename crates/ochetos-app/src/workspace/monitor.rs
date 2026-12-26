@@ -3,6 +3,21 @@ use super::{
     l10n, theme,
 };
 
+impl MonitorState {
+    pub(super) fn finish_stream(&mut self) {
+        let tail = self.session.finish_decoding();
+        if !tail.is_empty() {
+            self.output.append_stream(&tail);
+        }
+        self.output.finish_stream();
+    }
+
+    fn disconnect(&mut self) {
+        self.session.disconnect();
+        self.finish_stream();
+    }
+}
+
 impl Workspace {
     pub fn monitor(&self, owner: Target) -> Option<&MonitorState> {
         match owner {
@@ -29,9 +44,9 @@ impl Workspace {
             return;
         };
         if proj.session.is_connected() {
-            proj.session.disconnect();
+            proj.disconnect();
             proj.output
-                .append_direct(&l10n::tr("action.disconnect"), LineKind::Info);
+                .append_direct(&l10n::tr("status.serialStopped"), LineKind::Info);
             cx.notify();
             return;
         }
@@ -89,7 +104,7 @@ impl Workspace {
                 let reason = reason.to_string();
                 tx_disc.post(move |w, _| {
                     if let Some(proj) = w.connected_monitor_mut(target, session) {
-                        proj.session.disconnect();
+                        proj.disconnect();
                         proj.output.append_direct(&reason, LineKind::Warning);
                     }
                 });
@@ -97,7 +112,7 @@ impl Workspace {
         ) {
             Ok(()) => {
                 proj.output.append_direct(
-                    &format!("{} {}", l10n::tr("accessibility.connected"), device.label),
+                    &l10n::tr_args("status.serialListening", &[&device.label]),
                     LineKind::Success,
                 );
             }
@@ -163,5 +178,33 @@ impl Workspace {
         self.store.data_mut().serial_snippets.retain(|s| s.id != id);
         self.save_preferences();
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MonitorState;
+    use ochetos_core::serial_traffic::SerialFormat;
+
+    #[test]
+    fn format_changes_separate_rows_and_reset_incomplete_utf8_ansi_and_hex() {
+        let mut monitor = MonitorState::new();
+        for (format, bytes) in [
+            (SerialFormat::Text, &b"first\xe4"[..]),
+            (SerialFormat::Hex, &[0xab]),
+            (SerialFormat::Text, b"\x1b[31mred\x1b["),
+            (SerialFormat::Hex, &[0x31, 0xff]),
+        ] {
+            let text = monitor.session.decode_received_bytes(bytes, format);
+            monitor.output.append_stream(&text);
+            monitor.finish_stream();
+        }
+        assert_eq!(
+            monitor.output.buffer.transcript(),
+            "first�\nAB\nred\n31 FF\n"
+        );
+        let lines = monitor.output.buffer.lines();
+        assert_eq!(lines.len(), 4);
+        assert_eq!(lines[3].style_runs, []);
     }
 }

@@ -57,6 +57,7 @@ impl Workspace {
         if self.busy() {
             return;
         }
+        self.tool_log.finish_stream();
         self.tool_log.auto_follow = true;
         self.tool_op_seq = self.tool_op_seq.wrapping_add(1);
         let (task_id, cancel) = self.start_task(label, None, true);
@@ -143,8 +144,8 @@ impl Workspace {
             return;
         };
         self.spawn_toolchain_op(
-            format!("{name} -> {version}"),
-            l10n::tr("tools.status.installed"),
+            l10n::tr_args("tools.action.updatingBundle", &[&name, &version]),
+            l10n::tr_args("tools.status.updated", &[&name, &version]),
             true,
             cx,
             move |cancel, log| cli.update_bundle(&name, &version, cancel, log),
@@ -161,8 +162,14 @@ impl Workspace {
             return;
         };
         self.spawn_toolchain_op(
-            format!("{} -> {}", previous.name, previous.version),
-            l10n::tr("tools.status.installed"),
+            l10n::tr_args(
+                "tools.action.restoringBundle",
+                &[&previous.name, &previous.version],
+            ),
+            l10n::tr_args(
+                "tools.status.restored",
+                &[&previous.name, &previous.version],
+            ),
             true,
             cx,
             move |cancel, log| cli.restore_previous_bundle(&previous, &current, cancel, log),

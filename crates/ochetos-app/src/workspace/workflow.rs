@@ -148,6 +148,11 @@ impl Workspace {
             configure_fresh: false,
         };
         let snapshot_sel = proj.selection_state();
+        if !matches!(action, WorkflowAction::Inspect)
+            && let Some(output) = self.console_tab_mut(super::ConsoleKind::Build, Some(target))
+        {
+            output.finish_stream();
+        }
         let (task_id, cancel) = self.start_task(l10n::tr("status.preparing"), None, false);
 
         if let Some(task) = &mut self.active_task {

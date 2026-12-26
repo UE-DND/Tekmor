@@ -125,7 +125,15 @@ impl ConsoleFindBar {
         cx: &mut Context<'_, Self>,
     ) -> Self {
         let input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(l10n::tr("action.searchActiveConsole"))
+            let input =
+                InputState::new(window, cx).placeholder(l10n::tr("action.searchActiveConsole"));
+            if let FindTarget::Console { kind, target } = target
+                && let Some(tab) = ws.read(cx).console_tab(kind, target)
+            {
+                input.default_value(tab.search_results.query.clone())
+            } else {
+                input
+            }
         });
         let sub = cx.subscribe(&input, move |this, input_entity, event, cx| match event {
             InputEvent::Change => {
@@ -165,9 +173,9 @@ impl ConsoleFindBar {
                 .read(cx)
                 .console_tab(*kind, *target)
                 .map_or_default(|t| FindSnapshot {
-                    query: t.search_query.clone(),
-                    options: t.search_options,
-                    error: t.search_error.clone(),
+                    query: t.search_results.query.clone(),
+                    options: t.search_results.options,
+                    error: t.search_results.error.clone(),
                     total: t.search_results.matches.len(),
                     active_idx: t.search_results.index_of(t.selected_match.as_ref()),
                 }),
@@ -248,6 +256,7 @@ fn option_button(
         .selected(active)
         .toggled(active)
         .icon(icon(icon_name))
+        .accessibility_label(l10n::tr(tip_key))
         .tooltip_with_action(l10n::tr(tip_key), action, Some("FindBar"))
         .on_click(on_click)
 }
@@ -324,6 +333,7 @@ impl Render for ConsoleFindBar {
             .child(
                 div()
                     .w(px(296.))
+                    .min_w(px(0.))
                     .rounded(cx.theme().radius)
                     .when(has_error, |d| d.border_1().border_color(cx.theme().danger))
                     .child(
@@ -425,6 +435,7 @@ impl Render for ConsoleFindBar {
                         .icon(icon(icon_name))
                         .small()
                         .disabled(snap.total == 0)
+                        .accessibility_label(l10n::tr(tip_key))
                         .tooltip_with_action(l10n::tr(tip_key), action, None)
                         .on_click(move |_, _, cx| {
                             this.update(cx, |bar, cx| {
