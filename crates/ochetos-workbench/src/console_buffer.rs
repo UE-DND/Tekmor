@@ -122,6 +122,18 @@ pub struct ConsoleLine {
     pub style_runs: Vec<AnsiStyleRun>,
 }
 
+/// Approximate monospace cells, shared by width selection and row layout.
+#[must_use]
+pub fn display_columns(text: &str) -> usize {
+    if text.is_ascii() {
+        text.len()
+    } else {
+        text.chars()
+            .map(|ch| if ch.is_ascii() { 1 } else { 2 })
+            .sum()
+    }
+}
+
 /// Bounded display/transcript ring buffer for build logs and serial streams.
 #[derive(Clone, Debug)]
 pub struct ConsoleBuffer {
@@ -208,6 +220,15 @@ impl ConsoleBuffer {
         self.previous_carriage_return = false;
     }
 
+    /// Seals a partial row before a new stream, without adding a blank row.
+    pub fn finish_line(&mut self) {
+        if self.continues_line {
+            self.append_transcript("\n", false);
+            self.continues_line = false;
+        }
+        self.previous_carriage_return = false;
+    }
+
     /// Appends streaming text, preserving partial lines across chunks.
     pub fn append(
         &mut self,
@@ -287,18 +308,14 @@ impl ConsoleBuffer {
         timestamp: Option<&str>,
         show_timestamp: bool,
     ) {
+        self.finish_line();
         let mut raw = String::new();
-        if self.continues_line {
-            raw.push('\n');
-            self.continues_line = false;
-        }
-        self.previous_carriage_return = false;
         let stamp = timestamp
             .filter(|_| show_timestamp)
             .map_or_default(|ts| format!("{ts}  "));
         let prefix = if kind == LineKind::Tx { "TX  " } else { "" };
         let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
-        for part in normalized.split('\n') {
+        for part in normalized.trim_suffix('\n').split('\n') {
             raw.push_str(&stamp);
             raw.push_str(prefix);
             raw.push_str(part);
@@ -415,11 +432,14 @@ impl ConsoleBuffer {
             self.next_id += 1;
             id
         });
-        if self
-            .longest_row
-            .is_none_or(|(current, len)| id == current || text.len() > len)
-        {
-            self.longest_row = Some((id, text.len()));
+        let width = display_columns(&text);
+        match self.longest_row {
+            Some((current, old_width)) if current == id && width < old_width => {
+                // A clipped UTF-8 continuation can get narrower even while bytes grow.
+                self.longest_row = None;
+            }
+            Some((_, old_width)) if width <= old_width => {}
+            _ => self.longest_row = Some((id, width)),
         }
         self.history_bytes += text.len();
         self.rows.push_back(ConsoleLine {
@@ -445,16 +465,16 @@ impl ConsoleBuffer {
                 self.history_bytes -= front.text.len();
             }
             self.evicted_history = true;
-            if self
-                .longest_row
-                .is_some_and(|(id, _)| self.rows.front().is_none_or(|r| r.id > id))
-            {
-                self.longest_row = self
-                    .rows
-                    .iter()
-                    .map(|r| (r.id, r.text.len()))
-                    .max_by_key(|&(_, len)| len);
-            }
+        }
+        if self
+            .longest_row
+            .is_none_or(|(id, _)| self.rows.front().is_none_or(|r| r.id > id))
+        {
+            self.longest_row = self
+                .rows
+                .iter()
+                .map(|r| (r.id, display_columns(&r.text)))
+                .max_by_key(|&(_, width)| width);
         }
     }
 
@@ -465,12 +485,19 @@ impl ConsoleBuffer {
             || lower.contains("error:")
             || lower.contains("fatal error")
             || lower.contains("undefined reference")
+            || lower.contains("multiple definition")
             || lower.contains("cmake error")
-            || (lower.contains("failed") && !lower.contains("0 failed"))
+            || lower.contains("cmake deprecation error")
+            || lower
+                .match_indices("failed")
+                .any(|(i, _)| lower[..i].split_whitespace().next_back() != Some("0"))
         {
             return LineKind::Error;
         }
-        if lower.contains("warning:") || lower.contains("cmake warning") {
+        if lower.contains("warning:")
+            || lower.contains("cmake warning")
+            || lower.contains("cmake deprecation warning")
+        {
             return LineKind::Warning;
         }
         if line.contains("OCHETOS_UART_VERIFIED")
@@ -501,6 +528,33 @@ impl ConsoleBuffer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn widest_row_uses_display_width_and_entries_keep_intentional_blank_lines() {
+        let mut buffer = ConsoleBuffer::new(ConsoleMode::Build);
+        buffer.append_entry("构建完毕\r\n1234567890\n\n", LineKind::Info, None, false);
+        assert_eq!(buffer.longest_row_index(), Some(1));
+        assert_eq!(buffer.line_count(), 3);
+        assert_eq!(buffer.transcript(), "构建完毕\n1234567890\n\n");
+        buffer.append(
+            "x".repeat(MAX_LINE_BYTES - 1).as_str(),
+            None,
+            false,
+            false,
+            AnsiStyle::PLAIN,
+        );
+        buffer.append("\n", None, false, false, AnsiStyle::PLAIN);
+        buffer.append(
+            &"y".repeat(MAX_LINE_BYTES),
+            None,
+            false,
+            false,
+            AnsiStyle::PLAIN,
+        );
+        assert_eq!(buffer.longest_row_index(), Some(4));
+        buffer.append("中文", None, false, false, AnsiStyle::PLAIN);
+        assert_eq!(buffer.longest_row_index(), Some(3));
+    }
 
     #[test]
     fn longest_row_tracks_streamed_content_and_eviction() {
@@ -557,6 +611,20 @@ mod tests {
         assert!(overflow_batch.has_gap);
         assert_eq!(overflow_batch.byte_count, 600_000);
         assert_eq!(overflow_batch.text.len(), CONSOLE_CAPACITY);
+    }
+
+    #[test]
+    fn distinguishes_zero_failures_from_double_digit_counts_and_linker_errors() {
+        assert_eq!(ConsoleBuffer::classify("Tests: 0 failed"), LineKind::Normal);
+        assert_eq!(ConsoleBuffer::classify("Tests: 10 failed"), LineKind::Error);
+        assert_eq!(
+            ConsoleBuffer::classify("ld: multiple definition of main"),
+            LineKind::Error
+        );
+        assert_eq!(
+            ConsoleBuffer::classify("CMake Deprecation Warning at CMakeLists.txt:1:"),
+            LineKind::Warning
+        );
     }
 
     #[test]

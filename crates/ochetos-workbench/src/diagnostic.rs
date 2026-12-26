@@ -35,23 +35,24 @@ impl BuildDiagnosticLocation {
         Self::parse_cmake(trimmed).or_else(|| Self::parse_compiler_or_linker(trimmed))
     }
 
-    /// Resolves the parsed path against `project_root` for opening an accessible regular file.
+    /// Joins relative source paths to the project root without touching the filesystem.
     #[must_use]
     pub fn resolve_path(&self, project_root: Option<&Path>) -> Option<PathBuf> {
         let parsed = Path::new(&self.path);
-        let candidate = if parsed.is_absolute() || Self::has_windows_drive_prefix(&self.path) {
-            parsed.to_path_buf()
+        if parsed.is_absolute() || Self::has_windows_drive_prefix(&self.path) {
+            Some(parsed.to_path_buf())
         } else {
-            project_root?.join(parsed)
-        };
-        let canonical = std::fs::canonicalize(&candidate).ok()?;
-        canonical.is_file().then_some(canonical)
+            Some(project_root?.join(parsed))
+        }
     }
 
     fn parse_cmake(line: &str) -> Option<Self> {
         [
             "CMake Error at ",
             "CMake Warning at ",
+            "CMake Warning (dev) at ",
+            "CMake Error (dev) at ",
+            "CMake Deprecation Error at ",
             "CMake Deprecation Warning at ",
         ]
         .into_iter()
@@ -69,9 +70,12 @@ impl BuildDiagnosticLocation {
     }
 
     fn extract_path_and_line(substring: &str) -> Option<Self> {
-        let head = substring
-            .find(" (")
-            .map_or_else(|| substring.trim_suffix(':'), |idx| &substring[..idx]);
+        let head = substring.trim_suffix(':');
+        let head = if head.ends_with(')') {
+            head.rsplit_once(" (")?.0
+        } else {
+            head
+        };
         let colon = head.rfind(':')?;
         let raw_path = head[..colon].trim();
         let raw_line = &head[colon + 1..];
@@ -120,9 +124,9 @@ impl BuildDiagnosticLocation {
                             require_diagnostic_tail,
                         )
                         && let Ok(col) = substring[after_second..col_digits_end].parse::<usize>()
-                        && col > 0
                     {
-                        column = Some(col);
+                        // A zero column denotes a line-only diagnostic.
+                        column = (col > 0).then_some(col);
                         tail_start = col_digits_end;
                     }
                 }
@@ -263,6 +267,25 @@ mod tests {
         .expect("should parse Windows CMake path");
         assert_eq!(cmake.path, r"D:\Workspace\cmake\toolchain.cmake");
         assert_eq!(cmake.line, 8);
+    }
+
+    #[test]
+    fn cmake_preserves_parenthesized_paths_and_compiler_zero_columns_are_line_only() {
+        let loc = BuildDiagnosticLocation::parse(
+            "CMake Warning (dev) at Board (Rev A)/CMakeLists.txt:7 (project):",
+        )
+        .unwrap();
+        assert_eq!(loc.path, "Board (Rev A)/CMakeLists.txt");
+        assert_eq!(loc.line, 7);
+        assert_eq!(
+            loc.resolve_path(Some(Path::new("root"))),
+            Some(Path::new("root").join("Board (Rev A)/CMakeLists.txt"))
+        );
+        let gcc = BuildDiagnosticLocation::parse("main.c:15:0: warning: ignored").unwrap();
+        assert_eq!(
+            (gcc.path.as_str(), gcc.line, gcc.column),
+            ("main.c", 15, None)
+        );
     }
 
     #[test]

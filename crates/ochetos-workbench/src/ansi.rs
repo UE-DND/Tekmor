@@ -62,9 +62,13 @@ enum ParserState {
     Text,
     Escape,
     Csi(String),
+    DiscardCsi,
+    Osc {
+        escape: bool,
+    },
 }
 
-/// Incrementally strips CSI escape sequences and decodes ANSI SGR colors across streaming reads.
+/// Incrementally strips CSI and OSC escape sequences and decodes ANSI SGR colors across streaming reads.
 #[derive(Clone, Debug, Default)]
 pub struct AnsiStreamParser {
     state: ParserState,
@@ -110,6 +114,12 @@ impl AnsiStreamParser {
         if input.is_empty() {
             return Vec::new();
         }
+        if self.state == ParserState::Text && !input.contains('\x1b') {
+            return vec![AnsiSegment {
+                text: input.to_string(),
+                style: self.current_style,
+            }];
+        }
         let mut segments: Vec<AnsiSegment> = Vec::new();
         let mut current_text = String::new();
 
@@ -128,20 +138,43 @@ impl AnsiStreamParser {
                 ParserState::Escape => {
                     if ch == '[' {
                         self.state = ParserState::Csi(String::new());
+                    } else if ch == ']' {
+                        self.state = ParserState::Osc { escape: false };
                     } else if code == 0x1B {
                         self.state = ParserState::Escape;
                     } else if !(0x20..=0x7E).contains(&code) {
                         current_text.push(ch);
                     }
                 }
+                ParserState::Osc { escape } => match ch {
+                    '\x07' | '\u{9c}' => {}
+                    '\\' if escape => {}
+                    // Recover at a line boundary if a device never terminates its OSC.
+                    '\r' | '\n' => current_text.push(ch),
+                    _ => {
+                        self.state = ParserState::Osc {
+                            escape: ch == '\x1b',
+                        }
+                    }
+                },
+                ParserState::DiscardCsi => match code {
+                    0x20..=0x3f => self.state = ParserState::DiscardCsi,
+                    0x40..=0x7e => {}
+                    0x1b => self.state = ParserState::Escape,
+                    _ => current_text.push(ch),
+                },
                 ParserState::Csi(mut buffer) => {
                     if (0x40..=0x7E).contains(&code) {
                         if ch == 'm' {
                             self.apply_sgr(&buffer);
                         }
-                    } else if (0x20..=0x3F).contains(&code) && buffer.len() < Self::MAX_CSI_LENGTH {
-                        buffer.push(ch);
-                        self.state = ParserState::Csi(buffer);
+                    } else if (0x20..=0x3F).contains(&code) {
+                        if buffer.len() < Self::MAX_CSI_LENGTH {
+                            buffer.push(ch);
+                            self.state = ParserState::Csi(buffer);
+                        } else {
+                            self.state = ParserState::DiscardCsi;
+                        }
                     } else if code == 0x1B {
                         self.state = ParserState::Escape;
                     } else {
@@ -232,6 +265,17 @@ impl AnsiStreamParser {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn split_hyperlinks_keep_the_label_and_malformed_sequences_recover() {
+        let mut parser = AnsiStreamParser::new();
+        assert_eq!(parser.parse("\x1b]8;;file:///tmp/main.c\x1b"), []);
+        let parts = parser.parse("\\main.c\x1b]8;;\x07:7: error: bad");
+        assert_eq!(parts.len(), 1);
+        assert_eq!(parts[0].text, "main.c:7: error: bad");
+        let malformed = format!("\x1b[{}mready\x1b]dangling\nnext", "3".repeat(256));
+        assert_eq!(parser.parse(&malformed)[0].text, "ready\nnext");
+    }
 
     #[test]
     fn parses_split_escape_and_merges_adjacent_plain_segments() {

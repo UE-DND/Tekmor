@@ -1,4 +1,4 @@
-use crate::console_buffer::ConsoleLine;
+use crate::console_buffer::{ConsoleBuffer, ConsoleLine};
 use regex::RegexBuilder;
 use std::collections::VecDeque;
 use std::ops::Range;
@@ -149,28 +149,71 @@ impl ConsoleSearchResults {
             }
         };
 
-        let mut matches = Vec::new();
-        let mut push = |line_id: usize, field: MatchField, text: &str| {
-            for range in compiled.find_ranges(text) {
-                matches.push(ConsoleSearchMatch {
-                    line_id,
-                    field,
-                    range,
-                });
-            }
-        };
-        for line in lines {
-            if include_timestamps && let Some(ref ts) = line.timestamp {
-                push(line.id, MatchField::Timestamp, ts);
-            }
-            push(line.id, MatchField::Text, &line.text);
-        }
-        Self {
+        let mut results = Self {
             query: query.to_string(),
             options,
-            error: None,
-            matches,
+            ..Self::default()
+        };
+        for line in lines {
+            results.search_line(&compiled, line, include_timestamps);
         }
+        results
+    }
+
+    fn search_line(
+        &mut self,
+        compiled: &CompiledSearchQuery,
+        line: &ConsoleLine,
+        timestamps: bool,
+    ) {
+        let mut push =
+            |field: MatchField, text: &str| {
+                self.matches
+                    .extend(compiled.find_ranges(text).into_iter().map(|range| {
+                        ConsoleSearchMatch {
+                            line_id: line.id,
+                            field,
+                            range,
+                        }
+                    }));
+            };
+        if timestamps && let Some(ts) = &line.timestamp {
+            push(MatchField::Timestamp, ts);
+        }
+        push(MatchField::Text, &line.text);
+    }
+
+    /// Updates matches after appending to a ring buffer. Pass the returned last row ID
+    /// back on the next append, or use `None` after changing the query or options.
+    pub fn refresh_buffer(
+        &mut self,
+        buffer: &ConsoleBuffer,
+        compiled: &CompiledSearchQuery,
+        previous_last: Option<usize>,
+        timestamps: bool,
+    ) -> Option<usize> {
+        let (rows, _) = buffer.raw_rows();
+        let Some(first) = rows.front() else {
+            self.matches.clear();
+            return None;
+        };
+        // Only the last row can still be extended or clipped by the next chunk.
+        let start = previous_last.unwrap_or(first.id).max(first.id);
+        self.matches
+            .truncate(self.matches.partition_point(|m| m.line_id < start));
+        let expired = self.matches.partition_point(|m| m.line_id < first.id);
+        self.matches.drain(..expired);
+        for row in rows.iter().skip(start - first.id) {
+            self.search_line(compiled, row, timestamps);
+        }
+        rows.back().map(|row| row.id)
+    }
+
+    /// Borrows the contiguous matches for a single console row, in display order.
+    #[must_use]
+    pub fn for_line(&self, id: usize) -> &[ConsoleSearchMatch] {
+        let tail = &self.matches[self.matches.partition_point(|m| m.line_id < id)..];
+        &tail[..tail.partition_point(|m| m.line_id == id)]
     }
 
     /// Resolves the active match, retaining `selection` if still present or falling back to first.
@@ -216,6 +259,13 @@ pub struct TextSearchResults {
 }
 
 impl TextSearchResults {
+    /// Borrows just the matches on one terminal row.
+    #[must_use]
+    pub fn for_row(&self, row: usize) -> &[TextSearchMatch] {
+        let tail = &self.matches[self.matches.partition_point(|m| m.row < row)..];
+        &tail[..tail.partition_point(|m| m.row == row)]
+    }
+
     /// Computes all matches across `rows` using `options`.
     #[must_use]
     pub fn new(rows: &[String], query: &str, options: SearchOptions) -> Self {
@@ -292,13 +342,9 @@ fn resolve_current_match<'a, T: PartialEq>(
 }
 
 fn resolve_match_index<T: PartialEq>(matches: &[T], selection: Option<&T>) -> usize {
-    let Some(current) = resolve_current_match(matches, selection) else {
-        return 0;
-    };
-    matches
-        .iter()
-        .position(|m| m == current)
-        .map_or_default(|idx| idx + 1)
+    selection
+        .and_then(|sel| matches.iter().position(|m| m == sel))
+        .map_or_else(|| usize::from(!matches.is_empty()), |idx| idx + 1)
 }
 
 fn step_match_in<T: Clone + PartialEq>(
@@ -373,7 +419,7 @@ impl SearchHistory {
                 cursor.selection = Some(self.entries.len() - 1);
                 return;
             }
-            if query.contains(last.as_str()) {
+            if query.starts_with(last.as_str()) {
                 *last = query;
                 cursor.selection = Some(self.entries.len() - 1);
                 return;
@@ -530,7 +576,8 @@ fn find_literal_ranges(
             byte_bounds.resize(lowered.len(), (orig_start, orig_end));
         }
     }
-    let lowered_query = query.to_lowercase();
+    // Use the same per-character mapping on both sides (not contextual final sigma).
+    let lowered_query: String = query.chars().flat_map(char::to_lowercase).collect();
     let mut ranges = Vec::new();
     let mut search_from = 0;
     while let Some(rel) = lowered[search_from..].find(&lowered_query) {
@@ -744,6 +791,23 @@ mod tests {
         assert_eq!(history.next(&mut cursor).as_deref(), Some("uart"));
         assert_eq!(history.next(&mut cursor).as_deref(), Some("draft"));
         assert_eq!(history.next(&mut cursor), None);
+    }
+
+    #[test]
+    fn history_keeps_a_distinct_query_containing_the_previous_term() {
+        let mut history = SearchHistory::new(4);
+        let mut cursor = SearchHistoryCursor::default();
+        history.add(&mut cursor, "error".into());
+        history.add(&mut cursor, "fatal error".into());
+        assert_eq!(history.previous(&mut cursor, "fatal error"), Some("error"));
+    }
+
+    #[test]
+    fn unicode_literal_matches_itself_and_keeps_original_byte_offsets() {
+        let text = "中文 ΟΣ";
+        let hits = find_case_insensitive_ranges(text, "ΟΣ");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(&text[hits[0].clone()], "ΟΣ");
     }
 
     #[test]
