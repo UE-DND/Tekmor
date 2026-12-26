@@ -78,6 +78,7 @@ $Arguments = @(
     "/DAppExe=$InstallerExe",
     "/DCliExe=$CliExePath",
     "/DCliShim=$(Join-Path $PSScriptRoot "ochetos.sh")",
+    "/DSkillDir=$(Join-Path $RootDir "skills\ochetos")",
     "/DOutputDir=$OutputDir",
     (Join-Path $PSScriptRoot "installer.iss")
 )

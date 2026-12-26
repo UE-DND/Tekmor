@@ -13,6 +13,9 @@
 #ifndef CliShim
   #error CliShim must be defined
 #endif
+#ifndef SkillDir
+  #error SkillDir must be defined
+#endif
 
 #if AppArch == "arm64"
   #define ArchId "arm64"
@@ -68,6 +71,8 @@ Name: "addtopath\skill"; Description: "{cm:InstallSkill}"; Flags: unchecked
 Source: "{#AppExe}"; DestDir: "{app}"; DestName: "ochetos-app.exe"; Flags: ignoreversion
 Source: "{#CliExe}"; DestDir: "{app}\bin"; DestName: "ochetos.exe"; Flags: ignoreversion
 Source: "{#CliShim}"; DestDir: "{app}\bin"; DestName: "ochetos"; Flags: ignoreversion
+Source: "{#SkillDir}\SKILL.md"; DestDir: "{app}\skills\ochetos"; Flags: ignoreversion
+Source: "{#SkillDir}\references\cli-contract.md"; DestDir: "{app}\skills\ochetos\references"; Flags: ignoreversion
 
 [Registry]
 ; PrivilegesRequired=admin writes HKLM so standard users who elevate via UAC still receive PATH.
@@ -78,8 +83,8 @@ Name: "{autoprograms}\Ochetos"; Filename: "{app}\ochetos-app.exe"
 Name: "{autodesktop}\Ochetos"; Filename: "{app}\ochetos-app.exe"; Tasks: desktopicon
 
 [Run]
-; In-app updates preserve live PATH and Skill choices, even when Setup remembers older tasks.
-Filename: "{app}\bin\ochetos.exe"; Parameters: "skill install --force"; Tasks: addtopath\skill; Check: not RelaunchAfterUpdate; Flags: runhidden runasoriginaluser waituntilterminated
+; In-app updates replace {app}\skills\ochetos in place, so the existing junction stays current.
+Filename: "{app}\bin\ochetos.exe"; Parameters: "skill install"; Tasks: addtopath\skill; Check: not RelaunchAfterUpdate; Flags: runhidden runasoriginaluser waituntilterminated
 Filename: "{app}\ochetos-app.exe"; Description: "{cm:LaunchProgram,Ochetos}"; Flags: postinstall nowait skipifsilent runasoriginaluser
 ; Only the in-app update opts into a silent relaunch.
 Filename: "{app}\ochetos-app.exe"; Flags: nowait runasoriginaluser skipifnotsilent; Check: RelaunchAfterUpdate
@@ -209,30 +214,14 @@ end;
 
 procedure RemoveManagedSkill;
 var
-  ProfileDir, AgentsDir, SkillsDir, SkillDir, RefsDir: String;
+  ExitCode: Integer;
 begin
-  ProfileDir := GetEnv('USERPROFILE');
-  if Length(ProfileDir) = 0 then
-    Exit;
-  AgentsDir := ProfileDir + '\.agents';
-  SkillsDir := AgentsDir + '\skills';
-  SkillDir := SkillsDir + '\ochetos';
-  RefsDir := SkillDir + '\references';
-  if not DirExists(SkillDir) then
-    Exit;
-  if HasReparsePoint(AgentsDir) or HasReparsePoint(SkillsDir) or
-     HasReparsePoint(SkillDir) or (DirExists(RefsDir) and HasReparsePoint(RefsDir)) then
-  begin
-    Log('Skipping redirected Agent Skill directory: ' + SkillDir);
-    Exit;
-  end;
-  if FileExists(SkillDir + '\SKILL.md') then
-    DeleteFile(SkillDir + '\SKILL.md');
-  if FileExists(RefsDir + '\cli-contract.md') then
-    DeleteFile(RefsDir + '\cli-contract.md');
-  if DirExists(RefsDir) then
-    RemoveDir(RefsDir);
-  RemoveDir(SkillDir);
+  { Run before file removal so ochetos.exe can verify the junction points to this installation. }
+  if not Exec(ExpandConstant('{app}\bin\ochetos.exe'),
+    'skill uninstall --if-matches-bundled', '', SW_HIDE, ewWaitUntilTerminated, ExitCode) then
+    Log('Failed to run ochetos.exe to remove Agent Skill link.')
+  else if ExitCode <> 0 then
+    Log('Agent Skill unlink exited with code ' + IntToStr(ExitCode));
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
@@ -246,6 +235,8 @@ begin
     CleanInteractiveProfile := Exec(ExpandConstant('{app}\ochetos-app.exe'),
       '--check-interactive-profile', '', SW_HIDE, ewWaitUntilTerminated, ExitCode)
       and (ExitCode = 0);
+    if CleanInteractiveProfile then
+      RemoveManagedSkill;
     Exit;
   end;
   if CurUninstallStep <> usPostUninstall then
@@ -257,7 +248,6 @@ begin
     Log('Skipping user cleanup because the interactive profile could not be verified.');
     Exit;
   end;
-  RemoveManagedSkill;
 
   { Resolve the uninstalling account's profile at uninstall time. }
   DataDir := ExpandConstant('{localappdata}\Ochetos');
