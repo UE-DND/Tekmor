@@ -1,0 +1,13 @@
+[package]
+name = "ochetos-workbench"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+regex.workspace = true
+serde.workspace = true
+uuid.workspace = true

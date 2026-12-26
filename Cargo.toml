@@ -1,10 +1,10 @@
 [workspace]
 resolver = "3"
 members = [
-  "crates/tekmor-workbench",
-  "crates/tekmor-core",
-  "crates/tekmor-app",
-  "crates/tekmor-cli",
+  "crates/ochetos-workbench",
+  "crates/ochetos-core",
+  "crates/ochetos-app",
+  "crates/ochetos-cli",
 ]
 
 [workspace.package]

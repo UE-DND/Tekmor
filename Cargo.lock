@@ -5263,6 +5263,76 @@ dependencies = [
 ]
 
 [[package]]
+name = "ochetos-app"
+version = "0.5.2"
+dependencies = [
+ "alacritty_terminal",
+ "directories",
+ "dunce",
+ "gpui-kit",
+ "ochetos-core",
+ "ochetos-workbench",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+ "winresource",
+]
+
+[[package]]
+name = "ochetos-cli"
+version = "0.5.2"
+dependencies = [
+ "clap",
+ "dunce",
+ "ochetos-core",
+ "ochetos-workbench",
+ "regex",
+ "serde",
+ "serde_json",
+ "winresource",
+]
+
+[[package]]
+name = "ochetos-core"
+version = "0.5.2"
+dependencies = [
+ "base64 0.22.1",
+ "core-foundation",
+ "directories",
+ "dunce",
+ "ed25519-dalek",
+ "flate2",
+ "hex",
+ "io-kit-sys",
+ "libc",
+ "nusb",
+ "reqwest",
+ "roxmltree 0.20.0",
+ "serde",
+ "serde_json",
+ "serial2",
+ "sha2 0.10.9",
+ "sys-locale",
+ "tar",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "windows 0.61.3",
+ "windows-sys 0.59.0",
+ "zip",
+]
+
+[[package]]
+name = "ochetos-workbench"
+version = "0.5.2"
+dependencies = [
+ "regex",
+ "serde",
+ "uuid",
+]
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7314,76 +7384,6 @@ dependencies = [
  "thiserror 2.0.21",
  "windows 0.62.2",
  "windows-version",
-]
-
-[[package]]
-name = "tekmor-app"
-version = "0.5.2"
-dependencies = [
- "alacritty_terminal",
- "directories",
- "dunce",
- "gpui-kit",
- "serde",
- "serde_json",
- "tekmor-core",
- "tekmor-workbench",
- "tokio",
- "uuid",
- "winresource",
-]
-
-[[package]]
-name = "tekmor-cli"
-version = "0.5.2"
-dependencies = [
- "clap",
- "dunce",
- "regex",
- "serde",
- "serde_json",
- "tekmor-core",
- "tekmor-workbench",
- "winresource",
-]
-
-[[package]]
-name = "tekmor-core"
-version = "0.5.2"
-dependencies = [
- "base64 0.22.1",
- "core-foundation",
- "directories",
- "dunce",
- "ed25519-dalek",
- "flate2",
- "hex",
- "io-kit-sys",
- "libc",
- "nusb",
- "reqwest",
- "roxmltree 0.20.0",
- "serde",
- "serde_json",
- "serial2",
- "sha2 0.10.9",
- "sys-locale",
- "tar",
- "thiserror 2.0.21",
- "tokio",
- "uuid",
- "windows 0.61.3",
- "windows-sys 0.59.0",
- "zip",
-]
-
-[[package]]
-name = "tekmor-workbench"
-version = "0.5.2"
-dependencies = [
- "regex",
- "serde",
- "uuid",
 ]
 
 [[package]]
