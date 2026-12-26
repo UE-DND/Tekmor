@@ -1,4 +1,4 @@
-use super::CliInstallStatus;
+use super::{CliInstallStatus, resolve_link_target};
 use crate::command_runner::{CancelToken, CommandRunner, noop_log};
 use crate::error::{ErrorCode, OchetosError, Result};
 use crate::l10n;
@@ -9,22 +9,6 @@ use uuid::Uuid;
 
 /// Canonical symlink destination for the macOS `ochetos` CLI binary.
 pub(super) const MACOS_CLI_LINK_PATH: &str = "/usr/local/bin/ochetos";
-
-fn resolve_link_target(link_path: &Path, raw: &Path) -> Result<PathBuf> {
-    let candidate = if raw.is_absolute() {
-        raw.to_path_buf()
-    } else {
-        link_path
-            .parent()
-            .unwrap_or_else(|| Path::new("/"))
-            .join(raw)
-    };
-    match dunce::canonicalize(&candidate) {
-        Ok(path) => Ok(path),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(candidate),
-        Err(e) => Err(e.into()),
-    }
-}
 
 pub(super) fn status(expected_target: PathBuf) -> Result<CliInstallStatus> {
     let link = PathBuf::from(MACOS_CLI_LINK_PATH);

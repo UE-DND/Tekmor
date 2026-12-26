@@ -243,38 +243,108 @@ fn skill_install_respects_force_and_project_presets_stays_read_only() {
         .output()
         .unwrap();
     assert_eq!(first.status.code(), Some(0));
+    let first_json = parse_single_json(&first.stdout);
+    let target = std::path::PathBuf::from(first_json["data"]["target"].as_str().unwrap());
+    assert_eq!(first_json["data"]["link"], skill_dir.display().to_string());
     assert!(skill_dir.join("SKILL.md").is_file());
     assert!(skill_dir.join("references/cli-contract.md").is_file());
+    #[cfg(target_os = "macos")]
+    assert!(
+        std::fs::symlink_metadata(&skill_dir)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::fs::MetadataExt as _;
+        assert_ne!(
+            std::fs::symlink_metadata(&skill_dir)
+                .unwrap()
+                .file_attributes()
+                & 0x400,
+            0
+        );
+    }
 
+    // Re-running against the same bundled target is idempotent.
     let second = ochetos_bin()
         .args(["skill", "install", "--dir"])
         .arg(&skill_dir)
         .arg("--json")
         .output()
         .unwrap();
-    assert_eq!(second.status.code(), Some(2));
-    let second_json = parse_single_json(&second.stdout);
-    assert_eq!(second_json["command"], "skill.install");
-    assert_eq!(second_json["error"]["code"], "invalid_config");
+    assert_eq!(second.status.code(), Some(0));
+    assert_eq!(
+        std::fs::canonicalize(&skill_dir).unwrap(),
+        std::fs::canonicalize(&target).unwrap()
+    );
+    assert_eq!(
+        parse_single_json(&second.stdout)["data"],
+        first_json["data"]
+    );
 
-    let forced = ochetos_bin()
-        .args(["skill", "install", "--dir"])
-        .arg(&skill_dir)
-        .args(["--force", "--json"])
-        .output()
-        .unwrap();
-    assert_eq!(forced.status.code(), Some(0));
+    #[cfg(target_os = "macos")]
+    {
+        let other = root.path().join("other-skill");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("SKILL.md"), "other").unwrap();
+        std::fs::remove_file(&skill_dir).unwrap();
+        std::os::unix::fs::symlink(&other, &skill_dir).unwrap();
+
+        let conflict = ochetos_bin()
+            .args(["skill", "install", "--dir"])
+            .arg(&skill_dir)
+            .arg("--json")
+            .output()
+            .unwrap();
+        assert_eq!(conflict.status.code(), Some(2));
+        let conflict_json = parse_single_json(&conflict.stdout);
+        assert_eq!(conflict_json["command"], "skill.install");
+        assert_eq!(conflict_json["error"]["code"], "invalid_config");
+
+        let ordinary = ochetos_bin()
+            .args(["skill", "uninstall", "--dir"])
+            .arg(&skill_dir)
+            .arg("--json")
+            .output()
+            .unwrap();
+        assert_eq!(ordinary.status.code(), Some(2));
+        assert_eq!(std::fs::read_link(&skill_dir).unwrap(), other);
+        let guarded = ochetos_bin()
+            .args(["skill", "uninstall", "--dir"])
+            .arg(&skill_dir)
+            .args(["--if-matches-bundled", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(guarded.status.code(), Some(0));
+        assert_eq!(parse_single_json(&guarded.stdout)["data"]["removed"], false);
+
+        let forced = ochetos_bin()
+            .args(["skill", "install", "--dir"])
+            .arg(&skill_dir)
+            .args(["--force", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(forced.status.code(), Some(0));
+        assert_eq!(
+            std::fs::read_to_string(other.join("SKILL.md")).unwrap(),
+            "other"
+        );
+    }
 
     let uninstalled = ochetos_bin()
         .args(["skill", "uninstall", "--dir"])
         .arg(&skill_dir)
-        .arg("--json")
+        .args(["--if-matches-bundled", "--json"])
         .output()
         .unwrap();
     assert_eq!(uninstalled.status.code(), Some(0));
     let uninstalled_json = parse_single_json(&uninstalled.stdout);
     assert_eq!(uninstalled_json["command"], "skill.uninstall");
     assert_eq!(uninstalled_json["data"]["removed"], true);
+    assert_eq!(uninstalled_json["data"]["link"], first_json["data"]["link"]);
+    assert!(target.join("SKILL.md").is_file());
 
     let again = ochetos_bin()
         .args(["skill", "uninstall", "--dir"])

@@ -439,9 +439,9 @@ fn cli_button(
 ) -> Button {
     let (id, title) = match action {
         CliAction::InstallCli => ("install-cli-btn", "settings.cli.title"),
-        CliAction::RemoveCli => ("uninstall-cli-btn", "settings.cli.title"),
-        CliAction::InstallSkill => ("install-skill-btn", "settings.skill.title"),
-        CliAction::RemoveSkill => ("uninstall-skill-btn", "settings.skill.title"),
+        CliAction::RemoveCli { .. } => ("uninstall-cli-btn", "settings.cli.title"),
+        CliAction::InstallSkill { .. } => ("install-skill-btn", "settings.skill.title"),
+        CliAction::RemoveSkill { .. } => ("uninstall-skill-btn", "settings.skill.title"),
     };
     let owner = owner.clone();
     let task = CliTask::Change(action);
@@ -452,12 +452,13 @@ fn cli_button(
         .accessibility_label(format!("{} {}", l10n::tr(title), label))
         .label(label)
         .disabled(ws.cli_task.is_some() || matches!(ws.updater.status, UpdateStatus::Installing))
-        .loading(ws.cli_task == Some(task))
+        .loading(ws.cli_task.as_ref() == Some(&task))
         .on_click(move |_, window, cx| {
+            let task = task.clone();
             if let Some(spec) = &confirm {
                 open_destructive_confirm_dialog(
                     spec.clone(),
-                    move |w, cx| w.run_cli_task(task, cx),
+                    move |w, cx| w.run_cli_task(task.clone(), cx),
                     &owner,
                     window,
                     cx,
@@ -476,14 +477,7 @@ fn retry_check(ws: &Workspace, owner: &Entity<Workspace>, id: &'static str) -> A
         .label(l10n::tr("settings.cli.retry"))
         .disabled(ws.cli_task.is_some() || matches!(ws.updater.status, UpdateStatus::Installing))
         .on_click(move |_, _, cx| {
-            owner.update(cx, |w, cx| {
-                let task = if w.store.needs_skill_sync() {
-                    CliTask::Upgrade
-                } else {
-                    CliTask::Refresh
-                };
-                w.run_cli_task(task, cx);
-            });
+            owner.update(cx, |w, cx| w.run_cli_task(CliTask::Refresh, cx));
         })
         .into_any_element()
 }
@@ -531,18 +525,19 @@ fn render_cli_row(ws: &Workspace, owner: &Entity<Workspace>, cx: &App) -> AnyEle
     let control = match &ws.cli_status {
         Some(Err(_)) => Some(retry_check(ws, owner, "retry-cli")),
         Some(Ok(CliInstallStatus::Installed { path, .. })) => {
-            let (title, body) = if matches!(
-                ws.skill_status,
-                Some(Ok(SkillInstallStatus::NotInstalled { .. }))
-            ) {
-                (
-                    "settings.cli.confirmUninstallTitle",
-                    "settings.cli.confirmUninstallBody",
-                )
-            } else {
+            let skill = match &ws.skill_status {
+                Some(Ok(state @ SkillInstallStatus::Installed { .. })) => Some(state.clone()),
+                _ => None,
+            };
+            let (title, body) = if skill.is_some() {
                 (
                     "settings.cli.confirmBothTitle",
                     "settings.cli.confirmBothBody",
+                )
+            } else {
+                (
+                    "settings.cli.confirmUninstallTitle",
+                    "settings.cli.confirmUninstallBody",
                 )
             };
             Some(
@@ -553,7 +548,7 @@ fn render_cli_row(ws: &Workspace, owner: &Entity<Workspace>, cx: &App) -> AnyEle
                     .child(cli_button(
                         ws,
                         owner,
-                        CliAction::RemoveCli,
+                        CliAction::RemoveCli { skill },
                         "settings.cli.uninstall",
                         Some(uninstall_dialog(title, l10n::tr(body))),
                     ))
@@ -584,71 +579,130 @@ fn render_cli_row(ws: &Workspace, owner: &Entity<Workspace>, cx: &App) -> AnyEle
 }
 
 fn render_skill_row(ws: &Workspace, owner: &Entity<Workspace>, cx: &App) -> AnyElement {
+    let install_cli = match &ws.cli_status {
+        Some(Ok(CliInstallStatus::Installed { .. })) => Some(false),
+        Some(Ok(CliInstallStatus::NotInstalled { .. })) => Some(true),
+        _ => None,
+    };
     let (note, control) = match &ws.skill_status {
         None => (l10n::tr("settings.cli.checking"), None),
         Some(Err(e)) => (
             l10n::tr_args("settings.skill.error", &[&e.to_string()]),
             Some(retry_check(ws, owner, "retry-skill")),
         ),
-        Some(Ok(SkillInstallStatus::NotInstalled { .. })) => {
-            let note = if matches!(ws.cli_status, Some(Ok(CliInstallStatus::Installed { .. }))) {
-                "settings.skill.missing"
-            } else {
-                "settings.skill.requiresCli"
-            };
-            (
-                l10n::tr(note),
-                Some(
-                    cli_button(
-                        ws,
-                        owner,
-                        CliAction::InstallSkill,
-                        "settings.cli.install",
-                        None,
-                    )
-                    .into_any_element(),
-                ),
-            )
+        Some(Ok(SkillInstallStatus::BundledNotFound)) => {
+            (l10n::tr("settings.skill.bundledMissing"), None)
         }
+        Some(Ok(state @ SkillInstallStatus::NotInstalled { .. })) => install_cli.map_or_else(
+            || (l10n::tr("settings.skill.cliBlocked"), None),
+            |install_cli| {
+                let note = if install_cli {
+                    "settings.skill.requiresCli"
+                } else {
+                    "settings.skill.missing"
+                };
+                (
+                    l10n::tr(note),
+                    Some(
+                        cli_button(
+                            ws,
+                            owner,
+                            CliAction::InstallSkill {
+                                expected: state.clone(),
+                                install_cli,
+                            },
+                            "settings.cli.install",
+                            None,
+                        )
+                        .into_any_element(),
+                    ),
+                )
+            },
+        ),
         Some(Ok(
-            state @ (SkillInstallStatus::Installed { dir } | SkillInstallStatus::Outdated { dir }),
+            state @ (SkillInstallStatus::Installed { link, target }
+            | SkillInstallStatus::Conflicting { link, target, .. }),
         )) => {
-            let outdated = matches!(state, SkillInstallStatus::Outdated { .. });
-            let note = if outdated {
-                "settings.skill.outdated"
-            } else {
-                "settings.skill.installed"
-            };
-            let row = h_flex()
+            let mut row = h_flex()
                 .gap(px(6.))
                 .items_center()
-                .child(reveal_button("reveal-skill-btn", dir))
-                .when(outdated, |row| {
-                    row.child(cli_button(
+                .child(reveal_button("reveal-skill-btn", link));
+            let note = if let SkillInstallStatus::Conflicting {
+                target,
+                bundled,
+                dangling,
+                ..
+            } = state
+            {
+                let key = if *dangling {
+                    "settings.skill.dangling"
+                } else {
+                    "settings.skill.conflicting"
+                };
+                let mut note = l10n::tr_args(key, &[&target.display().to_string()]);
+                if let Some(install_cli) = install_cli {
+                    let body = if install_cli {
+                        "settings.skill.confirmRelinkWithCli"
+                    } else {
+                        "settings.skill.confirmRelinkBody"
+                    };
+                    row = row.child(cli_button(
                         ws,
                         owner,
-                        CliAction::InstallSkill,
-                        "settings.cli.reinstall",
+                        CliAction::InstallSkill {
+                            expected: state.clone(),
+                            install_cli,
+                        },
+                        "settings.cli.relink",
                         Some(ui::DestructiveConfirmSpec {
-                            title: l10n::tr("settings.skill.confirmUpdateTitle"),
-                            body: l10n::tr("settings.skill.confirmUpdateBody"),
-                            cancel_id: "skill-update-cancel",
-                            confirm_id: "skill-update-confirm",
-                            confirm_label: l10n::tr("settings.skill.confirmUpdateAction"),
+                            title: l10n::tr("settings.skill.confirmRelinkTitle"),
+                            body: l10n::tr_args(
+                                body,
+                                &[
+                                    &target.display().to_string(),
+                                    &bundled.display().to_string(),
+                                ],
+                            ),
+                            cancel_id: "skill-relink-cancel",
+                            confirm_id: "skill-relink-confirm",
+                            confirm_label: l10n::tr("settings.skill.confirmRelinkAction"),
                         }),
-                    ))
-                })
-                .child(cli_button(
-                    ws,
-                    owner,
-                    CliAction::RemoveSkill,
-                    "settings.cli.uninstall",
-                    Some(uninstall_dialog(
-                        "settings.skill.confirmRemoveTitle",
-                        l10n::tr("settings.skill.confirmRemoveBody"),
-                    )),
-                ));
-            (l10n::tr(note), Some(row.into_any_element()))
+                    ));
+                } else {
+                    note.push(' ');
+                    note.push_str(&l10n::tr("settings.skill.cliBlocked"));
+                }
+                note
+            } else {
+                l10n::tr("settings.skill.installed")
+            };
+            row = row.child(cli_button(
+                ws,
+                owner,
+                CliAction::RemoveSkill {
+                    expected: state.clone(),
+                },
+                "settings.cli.uninstall",
+                Some(uninstall_dialog(
+                    "settings.skill.confirmRemoveTitle",
+                    l10n::tr_args(
+                        "settings.skill.confirmRemoveBody",
+                        &[&target.display().to_string()],
+                    ),
+                )),
+            ));
+            (note, Some(row.into_any_element()))
+        }
+        Some(Ok(SkillInstallStatus::Occupied { link, is_dir })) => {
+            let key = if *is_dir {
+                "settings.skill.occupiedDir"
+            } else {
+                "settings.skill.occupiedFile"
+            };
+            (
+                l10n::tr_args(key, &[&link.display().to_string()]),
+                Some(reveal_button("reveal-skill-btn", link).into_any_element()),
+            )
         }
     };
     setting_row_optional(l10n::tr("settings.skill.title"), Some(note), control, cx)

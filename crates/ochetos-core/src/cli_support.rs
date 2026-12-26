@@ -1,6 +1,6 @@
 use crate::command_runner::CancelToken;
 use crate::error::{OchetosError, Result};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 #[cfg(target_os = "windows")]
@@ -10,8 +10,9 @@ use std::time::Duration;
 mod macos;
 mod skill;
 pub use skill::{
-    SKILL_CONTRACT_MD, SKILL_MD, SkillInstallStatus, SkillTarget, install_skill,
-    skill_install_status, skill_target_dir, sync_skill_on_upgrade, uninstall_skill,
+    SKILL_CONTRACT_MD, SKILL_MD, SkillInstallStatus, SkillTarget, bundled_skill_dir,
+    default_skill_status, install_skill, require_bundled_skill, skill_install_status,
+    skill_target_dir, uninstall_skill, uninstall_skill_if_target,
 };
 #[cfg(target_os = "windows")]
 mod system_path;
@@ -79,17 +80,43 @@ pub fn cli_install_status() -> Result<CliInstallStatus> {
     }
 }
 
-/// A user-initiated change to the bundled command or the default Agent Skill.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) fn resolve_link_target(link_path: &Path, raw: &Path) -> Result<PathBuf> {
+    let candidate = if raw.is_absolute() {
+        raw.to_path_buf()
+    } else {
+        link_path
+            .parent()
+            .unwrap_or_else(|| Path::new("/"))
+            .join(raw)
+    };
+    match dunce::canonicalize(&candidate) {
+        Ok(path) => Ok(path),
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(dunce::simplified(&candidate).to_path_buf())
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// A user request bound to the state shown when the action was offered.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CliAction {
     /// Enable command lookup without installing the skill.
     InstallCli,
-    /// Enable command lookup before installing or repairing the skill.
-    InstallSkill,
-    /// Disable command lookup and remove the invoking user's skill.
-    RemoveCli,
-    /// Remove the skill while keeping the command available.
-    RemoveSkill,
+    /// Link the skill and enable CLI lookup only if the user was offered both changes.
+    InstallSkill {
+        expected: SkillInstallStatus,
+        install_cli: bool,
+    },
+    /// Disable lookup and remove only the managed link included in the confirmation.
+    RemoveCli { skill: Option<SkillInstallStatus> },
+    /// Remove the specific directory link shown to the user.
+    RemoveSkill { expected: SkillInstallStatus },
 }
 
 impl CliAction {
@@ -97,14 +124,18 @@ impl CliAction {
     pub fn apply(self) -> Result<()> {
         match self {
             Self::InstallCli => register_cli().map(|_| ()),
-            Self::RemoveSkill => {
-                uninstall_skill(&skill_target_dir(SkillTarget::Agents)?).map(|_| ())
-            }
-            Self::InstallSkill => {
-                let dir = skill_target_dir(SkillTarget::Agents)?;
-                skill::preflight(&dir, true)?;
-                let changed = register_cli()?;
-                install_skill(&dir, true).map(|_| ()).map_err(|e| {
+            Self::RemoveSkill { expected } => expected.apply_link(false),
+            Self::InstallSkill {
+                expected,
+                install_cli,
+            } => {
+                expected.preflight()?;
+                let changed = match (install_cli, cli_install_status()?) {
+                    (true, CliInstallStatus::NotInstalled { .. }) => register_cli()?,
+                    (false, CliInstallStatus::Installed { .. }) => false,
+                    _ => return Err(OchetosError::tr("settings.cli.changed")),
+                };
+                expected.apply_link(true).map_err(|e| {
                     if changed {
                         OchetosError::tr_args("settings.skill.partialInstall", &[&e.to_string()])
                     } else {
@@ -112,19 +143,26 @@ impl CliAction {
                     }
                 })
             }
-            Self::RemoveCli => {
-                let dir = skill_target_dir(SkillTarget::Agents)?;
-                skill::preflight(&dir, false)?;
+            Self::RemoveCli { skill } => {
                 let CliInstallStatus::Installed { path, .. } = cli_install_status()? else {
                     return Err(OchetosError::tr("settings.cli.changed"));
                 };
+                if let Some(expected) = &skill {
+                    if !matches!(expected, SkillInstallStatus::Installed { .. }) {
+                        return Err(OchetosError::tr("core.skill.changed"));
+                    }
+                    expected.preflight()?;
+                }
                 #[cfg(target_os = "windows")]
                 system_path::change(&path, false)?;
                 #[cfg(target_os = "macos")]
                 macos::uninstall_cli_symlink(&path)?;
-                uninstall_skill(&dir).map(|_| ()).map_err(|e| {
-                    OchetosError::tr_args("settings.skill.partialRemove", &[&e.to_string()])
-                })
+                if let Some(expected) = skill {
+                    expected.apply_link(false).map_err(|e| {
+                        OchetosError::tr_args("settings.skill.partialRemove", &[&e.to_string()])
+                    })?;
+                }
+                Ok(())
             }
         }
     }

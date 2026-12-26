@@ -139,7 +139,7 @@ pub enum Command {
         #[arg(last = true, allow_hyphen_values = true, required = true)]
         args: Vec<String>,
     },
-    /// Print or install the embedded Ochetos Agent Skill.
+    /// Print the embedded Agent Skill or manage its bundled directory link.
     Skill {
         #[command(subcommand)]
         action: SkillAction,
@@ -594,21 +594,27 @@ pub enum SkillAction {
         #[arg(long, value_enum, default_value_t = SkillFile::Skill)]
         file: SkillFile,
     },
-    /// Install the embedded Agent Skill into a standard directory or custom path.
+    /// Link the bundled Agent Skill into a standard directory or custom path.
     Install {
         #[arg(long, value_enum, default_value_t = SkillTargetArg::Agents)]
         target: SkillTargetArg,
         #[arg(long, value_name = "DIR")]
         dir: Option<PathBuf>,
+        /// Replace an existing conflicting or dangling link without deleting its target.
         #[arg(long)]
         force: bool,
     },
-    /// Remove the managed Agent Skill files from a standard directory or custom path.
+    /// Remove the Agent Skill link from a standard directory or custom path.
     Uninstall {
         #[arg(long, value_enum, default_value_t = SkillTargetArg::Agents)]
         target: SkillTargetArg,
         #[arg(long, value_name = "DIR")]
         dir: Option<PathBuf>,
+        /// Also remove a conflicting or dangling directory link.
+        #[arg(long, conflicts_with = "if_matches_bundled")]
+        force: bool,
+        #[arg(long, hide = true)]
+        if_matches_bundled: bool,
     },
 }
 

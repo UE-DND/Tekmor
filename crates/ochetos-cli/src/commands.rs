@@ -10,8 +10,8 @@ use crate::output::{
 use crate::serial::PendingSerialMonitor;
 use crate::target::{identify_and_confirm, resolve_flash_connection};
 use ochetos_core::cli_support::{
-    SKILL_CONTRACT_MD, SKILL_MD, cli_executable_path, install_skill, skill_target_dir,
-    uninstall_skill,
+    SKILL_CONTRACT_MD, SKILL_MD, cli_executable_path, install_skill, require_bundled_skill,
+    skill_target_dir, uninstall_skill, uninstall_skill_if_target,
 };
 use ochetos_core::cmake_build::CMakeBuild;
 use ochetos_core::command_runner::{CancelToken, CommandRunner, ToolLog};
@@ -1150,27 +1150,44 @@ pub fn skill(action: SkillAction, mode: OutputMode) -> CmdResult {
                 Some(path) => path,
                 None => with_cmd("skill.install", skill_target_dir(target.to_core()))?,
             };
-            let files = with_cmd("skill.install", install_skill(&dest, force))?;
+            let source = with_cmd("skill.install", require_bundled_skill())?;
+            with_cmd("skill.install", install_skill(&dest, &source, force))?;
             if mode == OutputMode::Human {
                 println!(
                     "{}",
-                    l10n::tr_args("cli.skillInstalled", &[&dest.display().to_string()])
+                    l10n::tr_args(
+                        "cli.skillInstalled",
+                        &[&dest.display().to_string(), &source.display().to_string()],
+                    )
                 );
             }
             Ok((
                 "skill.install",
                 json!({
-                    "dir": dest.display().to_string(),
-                    "files": files.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+                    "link": dest.display().to_string(),
+                    "target": source.display().to_string(),
                 }),
             ))
         }
-        SkillAction::Uninstall { target, dir } => {
+        SkillAction::Uninstall {
+            target,
+            dir,
+            if_matches_bundled,
+            force,
+        } => {
             let dest = match dir {
                 Some(path) => path,
                 None => with_cmd("skill.uninstall", skill_target_dir(target.to_core()))?,
             };
-            let removed = with_cmd("skill.uninstall", uninstall_skill(&dest))?;
+            let source = with_cmd("skill.uninstall", require_bundled_skill())?;
+            let removed = with_cmd(
+                "skill.uninstall",
+                if if_matches_bundled {
+                    uninstall_skill_if_target(&dest, &source)
+                } else {
+                    uninstall_skill(&dest, &source, force)
+                },
+            )?;
             if mode == OutputMode::Human {
                 let key = if removed {
                     "cli.skillUninstalled"
@@ -1182,7 +1199,7 @@ pub fn skill(action: SkillAction, mode: OutputMode) -> CmdResult {
             Ok((
                 "skill.uninstall",
                 json!({
-                    "dir": dest.display().to_string(),
+                    "link": dest.display().to_string(),
                     "removed": removed,
                 }),
             ))
