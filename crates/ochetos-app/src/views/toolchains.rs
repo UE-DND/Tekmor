@@ -70,7 +70,7 @@ impl ToolchainsView {
         let clear = ws.clone();
         let step = |ws: &Entity<Workspace>, forward: bool, cx: &mut App| {
             ws.update(cx, |w, cx| {
-                if w.tool_log.find_open || !w.tool_log.search_query.is_empty() {
+                if w.tool_log.find_open || !w.tool_log.search_results.query.is_empty() {
                     if !w.tool_log.find_open {
                         w.tool_log.open_find(false);
                     }
@@ -347,51 +347,19 @@ impl Render for ToolchainsView {
 
 fn render_sections(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App) -> AnyElement {
     let busy = ws.busy();
-    ui::list_page("toolchains-scroll", cx, |mut c| {
-        if ws.cube_cli.is_none() {
-            c = c.child(ui::action_banner(
-                cx.theme().warning,
-                cx.theme().yellow_light,
-                h_flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .text_size(type_scale::BODY)
-                    .child(
-                        icon(IconName::Download)
-                            .size(px(16.))
-                            .text_color(cx.theme().warning),
-                    )
-                    .child(l10n::tr("tools.setup.banner")),
-                Some(
-                    Button::new("install-all-banner-btn")
-                        .primary()
-                        .small()
-                        .disabled(busy)
-                        .label(l10n::tr("tools.action.installAll"))
-                        .on_click(ui::ws_click(ws_entity, Workspace::prepare_all_tools))
-                        .into_any_element(),
-                ),
-                cx,
-            ));
-            let default_bundles: Vec<CubeBundle> = CubeCLI::default_build_bundles()
-                .into_iter()
-                .chain(CubeCLI::default_programmer_bundles())
-                .collect();
-            let rows = render_bundle_rows(&default_bundles, &[], ws, ws_entity, busy, cx);
-            return c.child(ui::list_section("tools.section.bundles", cx).children(rows));
-        }
-
-        if let Some(status) = ws.tool_status.as_ref() {
-            c = render_status_sections(c, status, ws, ws_entity, busy, cx);
+    ui::list_page("toolchains-scroll", cx, |c| {
+        if ws.cube_cli.is_some()
+            && let Some(status) = ws.tool_status.as_ref()
+        {
+            render_status_sections(c, status, ws, ws_entity, busy, cx)
         } else {
             let default_bundles: Vec<CubeBundle> = CubeCLI::default_build_bundles()
                 .into_iter()
                 .chain(CubeCLI::default_programmer_bundles())
                 .collect();
             let rows = render_bundle_rows(&default_bundles, &[], ws, ws_entity, busy, cx);
-            c = c.child(ui::list_section("tools.section.bundles", cx).children(rows));
+            c.child(ui::list_section("tools.section.bundles", cx).children(rows))
         }
-        c
     })
     .into_any_element()
 }
@@ -435,10 +403,7 @@ fn render_bundle_rows(
                             .primary()
                             .small()
                             .disabled(busy)
-                            .label(l10n::tr_args(
-                                "tools.bundle.updateVersion",
-                                &[&bundle.version, &o.version],
-                            ))
+                            .label(l10n::tr_args("tools.bundle.updateVersion", &[&target_ver]))
                             .on_click(ui::ws_click(ws_entity, move |w, cx| {
                                 w.request_bundle_update(&bundle_upd, &target_ver, cx);
                             })),

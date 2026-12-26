@@ -161,7 +161,6 @@ pub mod type_scale {
     pub const CONTROL: Rems = rems(0.875);
     pub const BODY: Rems = rems(14. / BASE_PX);
     pub const HEADING: Rems = rems(1.);
-    pub const PAGE_TITLE: Rems = rems(17. / BASE_PX);
 }
 
 /// Search highlight shared by the console and terminal.

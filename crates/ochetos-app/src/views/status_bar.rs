@@ -34,19 +34,27 @@ pub fn render_status_bar(ws: &Workspace, owner: &Entity<Workspace>, cx: &App) ->
             selected.map_or_else(
                 || (l10n::tr("status.ready"), cx.theme().success),
                 |p| {
-                    let key = if ws.visible_project().is_some()
+                    let key = if ws.active_pane() == ConsolePane::Serial {
+                        if monitor.is_some_and(|m| m.session.is_connected()) {
+                            "accessibility.connected"
+                        } else if ws.serial_devices.is_empty() {
+                            "statusBar.guidance.connectSerial"
+                        } else if ws
+                            .serial_devices
+                            .iter()
+                            .any(|d| Some(&d.id) == p.prefs.selected_monitor_port.as_ref())
+                        {
+                            "statusBar.guidance.startListening"
+                        } else {
+                            "statusBar.guidance.selectMonitor"
+                        }
+                    } else if ws.visible_project().is_some()
                         && ws
                             .tool_status
                             .as_ref()
                             .is_none_or(|s| s.build_issue.is_some())
                     {
                         "statusBar.guidance.installBuildTools"
-                    } else if ws.active_pane() == ConsolePane::Serial {
-                        if monitor.is_some_and(|m| m.session.is_connected()) {
-                            "accessibility.connected"
-                        } else {
-                            "statusBar.guidance.connectSerial"
-                        }
                     } else if target.is_some_and(|id| ws.resolve_connection(id).is_err()) {
                         match p.prefs.configuration.flash {
                             FlashMethod::Swd => "statusBar.guidance.connectProbe",
@@ -135,7 +143,7 @@ pub fn render_status_bar(ws: &Workspace, owner: &Entity<Workspace>, cx: &App) ->
         bar = bar.left(
             ui::icon_button(
                 "status-stop-btn",
-                IconName::Square,
+                IconName::CircleX,
                 l10n::tr("help.cancelTask"),
             )
             .small()

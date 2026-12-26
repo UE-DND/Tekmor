@@ -96,7 +96,6 @@ pub fn tr_with_lang(key: &str, lang: AppLanguage) -> String {
     #[cfg(target_os = "macos")]
     let key = match key {
         "settings.cli.notInstalled" => "settings.cli.notInstalled.macOS",
-        "settings.language.systemNote" => "settings.language.systemNote.macOS",
         "settings.updates.error.incompatible" => "settings.updates.error.incompatible.macOS",
         _ => key,
     };

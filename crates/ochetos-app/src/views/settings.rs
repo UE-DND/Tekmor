@@ -259,22 +259,22 @@ impl Render for SettingsView {
             .w(px(168.))
             .accessibility_label(l10n::tr("settings.language"));
 
-        let scale_control =
-            h_flex()
-                .gap(px(6.))
-                .children([0.9f32, 1.0, 1.1, 1.2].iter().enumerate().map(|(i, &s)| {
-                    ui::choice_button(
-                        ("scale", i),
-                        (current_scale - s).abs() < 0.02,
-                        format!("{:.0}%", s * 100.0),
-                    )
-                    .on_click(ui::ws_click_win(
-                        &ws_entity,
-                        move |ws, w, cx| {
-                            ws.set_text_scale(s, w, cx);
-                        },
-                    ))
-                }));
+        let scales = [0.9_f32, 1.0, 1.1, 1.2];
+        let selected_scale = scales
+            .iter()
+            .position(|s| (current_scale - s).abs() < 0.005);
+        let scale_control = h_flex()
+            .gap(px(6.))
+            .children(scales.into_iter().enumerate().map(|(i, s)| {
+                ui::choice_button(
+                    ("scale", i),
+                    selected_scale == Some(i),
+                    format!("{:.0}%", s * 100.0),
+                )
+                .on_click(ui::ws_click_win(&ws_entity, move |ws, w, cx| {
+                    ws.set_text_scale(s, w, cx);
+                }))
+            }));
 
         let mono_font_control = NumberInput::new(&self.mono_font_input)
             .small()
@@ -334,97 +334,93 @@ impl Render for SettingsView {
             .on_click(ui::ws_click(&ws_entity, Workspace::clean_all_build_caches));
 
         let body = ui::page_scroll("settings-scroll", SETTINGS_MAX_WIDTH, 22., cx, |d| {
-            d.child(ui::page_header(l10n::tr("settings.tab.general"), None, cx))
-                .child(ui::section_group(
-                    "settings-group-appearance",
-                    l10n::tr("settings.section.appearanceAndLanguage"),
-                    vec![
-                        setting_row(
-                            l10n::tr("settings.appearance"),
-                            None,
-                            appearance_control,
-                            cx,
-                        ),
-                        setting_row(
-                            l10n::tr("settings.language"),
-                            Some(l10n::tr("settings.language.systemNote")),
-                            language_control,
-                            cx,
-                        ),
-                        setting_row(
-                            l10n::tr("settings.workbenchTextSize"),
-                            Some(format!("{:.0}%", current_scale * 100.0)),
-                            scale_control,
-                            cx,
-                        ),
-                    ],
-                    cx,
-                ))
-                .child(ui::section_group(
-                    "settings-group-console",
-                    l10n::tr("settings.section.console"),
-                    vec![
-                        setting_row(
-                            l10n::tr("settings.consoleFontSize"),
-                            None,
-                            mono_font_control,
-                            cx,
-                        ),
-                        setting_row(
-                            l10n::tr("settings.terminalMinimumContrast"),
-                            Some(l10n::tr("settings.terminalMinimumContrastHelp")),
-                            terminal_contrast_control,
-                            cx,
-                        ),
-                        setting_row(
-                            l10n::tr("settings.terminalManagedPATH"),
-                            Some(l10n::tr("settings.terminalManagedPATHHelp")),
-                            terminal_path_control,
-                            cx,
-                        ),
-                    ],
-                    cx,
-                ))
-                .child(ui::section_group(
-                    "settings-group-build-cache",
-                    l10n::tr("settings.section.buildCache"),
-                    vec![setting_row(
-                        l10n::tr("settings.buildCache.title"),
-                        Some(l10n::tr("settings.buildCache.description")),
-                        clean_build_caches_btn,
+            d.child(ui::section_group(
+                "settings-group-appearance",
+                l10n::tr("settings.section.appearanceAndLanguage"),
+                vec![
+                    setting_row(
+                        l10n::tr("settings.appearance"),
+                        None,
+                        appearance_control,
                         cx,
-                    )],
+                    ),
+                    setting_row(l10n::tr("settings.language"), None, language_control, cx),
+                    setting_row(
+                        l10n::tr("settings.workbenchTextSize"),
+                        selected_scale
+                            .is_none()
+                            .then(|| format!("{:.0}%", current_scale * 100.0)),
+                        scale_control,
+                        cx,
+                    ),
+                ],
+                cx,
+            ))
+            .child(ui::section_group(
+                "settings-group-console",
+                l10n::tr("settings.section.console"),
+                vec![
+                    setting_row(
+                        l10n::tr("settings.consoleFontSize"),
+                        None,
+                        mono_font_control,
+                        cx,
+                    ),
+                    setting_row(
+                        l10n::tr("settings.terminalMinimumContrast"),
+                        Some(l10n::tr("settings.terminalMinimumContrastHelp")),
+                        terminal_contrast_control,
+                        cx,
+                    ),
+                    setting_row(
+                        l10n::tr("settings.terminalManagedPATH"),
+                        Some(l10n::tr("settings.terminalManagedPATHHelp")),
+                        terminal_path_control,
+                        cx,
+                    ),
+                ],
+                cx,
+            ))
+            .child(ui::section_group(
+                "settings-group-build-cache",
+                l10n::tr("settings.section.buildCache"),
+                vec![setting_row(
+                    l10n::tr("settings.buildCache.title"),
+                    Some(l10n::tr("settings.buildCache.description")),
+                    clean_build_caches_btn,
                     cx,
-                ))
-                .child(ui::section_group(
-                    "settings-group-cli",
-                    l10n::tr("settings.section.cliAndSkill"),
-                    vec![
-                        render_cli_row(ws, &ws_entity, cx),
-                        render_skill_row(ws, &ws_entity, cx),
-                    ],
-                    cx,
-                ))
-                .child(ui::section_group(
-                    "settings-group-updates",
-                    l10n::tr("settings.updates.title"),
-                    vec![
-                        setting_row(
-                            l10n::tr("settings.updates.automatic"),
-                            None,
-                            auto_update_control,
-                            cx,
-                        ),
-                        setting_row(
-                            l10n::tr_args("Ochetos %@", &[env!("CARGO_PKG_VERSION")]),
-                            Some(l10n::tr("settings.about.subtitle")),
-                            check_updates_btn,
-                            cx,
-                        ),
-                    ],
-                    cx,
-                ))
-                .child(render_update_status(ws, &ws_entity, cx))
+                )],
+                cx,
+            ))
+            .child(ui::section_group(
+                "settings-group-cli",
+                l10n::tr("settings.section.cliAndSkill"),
+                vec![
+                    render_cli_row(ws, &ws_entity, cx),
+                    render_skill_row(ws, &ws_entity, cx),
+                ],
+                cx,
+            ))
+            .child(ui::section_group(
+                "settings-group-updates",
+                l10n::tr("settings.updates.title"),
+                vec![
+                    setting_row(
+                        l10n::tr("settings.updates.automatic"),
+                        None,
+                        auto_update_control,
+                        cx,
+                    ),
+                    setting_row(
+                        l10n::tr_args("Ochetos %@", &[env!("CARGO_PKG_VERSION")]),
+                        None,
+                        check_updates_btn,
+                        cx,
+                    ),
+                ],
+                cx,
+            ))
+            .child(render_update_status(ws, &ws_entity, cx))
         });
         ui::page(l10n::tr("sidebar.settings"), div(), body, cx)
     }
@@ -449,7 +445,7 @@ fn cli_button(
     Button::new(id)
         .small()
         .outline()
-        .accessibility_label(format!("{} {}", l10n::tr(title), label))
+        .accessibility_label(format!("{label} {}", l10n::tr(title)))
         .label(label)
         .disabled(ws.cli_task.is_some() || matches!(ws.updater.status, UpdateStatus::Installing))
         .loading(ws.cli_task.as_ref() == Some(&task))
@@ -504,9 +500,7 @@ fn render_cli_row(ws: &Workspace, owner: &Entity<Workspace>, cx: &App) -> AnyEle
     let cli_subtitle = match ws.cli_status.as_ref() {
         Some(Err(e)) => e.to_string(),
         None => l10n::tr("settings.cli.checking"),
-        Some(Ok(CliInstallStatus::Installed { path, .. })) => {
-            l10n::tr_args("settings.cli.installedAt", &[&path.display().to_string()])
-        }
+        Some(Ok(CliInstallStatus::Installed { path, .. })) => path.display().to_string(),
         Some(Ok(CliInstallStatus::NotInstalled { .. })) => l10n::tr("settings.cli.notInstalled"),
         Some(Ok(CliInstallStatus::Conflicting { target })) => {
             l10n::tr_args("settings.cli.conflicting", &[&target.display().to_string()])
@@ -806,7 +800,7 @@ fn render_update_status(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App)
         }
         (UpdateStatus::Idle, Some(UpdateAvailability::UpToDate)) => Alert::success(
             "update-status-current",
-            l10n::tr_args("settings.updates.current", &[&ws.updater.current_version]),
+            l10n::tr("settings.updates.current"),
         ),
         (UpdateStatus::Idle, Some(UpdateAvailability::Announcement { version, url })) => {
             let base = l10n::tr_args("settings.updates.announcement", &[version]);
@@ -887,7 +881,7 @@ fn render_update_status(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App)
                     Button::new("install-update-btn")
                         .primary()
                         .small()
-                        .label(l10n::tr("settings.updates.install"))
+                        .label(l10n::tr("settings.updates.download"))
                         .on_click(ui::ws_click(ws_entity, move |w, cx| {
                             w.download_and_stage_update(ver.clone(), art.clone(), cx);
                         })),

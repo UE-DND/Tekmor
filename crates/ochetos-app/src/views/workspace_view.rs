@@ -133,7 +133,7 @@ impl WorkspaceView {
                     if matches!(p.action, crate::workspace::PendingSafetyAction::EraseFlash) {
                         "sheet.erase.title"
                     } else {
-                        "action.flashFirmware"
+                        "sheet.flash.title"
                     },
                 )
             });
@@ -322,7 +322,6 @@ fn open_toolchain_modal(
     let sep = l10n::tr("tools.listSeparator");
     let (title, body, confirm_label, danger) = match modal {
         PendingToolchainModal::GccMajorUpgrade {
-            target_version,
             current_major,
             new_major,
             ..
@@ -330,22 +329,15 @@ fn open_toolchain_modal(
             l10n::tr("tools.confirmMajorGCC.title"),
             l10n::tr_args(
                 "tools.confirmMajorGCC.message",
-                &[
-                    &current_major.to_string(),
-                    &new_major.to_string(),
-                    target_version,
-                ],
+                &[&current_major.to_string(), &new_major.to_string()],
             ),
             l10n::tr("tools.action.update"),
             false,
         ),
         PendingToolchainModal::RestoreBundle { previous, current } => (
-            l10n::tr_args("tools.restore.title", &[&previous.name]),
-            l10n::tr_args(
-                "tools.restore.message",
-                &[&previous.name, &previous.version, &current.version],
-            ),
-            l10n::tr("tools.action.repair"),
+            l10n::tr_args("tools.restore.title", &[&previous.name, &previous.version]),
+            l10n::tr_args("tools.restore.message", &[&current.version]),
+            l10n::tr("tools.action.restore"),
             false,
         ),
         PendingToolchainModal::RemoveObsolete { bundles } => (

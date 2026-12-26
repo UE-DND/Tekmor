@@ -317,12 +317,6 @@ pub fn render(
                                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                 .text_color(cx.theme().foreground)
                                 .child(l10n::tr("flash.dropOverlayTitle")),
-                        )
-                        .child(
-                            div()
-                                .text_size(type_scale::BODY)
-                                .text_color(cx.theme().muted_foreground)
-                                .child(l10n::tr("flash.dropOverlaySubtitle")),
                         ),
                 ),
         );

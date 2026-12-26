@@ -162,10 +162,7 @@ impl Render for HardwareConfirmationModal {
                 div()
                     .text_size(type_scale::BODY)
                     .text_color(cx.theme().secondary_foreground)
-                    .child(format!(
-                        "{}: {target_label}",
-                        l10n::tr("sheet.hardware.target")
-                    )),
+                    .child(l10n::tr_args("sheet.hardware.target", &[&target_label])),
             )
             .when(is_erase, |d| {
                 d.child(Alert::error("hw-erase-warn", l10n::tr("sheet.erase.description")).small())
@@ -182,7 +179,7 @@ impl Render for HardwareConfirmationModal {
                                 .child(
                                     div()
                                         .text_size(type_scale::CAPTION)
-                                        .child(l10n::tr("inspector.loadAddresses")),
+                                        .child(l10n::tr("sheet.binary.addressLabel")),
                                 )
                                 .child(
                                     Button::new("fill-default-bin-addr")

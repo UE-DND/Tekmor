@@ -151,6 +151,7 @@ pub fn choice_button(
 ) -> Button {
     Button::new(id)
         .small()
+        .aria_selected(active)
         .map(|btn| if active { btn.primary() } else { btn.outline() })
         .label(label)
 }
@@ -288,20 +289,6 @@ pub fn list_section(title: &str, cx: &App) -> Div {
                 .border_color(cx.theme().border)
                 .child(l10n::tr(title)),
         )
-}
-
-pub fn page_header(title: impl Into<SharedString>, trailing: Option<AnyElement>, cx: &App) -> Div {
-    h_flex()
-        .items_center()
-        .justify_between()
-        .child(
-            div()
-                .text_size(type_scale::PAGE_TITLE)
-                .font_semibold()
-                .text_color(cx.theme().foreground)
-                .child(title.into()),
-        )
-        .when_some(trailing, ParentElement::child)
 }
 
 pub fn section_group(

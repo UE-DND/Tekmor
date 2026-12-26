@@ -27,8 +27,6 @@ fn flash_device_row(
 
     busy: bool,
     conn: ChipConnection,
-    use_label_key: &'static str,
-
     ws_entity: &Entity<Workspace>,
     method: FlashMethod,
     cx: &App,
@@ -36,8 +34,7 @@ fn flash_device_row(
     let mut tags = Vec::new();
     if is_selected {
         tags.push(
-            ui::outline_tag(Tag::info(), l10n::tr("devices.status.selectedProbe"))
-                .into_any_element(),
+            ui::outline_tag(Tag::info(), l10n::tr("devices.status.selected")).into_any_element(),
         );
     }
     if !can_id {
@@ -82,7 +79,7 @@ fn flash_device_row(
                     dev_id,
                 ),
                 is_selected,
-                l10n::tr(use_label_key),
+                l10n::tr("devices.action.selectFlashDevice"),
             )
             .disabled(busy)
             .on_click(ui::ws_click(ws_entity, move |w, cx| {
@@ -133,7 +130,6 @@ pub fn render_devices(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App) -
                 ws.chip_readings.get(pid),
                 busy,
                 ChipConnection::Swd(probe.clone()),
-                "devices.action.useProbeForFlashing",
                 ws_entity,
                 FlashMethod::Swd,
                 cx,
@@ -159,7 +155,6 @@ pub fn render_devices(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App) -
                 ws.chip_readings.get(did),
                 busy,
                 ChipConnection::Dfu(dfu.clone()),
-                "devices.action.useDFUForFlashing",
                 ws_entity,
                 FlashMethod::Dfu,
                 cx,
@@ -172,7 +167,7 @@ pub fn render_devices(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App) -
         .iter()
         .map(|dev| {
             let port_id = dev.id.clone();
-            let sub = dev.product_name.clone().unwrap_or_else(|| dev.id.clone());
+            let sub = dev.product_name.as_ref().unwrap_or(&dev.id);
             let monitor = ws.monitor_owner(&port_id);
             let is_monitor_port =
                 ws.serial.state.prefs.selected_monitor_port.as_ref() == Some(&port_id);
@@ -245,7 +240,11 @@ pub fn render_devices(ws: &Workspace, ws_entity: &Entity<Workspace>, cx: &App) -
                 format!("serial-dev-{}", dev.id),
                 dev.label.clone(),
                 tags,
-                sub,
+                if sub == &dev.label {
+                    String::new()
+                } else {
+                    sub.clone()
+                },
                 None,
                 actions,
                 cx,
