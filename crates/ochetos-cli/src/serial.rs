@@ -18,7 +18,7 @@ use ochetos_core::stm32_workflow::{
 };
 use regex::Regex;
 use serde_json::{Value, json};
-use std::io::{IsTerminal, Write};
+use std::io::{IsTerminal, Read, Write};
 use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::Arc;
@@ -160,6 +160,7 @@ impl WorkflowInteraction for ResetInteraction {
     fn receive(&self, _event: WorkflowEvent) {}
 }
 
+#[derive(Default)]
 struct StopSpec {
     duration: Option<Duration>,
     lines: Option<NonZeroUsize>,
@@ -175,6 +176,69 @@ impl StopSpec {
             || self.bytes.is_some()
             || self.until.is_some()
             || self.until_regex.is_some()
+    }
+
+    // A single driver read may contain both the last requested byte/line and the
+    // start of the next message. Count, decode and search only the accepted prefix.
+    fn accept<'a>(
+        &self,
+        data: &'a [u8],
+        bytes: &mut usize,
+        lines: &mut usize,
+    ) -> (&'a [u8], Option<&'static str>) {
+        let mut reason = None;
+        let mut len = data.len();
+        if let Some(limit) = self.bytes
+            && let remaining = limit.get().saturating_sub(*bytes)
+            && remaining <= len
+        {
+            len = remaining;
+            reason = Some("bytes");
+        }
+        for (i, byte) in data[..len].iter().enumerate() {
+            if *byte == b'\n' {
+                *lines = lines.saturating_add(1);
+                if self.lines.is_some_and(|limit| *lines >= limit.get()) {
+                    len = i + 1;
+                    reason = Some("lines");
+                    break;
+                }
+            }
+        }
+        *bytes = bytes.saturating_add(len);
+        (&data[..len], reason)
+    }
+
+    fn matches(&self, window: &mut String, text: &str) -> bool {
+        if text.is_empty() || !self.waits_for_match() {
+            return false;
+        }
+        window.push_str(text);
+        let keep = if let Some(needle) = &self.until {
+            if window.contains(needle) {
+                return true;
+            }
+            // Only a suffix shorter than the literal can straddle the next read.
+            needle.len().saturating_sub(1)
+        } else {
+            if self
+                .until_regex
+                .as_ref()
+                .is_some_and(|re| re.is_match(window))
+            {
+                return true;
+            }
+            // Test the whole window before trimming, including matches crossing 64 KiB.
+            if window.len() <= 64 * 1024 {
+                return false;
+            }
+            32 * 1024
+        };
+        if window.len() > keep {
+            let safe = window.ceil_char_boundary(window.len() - keep);
+            window.drain(..safe);
+        }
+        false
     }
 
     const fn waits_for_match(&self) -> bool {
@@ -473,16 +537,19 @@ fn monitor_open(
         );
         match rx_rx.recv_timeout(wait) {
             Ok(RxEvent::Bytes(chunk)) => {
-                rx_bytes = rx_bytes.saturating_add(chunk.len());
-                rx_lines = rx_lines.saturating_add(
-                    chunk
-                        .iter()
-                        .fold(0usize, |n, &b| n + usize::from(b == b'\n')),
-                );
-                let decoded_text = decoder.append(&chunk);
+                let (chunk, stop_reason) = stop.accept(&chunk, &mut rx_bytes, &mut rx_lines);
+                let mut decoded_text = if format == SerialFormat::Text || stop.waits_for_match() {
+                    decoder.append(chunk)
+                } else {
+                    String::new()
+                };
+                if stop_reason.is_some() {
+                    decoded_text.push_str(&decoder.finish());
+                }
+                let matched = stop.matches(&mut matched_window, &decoded_text);
                 let display = match format {
-                    SerialFormat::Text => decoded_text.clone(),
-                    SerialFormat::Hex => hex_view.append(&chunk),
+                    SerialFormat::Text => decoded_text,
+                    SerialFormat::Hex => hex_view.append(chunk),
                 };
                 if !display.is_empty() {
                     let ts_ms = start.elapsed().as_millis() as u64;
@@ -517,34 +584,11 @@ fn monitor_open(
                     }
                 }
 
-                if stop.waits_for_match() && !decoded_text.is_empty() {
-                    matched_window.push_str(&decoded_text);
-                    if matched_window.len() > 64 * 1024 {
-                        let keep_from = matched_window.len() - 32 * 1024;
-                        let safe = matched_window.ceil_char_boundary(keep_from);
-                        matched_window.drain(..safe);
-                    }
-                    let matched_sub = stop
-                        .until
-                        .as_deref()
-                        .is_some_and(|needle| matched_window.contains(needle));
-                    let matched_re = stop
-                        .until_regex
-                        .as_ref()
-                        .is_some_and(|re| re.is_match(&matched_window));
-                    if matched_sub || matched_re {
-                        break "matched";
-                    }
+                if matched {
+                    break "matched";
                 }
-                if let Some(target_lines) = stop.lines
-                    && rx_lines >= target_lines.get()
-                {
-                    break "lines";
-                }
-                if let Some(target_bytes) = stop.bytes
-                    && rx_bytes >= target_bytes.get()
-                {
-                    break "bytes";
+                if let Some(reason) = stop_reason {
+                    break reason;
                 }
             }
             Ok(RxEvent::Disconnected(msg)) => {
@@ -735,9 +779,12 @@ fn encode_optional_send(
         return cmd.payload().map(Some);
     }
     if let Some(path) = file {
-        let mut bytes = std::fs::read(path)?;
+        let mut bytes = Vec::new();
+        std::fs::File::open(path)?
+            .take(SerialCommand::MAX_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)?;
         bytes.extend_from_slice(line_ending.to_core().bytes());
-        if !(1..=64 * 1024).contains(&bytes.len()) {
+        if !(1..=SerialCommand::MAX_BYTES).contains(&bytes.len()) {
             return Err(OchetosError::coded(
                 ErrorCode::InvalidArgs,
                 "core.serial.invalidPayloadSize",
@@ -746,4 +793,49 @@ fn encode_optional_send(
         return Ok(Some(bytes));
     }
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_serial_limit_trims_the_read_and_excludes_later_matches() {
+        let mut stop = StopSpec {
+            bytes: NonZeroUsize::new(14),
+            lines: NonZeroUsize::new(2),
+            until: Some("later".into()),
+            ..StopSpec::default()
+        };
+        let (mut bytes, mut lines) = (0, 0);
+        let mut window = String::new();
+        let (first, reason) = stop.accept(b"one\r\nt", &mut bytes, &mut lines);
+        assert_eq!(reason, None);
+        assert!(!stop.matches(&mut window, str::from_utf8(first).unwrap()));
+        let (last, reason) = stop.accept(b"wo\nlater\n", &mut bytes, &mut lines);
+        assert_eq!((last, reason), (&b"wo\n"[..], Some("lines")));
+        assert_eq!((bytes, lines), (9, 2));
+        assert!(!stop.matches(&mut window, str::from_utf8(last).unwrap()));
+        stop.lines = NonZeroUsize::new(4);
+        let (last, reason) = stop.accept(b"1\n234\n5", &mut bytes, &mut lines);
+        assert_eq!((last, reason), (&b"1\n234"[..], Some("bytes")));
+        assert_eq!((bytes, lines), (14, 3));
+    }
+
+    #[test]
+    fn serial_matches_across_unicode_reads_and_before_window_eviction() {
+        let mut stop = StopSpec {
+            until: Some("就绪".into()),
+            ..StopSpec::default()
+        };
+        let mut window = String::new();
+        assert!(!stop.matches(&mut window, &format!("{}就", "测".repeat(25_000))));
+        assert_eq!(window, "就");
+        assert!(stop.matches(&mut window, "绪"));
+        stop.until = None;
+        stop.until_regex = Some(Regex::new("start.*finish").unwrap());
+        window.clear();
+        assert!(!stop.matches(&mut window, &format!("start{}", "x".repeat(65_530))));
+        assert!(stop.matches(&mut window, "finish"));
+    }
 }

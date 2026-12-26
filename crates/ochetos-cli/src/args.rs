@@ -2,7 +2,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use ochetos_core::cli_support::SkillTarget;
 use ochetos_core::firmware_image::FirmwareImage;
 use ochetos_core::l10n::AppLanguage;
-use ochetos_core::project::{CMakeBuildType, FlashMethod, Parity, SwdConnectMode};
+use ochetos_core::project::{CMakeBuildType, FlashMethod, FlashOptions, Parity, SwdConnectMode};
 use ochetos_core::serial_traffic::{SerialFormat, SerialLineEnding};
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
@@ -327,7 +327,7 @@ pub enum FlashAction {
     },
 }
 
-#[derive(Args, Debug, Clone, Default)]
+#[derive(Args, Debug, Clone)]
 pub struct TargetArgs {
     #[arg(long, value_enum)]
     pub method: Option<FlashMethodArg>,
@@ -343,8 +343,24 @@ pub struct TargetArgs {
     pub swd_mode: SwdModeArg,
     #[arg(long, value_name = "KHZ")]
     pub swd_freq_khz: Option<u32>,
-    #[arg(long, default_value_t = 57_600, value_name = "BAUD")]
+    #[arg(long, default_value_t = FlashOptions::default().uart_baud_rate, value_name = "BAUD")]
     pub uart_baud: u32,
+}
+
+// Build-only commands and serial reset create target arguments without going through clap.
+impl Default for TargetArgs {
+    fn default() -> Self {
+        Self {
+            method: None,
+            probe_sn: None,
+            dfu_sn: None,
+            port: None,
+            usb_sn: None,
+            swd_mode: SwdModeArg::Normal,
+            swd_freq_khz: None,
+            uart_baud: FlashOptions::default().uart_baud_rate,
+        }
+    }
 }
 
 #[derive(Copy, Clone, Debug, ValueEnum)]
@@ -393,6 +409,7 @@ pub struct MonitorAfterFlashArgs {
         id = "monitor_until",
         long = "monitor-until",
         value_name = "TEXT",
+        value_parser = clap::builder::NonEmptyStringValueParser::new(),
         group = "monitor_stop"
     )]
     pub until: Option<String>,
@@ -473,10 +490,10 @@ pub enum SerialAction {
         #[arg(long)]
         bytes: Option<NonZeroUsize>,
         /// Stop once this substring appears in the decoded text stream.
-        #[arg(long, conflicts_with = "until_regex")]
+        #[arg(long, conflicts_with = "until_regex", value_parser = clap::builder::NonEmptyStringValueParser::new())]
         until: Option<String>,
         /// Stop once this regular expression matches the decoded text stream.
-        #[arg(long, conflicts_with = "until")]
+        #[arg(long, conflicts_with = "until", value_parser = clap::builder::NonEmptyStringValueParser::new())]
         until_regex: Option<String>,
         /// Maximum bytes included in `--json` `output` (defaults to 65536).
         #[arg(long, value_name = "BYTES")]

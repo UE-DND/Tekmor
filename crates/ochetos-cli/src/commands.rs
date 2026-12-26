@@ -27,7 +27,7 @@ use ochetos_core::stm32_workflow::{
     STM32Workflow, WorkflowAction, WorkflowContext, WorkflowEvent, WorkflowInteraction,
     WorkflowOutcome,
 };
-use ochetos_workbench::BuildDiagnosticLocation;
+use ochetos_workbench::{AnsiStreamParser, BuildDiagnosticLocation};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -1600,11 +1600,48 @@ impl WorkflowInteraction for CliInteraction {
     }
 }
 
+#[derive(Default)]
+struct StreamBuffer {
+    ansi: AnsiStreamParser,
+    pending: String,
+    oversized: bool,
+}
+
+impl StreamBuffer {
+    // Skip oversized lines as a unit. A command line truncated in the middle of a
+    // path must not be reinterpreted as a source location.
+    fn push_diagnostics(
+        &mut self,
+        text: &str,
+        mode: OutputMode,
+        state: &Arc<Mutex<WorkflowCapture>>,
+    ) {
+        const LINE_LIMIT: usize = 64 * 1024;
+        for part in text.split_inclusive(['\r', '\n']) {
+            let complete = part.ends_with(['\r', '\n']);
+            let content = part.trim_end_matches(['\r', '\n']);
+            self.oversized |= self.pending.len() + content.len() > LINE_LIMIT;
+            if !self.oversized {
+                self.pending.push_str(content);
+                if complete && !self.pending.is_empty() {
+                    emit_diagnostic_line(mode, &self.pending, state);
+                }
+            }
+            if self.oversized || complete {
+                self.pending.clear();
+            }
+            if complete {
+                self.oversized = false;
+            }
+        }
+    }
+}
+
 struct StreamLogs {
     stdout: ToolLog,
     stderr: ToolLog,
-    stdout_buf: Arc<Mutex<String>>,
-    stderr_buf: Arc<Mutex<String>>,
+    stdout_buf: Arc<Mutex<StreamBuffer>>,
+    stderr_buf: Arc<Mutex<StreamBuffer>>,
     tail_buf: Arc<Mutex<String>>,
     mode: OutputMode,
     capture: Option<Arc<Mutex<WorkflowCapture>>>,
@@ -1617,8 +1654,8 @@ impl StreamLogs {
         emit_stream: bool,
         capture: Option<Arc<Mutex<WorkflowCapture>>>,
     ) -> Self {
-        let stdout_buf = Arc::new(Mutex::new(String::new()));
-        let stderr_buf = Arc::new(Mutex::new(String::new()));
+        let stdout_buf = Arc::new(Mutex::new(StreamBuffer::default()));
+        let stderr_buf = Arc::new(Mutex::new(StreamBuffer::default()));
         let tail_buf = Arc::new(Mutex::new(String::new()));
         let stdout = make_stream_sink(
             mode,
@@ -1670,7 +1707,8 @@ impl StreamLogs {
             return;
         };
         for buf in [&self.stdout_buf, &self.stderr_buf] {
-            let tail = std::mem::take(&mut *buf.lock().unwrap_or_else(PoisonError::into_inner));
+            let tail =
+                std::mem::take(&mut buf.lock().unwrap_or_else(PoisonError::into_inner).pending);
             if !tail.is_empty() {
                 emit_diagnostic_line(self.mode, &tail, state);
             }
@@ -1678,12 +1716,8 @@ impl StreamLogs {
     }
 }
 
-fn append_log_tail(tail: &mut String, chunk: &str) {
-    let plain = ChipInformation::plain_text(chunk);
-    if plain.is_empty() {
-        return;
-    }
-    tail.push_str(&plain);
+fn append_log_tail(tail: &mut String, plain: &str) {
+    tail.push_str(plain);
     if tail.len() > MAX_LOG_TAIL_BYTES {
         let cut = tail.ceil_char_boundary(tail.len() - MAX_LOG_TAIL_BYTES);
         tail.drain(..cut);
@@ -1702,7 +1736,7 @@ fn make_stream_sink(
     quiet: bool,
     is_stdout: bool,
     emit_stream: bool,
-    line_buf: Arc<Mutex<String>>,
+    line_buf: Arc<Mutex<StreamBuffer>>,
     tail_buf: Arc<Mutex<String>>,
     capture: Option<Arc<Mutex<WorkflowCapture>>>,
 ) -> ToolLog {
@@ -1728,45 +1762,34 @@ fn make_stream_sink(
                 let _ = err.flush();
             }
         }
-        if mode == OutputMode::Json || (mode == OutputMode::Jsonl && quiet) {
-            let mut tail = tail_buf.lock().unwrap_or_else(PoisonError::into_inner);
-            append_log_tail(&mut tail, chunk);
-        }
-        if let Some(ref state) = capture {
-            let completed_lines = {
-                let mut lines = Vec::new();
-                let mut pending = line_buf.lock().unwrap_or_else(PoisonError::into_inner);
-                pending.push_str(chunk);
-                while let Some(pos) = pending.find('\n') {
-                    lines.push(pending.drain(..=pos).collect::<String>());
+        let keep_tail = mode == OutputMode::Json || (mode == OutputMode::Jsonl && quiet);
+        if keep_tail || capture.is_some() {
+            let mut buffer = line_buf.lock().unwrap_or_else(PoisonError::into_inner);
+            for segment in buffer.ansi.parse(chunk) {
+                if keep_tail {
+                    let mut tail = tail_buf.lock().unwrap_or_else(PoisonError::into_inner);
+                    append_log_tail(&mut tail, &segment.text);
                 }
-                drop(pending);
-                lines
-            };
-            for raw_line in completed_lines {
-                emit_diagnostic_line(mode, &raw_line, state);
+                if let Some(ref state) = capture {
+                    buffer.push_diagnostics(&segment.text, mode, state);
+                }
             }
         }
     })
 }
 
-fn is_secondary_diagnostic(plain: &str) -> bool {
+fn emit_diagnostic_line(mode: OutputMode, plain: &str, state: &Arc<Mutex<WorkflowCapture>>) {
     let trimmed = plain.trim();
-    trimmed.starts_with("In file included from ")
-        || trimmed.starts_with("from ")
-        || trimmed.starts_with("note:")
-        || trimmed.contains(": note:")
-}
-
-fn emit_diagnostic_line(mode: OutputMode, raw_line: &str, state: &Arc<Mutex<WorkflowCapture>>) {
-    let plain = ChipInformation::plain_text(raw_line);
-    if is_secondary_diagnostic(&plain) {
+    if trimmed.starts_with("In file included from ") || trimmed.starts_with("from ") {
         return;
     }
-    let Some(loc) = BuildDiagnosticLocation::parse(&plain) else {
+    let Some(loc) = BuildDiagnosticLocation::parse(trimmed) else {
         return;
     };
-    let diag = DiagnosticJson::from_location(loc, &plain);
+    let diag = DiagnosticJson::from_location(loc, trimmed);
+    if diag.message.starts_with("note:") {
+        return;
+    }
     let key = (
         diag.path.clone(),
         diag.line,
@@ -1833,11 +1856,31 @@ mod tests {
     }
 
     #[test]
+    fn diagnostics_survive_split_escapes_carriage_returns_and_long_lines() {
+        let state = Arc::new(Mutex::new(WorkflowCapture::default()));
+        let logs = StreamLogs::new(OutputMode::Json, true, false, Some(state.clone()));
+        logs.stderr()("building\r\x1b]8;;file:///tmp/main.c\x1b");
+        logs.stdout()(&"x".repeat(80_000));
+        logs.stdout()("ignored.c:2: error: oversized\r\n");
+        logs.stderr()("\\main.c\x1b]8;;\x07:3:0: error: note: nested\r\n");
+        logs.stderr()("last.c:6: warning: final");
+        logs.flush();
+        let snap = state.lock().unwrap();
+        assert_eq!(snap.diagnostics.len(), 2);
+        assert_eq!(snap.diagnostics[0].path, "main.c");
+        assert_eq!(snap.diagnostics[0].message, "error: note: nested");
+        assert_eq!(snap.diagnostics[1].message, "warning: final");
+    }
+
+    #[test]
     fn log_tail_bounds_lines_and_strips_ansi() {
-        let mut tail = String::new();
+        let logs = StreamLogs::new(OutputMode::Json, true, false, None);
         for i in 0..50 {
-            append_log_tail(&mut tail, &format!("\x1b[31mline-{i}\x1b[0m\n"));
+            logs.stdout()("\x1b[3");
+            logs.stdout()(&format!("1mline-{i}\x1b[0m\n"));
         }
+        let mut tail = logs.tail();
+        assert!(tail.starts_with("line-20\n"));
         assert!(tail.lines().count() <= MAX_LOG_TAIL_LINES);
         assert!(!tail.contains("\x1b["));
         assert!(tail.contains("line-49"));

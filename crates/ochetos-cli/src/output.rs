@@ -122,15 +122,16 @@ fn strip_diagnostic_prefix(trimmed: &str, loc: &BuildDiagnosticLocation) -> Stri
     let Some(rest) = rest.strip_prefix(':') else {
         return trimmed.to_string();
     };
-    let line_str = loc.line.to_string();
-    let Some(rest) = rest.strip_prefix(&line_str) else {
-        return trimmed.to_string();
+    let rest = rest.trim_start_matches(|ch: char| ch.is_ascii_digit());
+    let rest = if let Some(after) = rest.strip_prefix(':')
+        && let Some((column, message)) = after.split_once(':')
+        && !column.is_empty()
+        && column.bytes().all(|b| b.is_ascii_digit())
+    {
+        message
+    } else {
+        rest
     };
-    let rest = loc.column.map_or(rest, |col| {
-        rest.strip_prefix(':')
-            .and_then(|s| s.strip_prefix(&col.to_string()))
-            .unwrap_or(rest)
-    });
     let stripped = rest
         .strip_prefix(':')
         .map_or(rest, str::trim_start)

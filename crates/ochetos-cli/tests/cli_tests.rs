@@ -71,9 +71,14 @@ fn invalid_args_emit_schema_v1_json_and_exit_2_across_languages() {
     assert_eq!(json["event"], "result");
     assert_eq!(json["error"]["code"], "invalid_args");
 
-    for flag in ["--lines", "--bytes"] {
+    for (flag, value) in [
+        ("--lines", "0"),
+        ("--bytes", "0"),
+        ("--until", ""),
+        ("--until-regex", ""),
+    ] {
         let zero = ochetos_bin()
-            .args(["--json", "serial", "monitor", flag, "0"])
+            .args(["--json", "serial", "monitor", flag, value])
             .output()
             .unwrap();
         assert_eq!(zero.status.code(), Some(2));
@@ -383,6 +388,30 @@ fn write_mock_cube(tc_dir: &std::path::Path, script_body: &str) {
     std::fs::write(&cube_exe, script_body).unwrap();
     std::fs::set_permissions(&cube_exe, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::write(ver_dir.join(".ochetos.sha256"), CubeInstallation::SHA256).unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn build_only_commands_reach_tool_discovery_without_flash_arguments() {
+    let root = TempDir::new("build-without-device");
+    let project = root.path().join("Board (Rev A)");
+    std::fs::create_dir(&project).unwrap();
+    std::fs::write(project.join("CMakeLists.txt"), "project(blink C)\n").unwrap();
+    write_mock_cube(root.path(), "#!/bin/sh\necho '[]'\n");
+
+    for action in ["inspect", "configure", "build"] {
+        let output = ochetos_bin()
+            .arg("--toolchain-dir")
+            .arg(root.path())
+            .args(["--json", "project", action, "--project"])
+            .arg(&project)
+            .output()
+            .unwrap();
+        let json = parse_single_json(&output.stdout);
+        assert_eq!(json["command"], format!("project.{action}"));
+        assert_eq!(json["error"]["code"], "tools_missing", "{json}");
+        assert_eq!(output.status.code(), Some(3));
+    }
 }
 
 #[test]
