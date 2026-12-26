@@ -24,12 +24,14 @@ fi
 STAGE_DIR="${OUT_DIR}/macos-stage"
 APP_BUNDLE="${STAGE_DIR}/Ochetos.app"
 rm -rf "${STAGE_DIR}"
-mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources" "${APP_BUNDLE}/Contents/Resources/en.lproj" "${APP_BUNDLE}/Contents/Resources/zh-Hans.lproj" "${OUT_DIR}"
+mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources/skills/ochetos/references" "${APP_BUNDLE}/Contents/Resources/en.lproj" "${APP_BUNDLE}/Contents/Resources/zh-Hans.lproj" "${OUT_DIR}"
 
 cp "${BIN_PATH}" "${APP_BUNDLE}/Contents/MacOS/OchetosApp"
 cp "${CLI_PATH}" "${APP_BUNDLE}/Contents/MacOS/ochetos"
 chmod +x "${APP_BUNDLE}/Contents/MacOS/OchetosApp" "${APP_BUNDLE}/Contents/MacOS/ochetos"
 cp "${ROOT_DIR}/assets/icons/ochetos.icns" "${APP_BUNDLE}/Contents/Resources/ochetos.icns"
+cp "${ROOT_DIR}/skills/ochetos/SKILL.md" "${APP_BUNDLE}/Contents/Resources/skills/ochetos/SKILL.md"
+cp "${ROOT_DIR}/skills/ochetos/references/cli-contract.md" "${APP_BUNDLE}/Contents/Resources/skills/ochetos/references/cli-contract.md"
 
 cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -88,6 +90,8 @@ EOF
 EXECUTABLE="$(plutil -extract CFBundleExecutable raw "${APP_BUNDLE}/Contents/Info.plist")"
 cmp "${BIN_PATH}" "${APP_BUNDLE}/Contents/MacOS/${EXECUTABLE}"
 cmp "${CLI_PATH}" "${APP_BUNDLE}/Contents/MacOS/ochetos"
+cmp "${ROOT_DIR}/skills/ochetos/SKILL.md" "${APP_BUNDLE}/Contents/Resources/skills/ochetos/SKILL.md"
+cmp "${ROOT_DIR}/skills/ochetos/references/cli-contract.md" "${APP_BUNDLE}/Contents/Resources/skills/ochetos/references/cli-contract.md"
 
 if [[ -n "${CODESIGN_IDENTITY:-}" ]]; then
   # Sign inside-out without --deep or GUI entitlements on the headless CLI binary.
