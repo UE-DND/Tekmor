@@ -1,6 +1,8 @@
 use super::resolve_link_target;
 use crate::error::{ErrorCode, OchetosError, Result};
 use std::fs;
+#[cfg(target_os = "windows")]
+use std::os::windows::fs::FileTypeExt as _;
 use std::path::{Path, PathBuf};
 
 /// Embedded Agent Skill main markdown file (`skills/ochetos/SKILL.md`).
@@ -121,7 +123,7 @@ pub fn skill_install_status(link: &Path, expected_target: &Path) -> Result<Skill
     if is_redirected(&meta) {
         let raw = fs::read_link(link)?;
         #[cfg(target_os = "windows")]
-        if !meta.is_dir() {
+        if !meta.file_type().is_symlink_dir() {
             return Ok(SkillInstallStatus::Occupied {
                 link: link.to_path_buf(),
                 is_dir: false,
