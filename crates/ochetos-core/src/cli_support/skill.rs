@@ -433,39 +433,21 @@ fn rename_exclusive(from: &Path, to: &Path) -> Result<()> {
 #[cfg(target_os = "windows")]
 fn rename_exclusive(from: &Path, to: &Path) -> Result<()> {
     use std::os::windows::ffi::OsStrExt;
-    use std::os::windows::fs::OpenOptionsExt;
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{
-        DELETE, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_RENAME_INFO,
-        FileRenameInfo, SetFileInformationByHandle,
-    };
-    let file = fs::OpenOptions::new()
-        .access_mode(DELETE)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(from)?;
-    let name: Vec<u16> = std::path::absolute(to)?.as_os_str().encode_wide().collect();
-    let length = u32::try_from(std::mem::size_of_val(name.as_slice())).map_err(|_| changed())?;
-    let offset = std::mem::offset_of!(FILE_RENAME_INFO, FileName);
-    let size = (offset + length as usize).max(size_of::<FILE_RENAME_INFO>());
-    let mut buffer = vec![0usize; size.div_ceil(size_of::<usize>())];
-    let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFO>();
-    // SAFETY: The zeroed, aligned buffer holds the header and all UTF-16 units. Zero flags forbid replacement.
-    unsafe {
-        (*info).FileNameLength = length;
-        std::ptr::copy_nonoverlapping(
-            name.as_ptr(),
-            buffer.as_mut_ptr().cast::<u8>().add(offset).cast(),
-            name.len(),
-        );
-        if SetFileInformationByHandle(
-            file.as_raw_handle(),
-            FileRenameInfo,
-            info.cast(),
-            u32::try_from(size).map_err(|_| changed())?,
-        ) == 0
-        {
-            return Err(std::io::Error::last_os_error().into());
+    use windows_sys::Win32::Storage::FileSystem::MoveFileW;
+
+    let encode = |path: &Path| -> Result<Vec<u16>> {
+        let mut name: Vec<u16> = path.as_os_str().encode_wide().collect();
+        if name.contains(&0) {
+            return Err(changed());
         }
+        name.push(0);
+        Ok(name)
+    };
+    let from = encode(from)?;
+    let to = encode(to)?;
+    // SAFETY: Both paths are NUL-terminated and live through the call. MoveFileW refuses existing destinations.
+    if unsafe { MoveFileW(from.as_ptr(), to.as_ptr()) } == 0 {
+        return Err(std::io::Error::last_os_error().into());
     }
     Ok(())
 }
