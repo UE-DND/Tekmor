@@ -8,10 +8,10 @@ TARGET="aarch64-apple-darwin"
 
 cd "${ROOT_DIR}"
 
-cargo build --locked --release -p tekmor-app -p tekmor-cli --target "${TARGET}"
+cargo build --locked --release -p ochetos-app -p ochetos-cli --target "${TARGET}"
 
-BIN_PATH="${ROOT_DIR}/target/${TARGET}/release/tekmor-app"
-CLI_PATH="${ROOT_DIR}/target/${TARGET}/release/tekmor"
+BIN_PATH="${ROOT_DIR}/target/${TARGET}/release/ochetos-app"
+CLI_PATH="${ROOT_DIR}/target/${TARGET}/release/ochetos"
 if [[ ! -f "${BIN_PATH}" ]]; then
   echo "error: missing release binary at ${BIN_PATH}" >&2
   exit 1
@@ -22,14 +22,14 @@ if [[ ! -f "${CLI_PATH}" ]]; then
 fi
 
 STAGE_DIR="${OUT_DIR}/macos-stage"
-APP_BUNDLE="${STAGE_DIR}/Tekmor.app"
+APP_BUNDLE="${STAGE_DIR}/Ochetos.app"
 rm -rf "${STAGE_DIR}"
 mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources" "${APP_BUNDLE}/Contents/Resources/en.lproj" "${APP_BUNDLE}/Contents/Resources/zh-Hans.lproj" "${OUT_DIR}"
 
-cp "${BIN_PATH}" "${APP_BUNDLE}/Contents/MacOS/TekmorApp"
-cp "${CLI_PATH}" "${APP_BUNDLE}/Contents/MacOS/tekmor"
-chmod +x "${APP_BUNDLE}/Contents/MacOS/TekmorApp" "${APP_BUNDLE}/Contents/MacOS/tekmor"
-cp "${ROOT_DIR}/assets/icons/tekmor.icns" "${APP_BUNDLE}/Contents/Resources/tekmor.icns"
+cp "${BIN_PATH}" "${APP_BUNDLE}/Contents/MacOS/OchetosApp"
+cp "${CLI_PATH}" "${APP_BUNDLE}/Contents/MacOS/ochetos"
+chmod +x "${APP_BUNDLE}/Contents/MacOS/OchetosApp" "${APP_BUNDLE}/Contents/MacOS/ochetos"
+cp "${ROOT_DIR}/assets/icons/ochetos.icns" "${APP_BUNDLE}/Contents/Resources/ochetos.icns"
 
 cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -46,15 +46,15 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
     <string>zh-Hans</string>
   </array>
   <key>CFBundleExecutable</key>
-  <string>TekmorApp</string>
+  <string>OchetosApp</string>
   <key>CFBundleIconFile</key>
-  <string>tekmor</string>
+  <string>ochetos</string>
   <key>CFBundleIdentifier</key>
-  <string>com.tekmor.Tekmor</string>
+  <string>com.ochetos.Ochetos</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>Tekmor</string>
+  <string>Ochetos</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
@@ -87,23 +87,23 @@ EOF
 # Case-insensitive volumes can silently overwrite the GUI with the CLI.
 EXECUTABLE="$(plutil -extract CFBundleExecutable raw "${APP_BUNDLE}/Contents/Info.plist")"
 cmp "${BIN_PATH}" "${APP_BUNDLE}/Contents/MacOS/${EXECUTABLE}"
-cmp "${CLI_PATH}" "${APP_BUNDLE}/Contents/MacOS/tekmor"
+cmp "${CLI_PATH}" "${APP_BUNDLE}/Contents/MacOS/ochetos"
 
 if [[ -n "${CODESIGN_IDENTITY:-}" ]]; then
   # Sign inside-out without --deep or GUI entitlements on the headless CLI binary.
-  codesign --force --options runtime --timestamp --sign "${CODESIGN_IDENTITY}" "${APP_BUNDLE}/Contents/MacOS/tekmor"
+  codesign --force --options runtime --timestamp --sign "${CODESIGN_IDENTITY}" "${APP_BUNDLE}/Contents/MacOS/ochetos"
   codesign --force --options runtime --timestamp --sign "${CODESIGN_IDENTITY}" "${APP_BUNDLE}"
 else
-  codesign --force --sign - "${APP_BUNDLE}/Contents/MacOS/tekmor"
+  codesign --force --sign - "${APP_BUNDLE}/Contents/MacOS/ochetos"
   codesign --force --sign - "${APP_BUNDLE}"
 fi
-codesign --verify --strict "${APP_BUNDLE}/Contents/MacOS/tekmor"
+codesign --verify --strict "${APP_BUNDLE}/Contents/MacOS/ochetos"
 codesign --verify --strict "${APP_BUNDLE}"
 
-DMG_PATH="${OUT_DIR}/Tekmor-${VERSION}-macos-arm64.dmg"
+DMG_PATH="${OUT_DIR}/Ochetos-${VERSION}-macos-arm64.dmg"
 rm -f "${DMG_PATH}"
 ln -s /Applications "${STAGE_DIR}/Applications"
-hdiutil create -volname "Tekmor" -srcfolder "${STAGE_DIR}" -ov -format UDZO "${DMG_PATH}"
+hdiutil create -volname "Ochetos" -srcfolder "${STAGE_DIR}" -ov -format UDZO "${DMG_PATH}"
 
 if [[ -n "${CODESIGN_IDENTITY:-}" ]]; then
   codesign --force --timestamp --sign "${CODESIGN_IDENTITY}" "${DMG_PATH}"

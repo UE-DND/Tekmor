@@ -1,3 +1,3 @@
 #!/usr/bin/env sh
-TEKMOR_DIR="$(cd "$(dirname "$0")" && pwd)"
-exec "$TEKMOR_DIR/tekmor.exe" "$@"
+OCHETOS_DIR="$(cd "$(dirname "$0")" && pwd)"
+exec "$OCHETOS_DIR/ochetos.exe" "$@"

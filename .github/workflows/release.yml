@@ -39,8 +39,8 @@ jobs:
             echo "::error::Release version must match Cargo.toml ($version)"
             exit 1
           fi
-          grep -Fq "assemblyIdentity version=\"$version.0\"" distribution/windows/tekmor.exe.manifest
-          grep -Fq "assemblyIdentity version=\"$version.0\"" distribution/windows/tekmor-cli.manifest
+          grep -Fq "assemblyIdentity version=\"$version.0\"" distribution/windows/ochetos.exe.manifest
+          grep -Fq "assemblyIdentity version=\"$version.0\"" distribution/windows/ochetos-cli.manifest
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
   package:
@@ -76,9 +76,9 @@ jobs:
         if: runner.os == 'macOS'
         env:
           CODESIGN_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
-          TEKMOR_UPDATE_PUBLIC_KEY: ${{ secrets.TEKMOR_UPDATE_PUBLIC_KEY }}
+          OCHETOS_UPDATE_PUBLIC_KEY: ${{ secrets.OCHETOS_UPDATE_PUBLIC_KEY }}
         run: |
-          test -n "$TEKMOR_UPDATE_PUBLIC_KEY"
+          test -n "$OCHETOS_UPDATE_PUBLIC_KEY"
           ./distribution/macos/package-dmg.sh "$VERSION" dist
       - name: Install Inno Setup
         if: runner.os == 'Windows'
@@ -90,9 +90,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         env:
-          TEKMOR_UPDATE_PUBLIC_KEY: ${{ secrets.TEKMOR_UPDATE_PUBLIC_KEY }}
+          OCHETOS_UPDATE_PUBLIC_KEY: ${{ secrets.OCHETOS_UPDATE_PUBLIC_KEY }}
         run: |
-          if (!$env:TEKMOR_UPDATE_PUBLIC_KEY) {
+          if (!$env:OCHETOS_UPDATE_PUBLIC_KEY) {
             throw "Missing update public key"
           }
           ./distribution/windows/package-installer.ps1 `
@@ -127,9 +127,9 @@ jobs:
           merge-multiple: true
       - name: Generate & sign update manifest
         env:
-          TEKMOR_UPDATE_PRIVATE_KEY: ${{ secrets.TEKMOR_UPDATE_PRIVATE_KEY }}
+          OCHETOS_UPDATE_PRIVATE_KEY: ${{ secrets.OCHETOS_UPDATE_PRIVATE_KEY }}
         run: |
-          prefix="artifacts/Tekmor-$VERSION"
+          prefix="artifacts/Ochetos-$VERSION"
           for file in "$prefix-macos-arm64.dmg" "$prefix-windows-"{x64,arm64}-setup.exe; do
             test -s "$file" && test -s "$file.sha256" || exit 1
           done
@@ -145,7 +145,7 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.VERSION }}
-          name: Tekmor ${{ env.VERSION }}
+          name: Ochetos ${{ env.VERSION }}
           target_commitish: ${{ github.sha }}
           files: artifacts/*
           generate_release_notes: true

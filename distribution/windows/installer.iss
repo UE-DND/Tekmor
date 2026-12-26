@@ -23,30 +23,30 @@
 #endif
 
 [Setup]
-AppId={{E652E25E-A004-4995-BD83-0CB75643124B}
-AppName=Tekmor
+AppId={{7F1AB7E8-8D35-46E8-B390-B204F25F8CAC}}
+AppName=Ochetos
 AppVersion={#AppVersion}
 AppPublisher=UE-DND
-UninstallDisplayName=Tekmor
-DefaultDirName={autopf}\Tekmor
-DefaultGroupName=Tekmor
-UninstallDisplayIcon={app}\tekmor-app.exe
+UninstallDisplayName=Ochetos
+DefaultDirName={autopf}\Ochetos
+DefaultGroupName=Ochetos
+UninstallDisplayIcon={app}\ochetos-app.exe
 ArchitecturesAllowed={#ArchId}
 ArchitecturesInstallIn64BitMode={#ArchId}
 PrivilegesRequired=admin
 ChangesEnvironment=yes
 CloseApplications=yes
 RestartApplications=yes
-SetupIconFile=..\..\assets\icons\tekmor.ico
+SetupIconFile=..\..\assets\icons\ochetos.ico
 OutputDir={#OutputDir}
-OutputBaseFilename=Tekmor-{#AppVersion}-windows-{#AppArch}-setup
+OutputBaseFilename=Ochetos-{#AppVersion}-windows-{#AppArch}-setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-VersionInfoProductName=Tekmor
+VersionInfoProductName=Ochetos
 VersionInfoProductVersion={#AppVersion}
 VersionInfoCompany=UE-DND
-VersionInfoDescription=Tekmor STM32 Firmware Build, Flash, and Serial Workbench
+VersionInfoDescription=Ochetos STM32 Firmware Build, Flash, and Serial Workbench
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -54,10 +54,10 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "chinesesimp"; MessagesFile: "ChineseSimplified.isl"
 
 [CustomMessages]
-english.AddToPath=Add tekmor to PATH (requires restarting your terminal)
-chinesesimp.AddToPath=将 tekmor 添加到 PATH（需重启终端生效）
-english.InstallSkill=Install the Tekmor Agent Skill for the current user
-chinesesimp.InstallSkill=为当前用户安装 Tekmor Agent Skill
+english.AddToPath=Add ochetos to PATH (requires restarting your terminal)
+chinesesimp.AddToPath=将 ochetos 添加到 PATH（需重启终端生效）
+english.InstallSkill=Install the Ochetos Agent Skill for the current user
+chinesesimp.InstallSkill=为当前用户安装 Ochetos Agent Skill
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -65,28 +65,28 @@ Name: "addtopath"; Description: "{cm:AddToPath}"; GroupDescription: "{cm:Additio
 Name: "addtopath\skill"; Description: "{cm:InstallSkill}"; Flags: unchecked
 
 [Files]
-Source: "{#AppExe}"; DestDir: "{app}"; DestName: "tekmor-app.exe"; Flags: ignoreversion
-Source: "{#CliExe}"; DestDir: "{app}\bin"; DestName: "tekmor.exe"; Flags: ignoreversion
-Source: "{#CliShim}"; DestDir: "{app}\bin"; DestName: "tekmor"; Flags: ignoreversion
+Source: "{#AppExe}"; DestDir: "{app}"; DestName: "ochetos-app.exe"; Flags: ignoreversion
+Source: "{#CliExe}"; DestDir: "{app}\bin"; DestName: "ochetos.exe"; Flags: ignoreversion
+Source: "{#CliShim}"; DestDir: "{app}\bin"; DestName: "ochetos"; Flags: ignoreversion
 
 [Registry]
 ; PrivilegesRequired=admin writes HKLM so standard users who elevate via UAC still receive PATH.
 Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Control\Session Manager\Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{code:AddToPath|{app}\bin}"; Tasks: addtopath; Check: not RelaunchAfterUpdate and NeedsAddToPath(ExpandConstant('{app}\bin'))
 
 [Icons]
-Name: "{autoprograms}\Tekmor"; Filename: "{app}\tekmor-app.exe"
-Name: "{autodesktop}\Tekmor"; Filename: "{app}\tekmor-app.exe"; Tasks: desktopicon
+Name: "{autoprograms}\Ochetos"; Filename: "{app}\ochetos-app.exe"
+Name: "{autodesktop}\Ochetos"; Filename: "{app}\ochetos-app.exe"; Tasks: desktopicon
 
 [Run]
 ; In-app updates preserve live PATH and Skill choices, even when Setup remembers older tasks.
-Filename: "{app}\bin\tekmor.exe"; Parameters: "skill install --force"; Tasks: addtopath\skill; Check: not RelaunchAfterUpdate; Flags: runhidden runasoriginaluser waituntilterminated
-Filename: "{app}\tekmor-app.exe"; Description: "{cm:LaunchProgram,Tekmor}"; Flags: postinstall nowait skipifsilent runasoriginaluser
+Filename: "{app}\bin\ochetos.exe"; Parameters: "skill install --force"; Tasks: addtopath\skill; Check: not RelaunchAfterUpdate; Flags: runhidden runasoriginaluser waituntilterminated
+Filename: "{app}\ochetos-app.exe"; Description: "{cm:LaunchProgram,Ochetos}"; Flags: postinstall nowait skipifsilent runasoriginaluser
 ; Only the in-app update opts into a silent relaunch.
-Filename: "{app}\tekmor-app.exe"; Flags: nowait runasoriginaluser skipifnotsilent; Check: RelaunchAfterUpdate
+Filename: "{app}\ochetos-app.exe"; Flags: nowait runasoriginaluser skipifnotsilent; Check: RelaunchAfterUpdate
 
 [UninstallDelete]
 ; Also clean up a shortcut left by a previous install without a matching log entry.
-Type: files; Name: "{autodesktop}\Tekmor.lnk"
+Type: files; Name: "{autodesktop}\Ochetos.lnk"
 
 [Code]
 const
@@ -199,7 +199,7 @@ end;
 
 function RelaunchAfterUpdate: Boolean;
 begin
-  Result := ExpandConstant('{param:TEKMORRELAUNCH|0}') = '1';
+  Result := ExpandConstant('{param:OCHETOSRELAUNCH|0}') = '1';
 end;
 
 function HasReparsePoint(Path: String): Boolean;
@@ -216,7 +216,7 @@ begin
     Exit;
   AgentsDir := ProfileDir + '\.agents';
   SkillsDir := AgentsDir + '\skills';
-  SkillDir := SkillsDir + '\tekmor';
+  SkillDir := SkillsDir + '\ochetos';
   RefsDir := SkillDir + '\references';
   if not DirExists(SkillDir) then
     Exit;
@@ -243,7 +243,7 @@ begin
   if CurUninstallStep = usUninstall then
   begin
     { Run before file removal. Never use the elevated account as a fallback. }
-    CleanInteractiveProfile := Exec(ExpandConstant('{app}\tekmor-app.exe'),
+    CleanInteractiveProfile := Exec(ExpandConstant('{app}\ochetos-app.exe'),
       '--check-interactive-profile', '', SW_HIDE, ewWaitUntilTerminated, ExitCode)
       and (ExitCode = 0);
     Exit;
@@ -260,7 +260,7 @@ begin
   RemoveManagedSkill;
 
   { Resolve the uninstalling account's profile at uninstall time. }
-  DataDir := ExpandConstant('{localappdata}\Tekmor');
+  DataDir := ExpandConstant('{localappdata}\Ochetos');
   Toolchains := DataDir + '\Toolchains';
   if DirExists(Toolchains) then
   begin

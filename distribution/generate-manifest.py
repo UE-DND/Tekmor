@@ -59,7 +59,7 @@ def sign_ed25519(data: bytes, private_key_b64: str) -> str:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Generate and sign Tekmor release-manifest.json")
+    parser = argparse.ArgumentParser(description="Generate and sign Ochetos release-manifest.json")
     parser.add_argument("--version", required=True)
     parser.add_argument("--release-url", required=True)
     parser.add_argument("--base-download-url", required=True)
@@ -67,7 +67,7 @@ def main() -> None:
     parser.add_argument("--windows-x64-exe", type=Path)
     parser.add_argument("--windows-arm64-exe", type=Path)
     parser.add_argument("--out-dir", type=Path, required=True)
-    parser.add_argument("--private-key-b64", default=os.environ.get("TEKMOR_UPDATE_PRIVATE_KEY", ""))
+    parser.add_argument("--private-key-b64", default=os.environ.get("OCHETOS_UPDATE_PRIVATE_KEY", ""))
     args = parser.parse_args()
 
     artifacts = {}
