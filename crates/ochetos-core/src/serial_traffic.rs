@@ -62,6 +62,9 @@ pub struct SerialCommand {
 }
 
 impl SerialCommand {
+    /// Maximum encoded payload size, including line endings, for all send formats.
+    pub const MAX_BYTES: usize = 64 * 1024;
+
     /// Formats a byte slice as uppercase space-separated hexadecimal pairs.
     #[must_use]
     pub fn format_hex(bytes: &[u8]) -> String {
@@ -93,7 +96,11 @@ impl SerialCommand {
 
     /// Encodes one command, including its selected line ending, up to 64 KiB.
     pub fn payload(&self) -> Result<Vec<u8>> {
+        let invalid_size =
+            || OchetosError::coded(ErrorCode::InvalidArgs, "core.serial.invalidPayloadSize");
+        let capacity = Self::MAX_BYTES - self.line_ending.bytes().len();
         let mut bytes = match self.format {
+            SerialFormat::Text if self.input.len() > capacity => return Err(invalid_size()),
             SerialFormat::Text => self.input.as_bytes().to_vec(),
             SerialFormat::Hex => {
                 let mut parsed = Vec::new();
@@ -104,6 +111,9 @@ impl SerialCommand {
                             ErrorCode::InvalidArgs,
                             "core.serial.invalidHEX",
                         ));
+                    }
+                    if digits.len() / 2 > capacity - parsed.len() {
+                        return Err(invalid_size());
                     }
                     for pair in digits.as_chunks::<2>().0 {
                         let (Some(hi), Some(lo)) = (hex_digit(pair[0]), hex_digit(pair[1])) else {
@@ -119,11 +129,8 @@ impl SerialCommand {
             }
         };
         bytes.extend_from_slice(self.line_ending.bytes());
-        if !(1..=64 * 1024).contains(&bytes.len()) {
-            return Err(OchetosError::coded(
-                ErrorCode::InvalidArgs,
-                "core.serial.invalidPayloadSize",
-            ));
+        if bytes.is_empty() {
+            return Err(invalid_size());
         }
         Ok(bytes)
     }
@@ -197,6 +204,23 @@ mod tests {
 
         let empty = SerialCommand::default();
         assert!(empty.payload().is_err());
+    }
+
+    #[test]
+    fn payload_budget_includes_line_endings_for_text_and_grouped_hex() {
+        let mut cmd = SerialCommand {
+            input: "x".repeat(SerialCommand::MAX_BYTES - 2),
+            line_ending: SerialLineEnding::CrLf,
+            ..SerialCommand::default()
+        };
+        assert_eq!(cmd.payload().unwrap().len(), SerialCommand::MAX_BYTES);
+        cmd.input.push('!');
+        assert_eq!(cmd.payload().unwrap_err().code(), ErrorCode::InvalidArgs);
+        cmd.format = SerialFormat::Hex;
+        cmd.input = "ff ".repeat(SerialCommand::MAX_BYTES - 2);
+        assert!(cmd.payload().unwrap().ends_with(b"\xff\r\n"));
+        cmd.input.push_str("00");
+        assert_eq!(cmd.payload().unwrap_err().code(), ErrorCode::InvalidArgs);
     }
 
     #[test]

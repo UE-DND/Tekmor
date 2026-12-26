@@ -18,3 +18,20 @@ pub mod project;
 pub mod serial_traffic;
 pub mod stm32_workflow;
 pub mod updater;
+
+/// Length ready for lossy decoding, excluding only a potentially valid UTF-8 suffix.
+fn complete_utf8_len(bytes: &[u8]) -> usize {
+    let end = bytes.len();
+    // A split character can leave at most three bytes waiting for its completion.
+    for start in (end.saturating_sub(3)..end).rev() {
+        if bytes[start] & 0xc0 != 0x80 {
+            if let Err(err) = str::from_utf8(&bytes[start..])
+                && err.error_len().is_none()
+            {
+                return start;
+            }
+            break;
+        }
+    }
+    end
+}

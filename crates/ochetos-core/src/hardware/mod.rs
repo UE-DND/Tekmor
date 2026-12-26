@@ -209,28 +209,16 @@ impl SerialDecoder {
         Self::default()
     }
 
+    /// Decodes all complete characters and immediately replaces malformed UTF-8.
     pub fn append(&mut self, input: &[u8]) -> String {
         self.bytes.extend_from_slice(input);
-        let end = self.bytes.len();
-        let mut index = end;
-        while index > end.saturating_sub(3) && (self.bytes[index - 1] & 0xC0) == 0x80 {
-            index -= 1;
+        let end = crate::complete_utf8_len(&self.bytes);
+        if end == self.bytes.len() {
+            return self.finish();
         }
-        if index > 0 {
-            let lead = self.bytes[index - 1];
-            let width = match lead {
-                0xC0..0xE0 => 2,
-                0xE0..0xF0 => 3,
-                0xF0..0xF8 => 4,
-                _ => 1,
-            };
-            if end - (index - 1) < width {
-                let text = String::from_utf8_lossy(&self.bytes[..index - 1]).into_owned();
-                self.bytes.drain(..index - 1);
-                return text;
-            }
-        }
-        self.finish()
+        let text = String::from_utf8_lossy(&self.bytes[..end]).into_owned();
+        self.bytes.drain(..end);
+        text
     }
 
     /// Finishes the stream, replacing any trailing incomplete UTF-8 sequence with U+FFFD.
@@ -329,6 +317,21 @@ mod tests {
         assert_eq!(decoder.append(&bytes[..2]), "");
         assert_eq!(decoder.append(&bytes[2..5]), "你");
         assert_eq!(decoder.append(&bytes[5..]), "好STM32");
+    }
+
+    #[test]
+    fn serial_decoder_delays_only_valid_prefixes_of_split_characters() {
+        let mut decoder = SerialDecoder::new();
+        assert_eq!(decoder.append(&[0xc0]), "�");
+        assert_eq!(decoder.append(&[0xf5]), "�");
+        assert_eq!(decoder.append(&[0xe0, 0x80]), "��");
+        let bytes = "🦀".as_bytes();
+        for split in 1..bytes.len() {
+            assert_eq!(decoder.append(&bytes[..split]), "");
+            assert_eq!(decoder.append(&bytes[split..]), "🦀");
+        }
+        assert_eq!(decoder.append(&bytes[..3]), "");
+        assert_eq!(decoder.finish(), "�");
     }
 
     #[test]

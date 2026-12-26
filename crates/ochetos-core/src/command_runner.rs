@@ -1,6 +1,6 @@
 use crate::error::{CommandResult, OchetosError, Result};
 use crate::l10n;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::Read;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -198,23 +198,16 @@ impl CommandRunner {
             let exit_signal = exit_signal.clone();
             let timed_out = timed_out.clone();
             let cancel_clone = cancel.clone();
+            let start = Instant::now();
             std::thread::spawn(move || {
                 let (lock, cvar) = &*exit_signal;
-                let mut finished = lock.lock().unwrap_or_else(PoisonError::into_inner);
-                let deadline = Instant::now() + limit;
-                while !*finished {
-                    let now = Instant::now();
-                    if now >= deadline || cancel_clone.is_cancelled() {
-                        break;
-                    }
-                    let (new_guard, wait_res) = cvar
-                        .wait_timeout(finished, deadline - now)
-                        .unwrap_or_else(PoisonError::into_inner);
-                    finished = new_guard;
-                    if wait_res.timed_out() {
-                        break;
-                    }
-                }
+                let (finished, _) = cvar
+                    .wait_timeout_while(
+                        lock.lock().unwrap_or_else(PoisonError::into_inner),
+                        limit.saturating_sub(start.elapsed()),
+                        |done| !*done && !cancel_clone.is_cancelled(),
+                    )
+                    .unwrap_or_else(PoisonError::into_inner);
                 if !*finished && !cancel_clone.is_cancelled() {
                     timed_out.store(true, Ordering::Release);
                     guard.terminate_tree();
@@ -235,6 +228,13 @@ impl CommandRunner {
         if status.is_err() {
             guard.terminate_tree();
         }
+        // Closing the Windows job also releases inherited pipe handles. On macOS the
+        // process group can outlive its leader, so retain cancellation through EOF.
+        #[cfg(target_os = "windows")]
+        guard.mark_exited();
+        let stdout = stdout_thread.join();
+        let stderr = stderr_thread.join();
+        #[cfg(target_os = "macos")]
         guard.mark_exited();
         {
             let (lock, cvar) = &*exit_signal;
@@ -244,8 +244,6 @@ impl CommandRunner {
             cvar.notify_all();
         }
 
-        let stdout = stdout_thread.join();
-        let stderr = stderr_thread.join();
         cancel.check()?;
         let status = status?;
         let out_text = stdout.map_err(|_| OchetosError::tr("core.command.pipe"))??;
@@ -275,7 +273,8 @@ fn drain_pipe(pipe: Option<impl Read>, log: &ToolLog) -> Result<String> {
         return Err(OchetosError::tr("core.command.pipe"));
     };
     let mut buf = [0u8; 8192];
-    let mut captured: Vec<u8> = Vec::new();
+    let mut captured = VecDeque::new();
+    let mut clipped = false;
     let mut pending: Vec<u8> = Vec::new();
 
     loop {
@@ -283,18 +282,20 @@ fn drain_pipe(pipe: Option<impl Read>, log: &ToolLog) -> Result<String> {
             Ok(0) => break,
             Ok(n) => {
                 let slice = &buf[..n];
-                captured.extend_from_slice(slice);
-                if captured.len() > CAPTURE_LIMIT {
-                    let excess = captured.len() - CAPTURE_LIMIT;
+                let excess = (captured.len() + n).saturating_sub(CAPTURE_LIMIT);
+                if excess > 0 {
                     captured.drain(..excess);
+                    clipped = true;
                 }
+                captured.extend(slice.iter().copied());
                 pending.extend_from_slice(slice);
                 if let Some(end) = pending.iter().rposition(|&b| b == b'\n' || b == b'\r') {
                     log(&String::from_utf8_lossy(&pending[..=end]));
                     pending.drain(..=end);
                 } else if pending.len() > 16384 {
-                    log(&String::from_utf8_lossy(&pending));
-                    pending.clear();
+                    let end = crate::complete_utf8_len(&pending);
+                    log(&String::from_utf8_lossy(&pending[..end]));
+                    pending.drain(..end);
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
@@ -304,7 +305,12 @@ fn drain_pipe(pipe: Option<impl Read>, log: &ToolLog) -> Result<String> {
     if !pending.is_empty() {
         log(&String::from_utf8_lossy(&pending));
     }
-    Ok(String::from_utf8_lossy_owned(captured))
+    if clipped {
+        while captured.front().is_some_and(|byte| byte & 0xc0 == 0x80) {
+            captured.pop_front();
+        }
+    }
+    Ok(String::from_utf8_lossy_owned(captured.into()))
 }
 
 #[cfg(target_os = "macos")]
@@ -354,8 +360,8 @@ impl ProcessGuard {
     }
 
     fn terminate_tree(&self) {
-        let pid_opt = *self.pid.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(pid) = pid_opt else {
+        let group = self.pid.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(pid) = *group else {
             return;
         };
         let process_group_id = -(pid as libc::pid_t);
@@ -363,11 +369,14 @@ impl ProcessGuard {
         unsafe {
             libc::kill(process_group_id, libc::SIGTERM);
         }
+        drop(group);
         let pid_ref = self.pid.clone();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(1));
-            if *pid_ref.lock().unwrap_or_else(PoisonError::into_inner) == Some(pid) {
-                // SAFETY: Child group has not yet reaped; escalate to SIGKILL.
+            let group = pid_ref.lock().unwrap_or_else(PoisonError::into_inner);
+            if *group == Some(pid) {
+                // SAFETY: The same isolated process group is still being monitored.
+                // Hold the lock through the signal to serialize with mark_exited.
                 unsafe {
                     libc::kill(process_group_id, libc::SIGKILL);
                 }
@@ -451,6 +460,41 @@ impl ProcessGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pipe_preserves_split_unicode_and_a_character_aligned_capture_tail() {
+        let input = format!(
+            "{}中{}界",
+            "a".repeat(3 * 8192 - 1),
+            "b".repeat(4 * 1024 * 1024 - 4)
+        );
+        let streamed = Arc::new(Mutex::new(String::new()));
+        let sink = streamed.clone();
+        let log: ToolLog = Arc::new(move |chunk| sink.lock().unwrap().push_str(chunk));
+        let captured = drain_pipe(Some(input.as_bytes()), &log).unwrap();
+        assert_eq!(*streamed.lock().unwrap(), input);
+        assert_eq!(captured.len(), 4 * 1024 * 1024 - 1);
+        assert!(input.ends_with(&captured));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn timeout_covers_inherited_pipes_after_the_group_leader_exits() {
+        let start = Instant::now();
+        let result = CommandRunner::new().run(
+            Path::new("/bin/sh"),
+            &["-c", "echo started; sleep 8 & exit 0"],
+            None,
+            None,
+            Some(Duration::from_millis(200)),
+            &CancelToken::new(),
+            &noop_log(),
+        );
+        assert!(
+            matches!(result, Err(OchetosError::Timeout { result: Some(res), .. }) if res.output == "started\n")
+        );
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
 
     #[test]
     fn timeout_kills_process_and_retains_partial_stderr() {
